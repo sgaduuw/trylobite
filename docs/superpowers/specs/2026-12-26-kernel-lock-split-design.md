@@ -8,7 +8,10 @@ land first.
 Revision 2, same day. The author chose fine locks everywhere and no big
 lock ("Q1: all at once"), and one boot page for nine full-size kernel
 stacks ("Q3"). The first revision's reader/writer route is gone.
-Revision 3 folds in the author's answers to Q-A to Q-J (section 10).
+Revision 3 folds in the author's answers to Q-A to Q-J (section 10),
+the fixes from a fresh review of revision 3 (six defects in the design,
+listed in section 10), and one cut: page tables go under `PAGES`, with
+no lock of their own.
 
 Every claim is labelled. **MEASURED**: a figure from a run, with where
 it was run. **TRACED**: read in the code at 9aaec5c, with the file.
@@ -49,10 +52,9 @@ The locks (REASONED; what each guards is section 3):
 | `D[x]` | a word in process `x`'s record | `x`'s descriptor table |
 | `F[x]` | a word in process `x`'s record | the futex waits in `x`'s address space |
 | `P[x]` | a word in each record | the record's state machine and everything about its own waits, calls and notices |
-| `M[x]` | a word in process `x`'s record | `x`'s page tables and the page fields of its record |
 | `SCHED` | one word | the run queue and the idle harts |
 | `SL` | one word | the sleepers' list, `next_wake`, the load averages |
-| `PAGES` | one word | the free pages |
+| `PAGES` | one word | the free pages, every user page table and the page fields of each record (every writer of a table entry also takes or frees pages; split per space if the probe shows it busy) |
 | `H[h]` | a word per hart | hart `h`'s time counters, and the running thread's run-time words |
 | `CLOCK` | one word | the time-of-day offset |
 | `C` | one word | the console and the log |
@@ -118,7 +120,7 @@ value that is a moment old. Each such reader says why.
 | The console and its lines | `kout`, `kconout` | `C` (keeps `console.tst`'s promise that driver output and kernel messages do not land in each other's lines) |
 | Hart controller `HC_SEND` | `harts::ring`, any hart | `SCHED` (ringing is part of taking a hart off the idle list) |
 | `HC_EVENT`, `IRQ_CLAIM`, `IRQ_COMPLETE` | hart 0 only | none: single hart by construction |
-| User page tables | `space::make`, `map` (from `grow_stack`, `window`, `brk`), `devices::drive`, `space::free` | `M[x]` of the owning process. Readers (`mem::user_at`) read entries without it: an entry goes only from 0 to a page while the process lives (TRACED, `space.tst`), so a non-zero entry is final. `map` stores the entry with release order after clearing the page, and the reader's use of the entry as an address is ordered after its load (isa.md 5.5, rule 7). A reader that finds 0 takes `M[x]` and grows, as today |
+| User page tables | `space::make`, `map` (from `grow_stack`, `window`, `brk`), `devices::drive`, `space::free` | `PAGES`. Readers (`mem::user_at`) read entries without it: an entry goes only from 0 to a page while the process lives (TRACED, `space.tst`), so a non-zero entry is final. `map` stores the entry with release order after clearing the page, and the reader's use of the entry as an address is ordered after its load (isa.md 5.5, rule 7). A reader that finds 0 takes `PAGES` and grows, as today |
 | User pages | the process, devices, the kernel's copies | no kernel lock: a copy holds a pin (section 5.3), the bytes race with the process's own threads as today |
 
 TRACED: there is no other mutable kernel state. `grep static` over
@@ -128,12 +130,14 @@ part has only `POOL`.
 ### 3.3 The process record (`PCB_*`, include/layout.s)
 
 New words: `PCB_LOCK` (`P`), and in a process's own record
-`PCB_DLOCK` (`D`), `PCB_FLOCK` (`F`), `PCB_MLOCK` (`M`), and
+`PCB_DLOCK` (`D`), `PCB_FLOCK` (`F`), and
 `PCB_PINNED` (section 5.3), `PCB_GONE` (5.6, Q-D), and `PCB_CALLING`,
 the server's calling set: `NPROC` trytes, set by `call` and cleared by
-`take` under `P[server]`, which replaces `PCB_CALL_LO` and
-`PCB_CALL_HI` (Q-E). About 85 words more a record (81 for the set, six lock and flag words, less the two it replaces), 243 records, some
-three pages more of tables (REASONED; `pages::init`'s `TABLES` grows
+`take`, and by `Proc::ready` from `ST_CALL` (a failed call), under
+`P[server]`, which replaces `PCB_CALL_LO` and
+`PCB_CALL_HI` (Q-E). About 84 words more a record (81 for the set, five lock and flag words,
+less the two it replaces), 243 records, four pages more of tables
+(MEASURED by the reviewer's arithmetic: 84 x 243 words is 3.1 pages) (REASONED; `pages::init`'s `TABLES` grows
 with `PCB_SIZE`, and the smallest RAM the tests boot with must be
 checked against it).
 
@@ -157,12 +161,13 @@ holds that record's lock too (section 6).
 | `PCB_RESV`, `PCB_PINNED` | `reserve`, `fill`, `release`; the copy | `P[client]` |
 | `PCB_DESCS` | `close`, `dup2`, `fdflags`, `give`, `reserve`, `fill`, `release`, `inherit`, `desc::ended`, `forget` | `D[process]` |
 | `PCB_REFS`, `PCB_NAMED` (a server's handle counts) | `count`, from any process's descriptor change | none: `amoadd`, whose old value tells `unref` whether the last one went |
-| Address space: `PTBR`, `ROOTPG`, `MIDPG`, `LEAFPG`, `USERPG`, `IMAGE`, `HEAP`, `STACK`, `MAPPED` | `make`, `map`, `grow_stack`, `brk`, `window`, `thread::start` | `M[process]` (`thread::start` copies `PTBR` under `PROC`, from fields set before the process ran) |
+| Address space: `PTBR`, `ROOTPG`, `MIDPG`, `LEAFPG`, `USERPG`, `IMAGE`, `HEAP`, `STACK`, `MAPPED` | `make`, `map`, `grow_stack`, `brk`, `window`, `thread::start` | `PAGES` (`thread::start` copies `PTBR` under `PROC`, from fields set before the process ran) |
 | Ending: `KILLED`, `ENDING`, `HOW`, `CODE`, `TEXIT`, `THREADS` | `thread::end`, `on_kill`, `thread::exit`, `thread::start`, `bury` | `PROC`, and `P[t]` for `KILLED` (so the kill and the waking of a blocked thread are one step). Racy reads in `ktrap` and `resume`: a kill set a moment after the read is seen at the next trap, within a slice, as a kill of a thread in user mode is today |
 | Signals: `SIGNOTE` | `post`, `stop`, `renote`, `take`, `jobs` | `PROC` and `P[t]`; `resume`'s read is racy as for `KILLED`. A thread going to sleep checks it under `P[t]` (5.2) |
 | Signals: `SIGPEND`, `SIGMASK`, `SIGCATCH`, `SIGIGN`, `SIGENTRY`, `SIGALRM` | `signal.tst`, `alarm` | `PROC` (`sigmask` and `sigreturn` take it: `post` reads every thread's mask) |
 | Jobs, creds, loading: `PARENT`, `PGRP`, `CPGRP`, `CHELD`, `HELD`, `STOP`, `STOPWAIT`, `RUID`..`GROUPS`, `FILE`, `LOADER`, `LOADED`, `IMGSIZE`, `ENVP` | `jobs.tst`, `cred.tst`, `wait::leave`, spawn | `PROC`. `receive`'s halted test (`STOP`, `HELD`) reads racily and is rechecked when a stopped process goes on: `unpark` wakes the server, as today |
 | `PCB_NAME` | `set_name`, `thread::start` | `P[x]` |
+| Every word, at `claim` | `spawn::claim` clears the whole record (`spawn.tst`) | `PROC` and `P[slot]`; the clear skips `PCB_LOCK`, `PCB_DLOCK` and `PCB_FLOCK`, which a racing walker may hold or wait on, and sets the state through `enter` |
 | `PCB_SPACE` | `claim` | `PROC` and `P[x]`; stable for the life of a tenant, so read without a lock by anyone holding the record alive |
 | `PCB_HART`, `PCB_SLICE`, `PCB_SLICEH` | own hart | none: own |
 | `PCB_CPU`, `PCB_RAN`, `PCB_TLOCK` | own hart in `ktrap`, `resume` | `H[h]` of the running hart (`proc` takes `P[x]` then that `H`) |
@@ -220,11 +225,19 @@ TRACED, each with what it needs.
 2. **`numbuf`** (`kputn`'s scratch) onto the stack.
 3. **The system call's outcome** must say what this hart does next
    without reading the thread again (3.4.2): `SCHEDULE` splits into
-   `BLOCKED` (go to `pick`) and `YIELD` (`requeue`).
+   `BLOCKED` (go to `pick`) and `YIELD` (`requeue`). `release` (from
+   `exit`, `on_kill` and `on_fault`) ends in `pick` directly, not in
+   `schedule`, which would read the state of a record already buried
+   and perhaps claimed by another hart (TRACED: `syscall.s`, `j
+   schedule`; `sched.s` reads `PCB_STATE(s0)`).
 4. **The kernel off the user's page table** (3.4.9): once a thread can
    be woken, run and end on another hart while this one is still in the
    kernel on its table, its root page could be freed under this hart.
-   `ktrap` switches to `PTBR_BOOT` (the kernel is mapped globally, and
+   `ktrap` and `retry` switch to `PTBR_BOOT` (`resume` writes the
+   thread's `ptbr` before it branches to `retry`, trap.s, so a retried
+   `receive` or `lookup` would otherwise run, and block, on the user's
+   table; or `resume` writes `ptbr` after that branch, which is the
+   smaller change) (the kernel is mapped globally, and
    every kernel access to user memory goes through the direct map,
    TRACED in `mem.tst`); `resume` switches to the next thread's, as now.
    Cost: one `csrw` a trap, and a TLB miss or two in the kernel's own
@@ -242,8 +255,8 @@ TRACED, each with what it needs.
 7. **The lock routine** takes the lock's address; in debug builds it
    records the owner (hart plus 1) and the lock's rank, and asserts the
    order of section 6 (a hart taking a lock of a rank at or below the
-   last one it holds panics, except `P` locks taken lowest number
-   first). This is the only deadlock check the design has.
+   last one it holds panics, except two `D` or several `P` locks taken
+   lowest number first). This is the only deadlock check the design has.
 8. **Documentation that states the rule** changes with the code that
    breaks it: AGENTS.md "One kernel lock", `kernel/lock.s`'s header,
    trap.s's "ours while we hold the lock", docs/kernel.md Harts,
@@ -266,6 +279,7 @@ Each pair's test and sleep take the same lock:
 | `lookup` / `register` | `NAMES` |
 | `wait` / `bury`, `join` / `bury` | `PROC` |
 | `sleep` / `wake_sleepers` | `P[sleeper]` for the state, `SL` for the list; `wake_sleepers` rechecks the state under `P` |
+| a hart going idle / a thread made ready | `SCHED`: the empty test, `stuck`'s verdict and the idle-list insert are one hold, and the hand-off ring reads the idle list under `SCHED`, so either the ringer sees the idle hart or the idler sees the queued thread |
 
 ### 5.2 The blocking hart lets go of the thread (3.4.2)
 
@@ -288,7 +302,7 @@ may wake it and run it. So:
 branch, where hold time against copy size shows the locked and the
 unlocked copy crossing): under the locks, find the held
 call, check both ranges whole with today's `chunks(..., false)` (which
-may grow a stack: `M`, then `PAGES`), and set `PCB_PINNED` in the client
+may grow a stack: `PAGES`), and set `PCB_PINNED` in the client
 thread; give every lock and copy, walking the same ranges with a lookup
 that never grows; take `P[client]` again and clear the pin.
 
@@ -315,9 +329,13 @@ present hart is on the idle list. A hart leaving `wfi` takes itself off
 the list under `SCHED` before it touches anything else (hart 0's
 hot-plug and device work included), so while this hart holds `SCHED`
 no other hart is in the kernel or in user mode and nothing can change a
-state. If any other hart is awake, the answer is "wait", at once.
-`stuck` then gives `SCHED` and acts (halting, or stepping the shutdown
-under `PROC`), never acting while holding `SCHED`.
+state. If any other hart is awake, the answer is "wait", at once, and the
+hart goes on the idle list in the same `SCHED` hold (5.1), so the last
+two harts cannot each answer "wait" about the other and both sleep:
+whichever takes `SCHED` second finds the other on the list. Acting
+needs `PROC` (`down::idle`, `sched.tst`), which ranks before `SCHED`:
+the hart gives `SCHED`, takes `PROC` then `SCHED`, and decides again
+before it acts.
 
 ### 5.5 Time counters (3.4.6)
 
@@ -332,16 +350,27 @@ today), and every way to
 reach a live process (`call`, `send`, `notify`, `give`, `register`)
 tests liveness under the `P` (or `NAMES`) it already takes, so nothing
 new arrives; then `ipc::ended`, `names::ended` and `desc::ended` walk
-the table taking each record's lock in turn. A `dup2` of a descriptor
-naming the dead server, in another process, either runs before
-`forget` reaches that process (and is cleared with it) or after (and
-finds nothing to copy), since both hold that process's `D`.
+the table taking each record's lock in turn.
+
+`desc::ended` walks **every** process, not until its count of names
+reaches 0 as today (`desc.tst`, the `left` count read once). TRACED
+by the review: with `dup2` and `close` in other processes changing
+`PCB_NAMED` by `amoadd` under their own `D` only, a `dup2` in an
+early process raises the count after it was read, the walk stops
+early, and a later process keeps a descriptor naming the slot, which
+a new tenant would then receive calls on. Walked whole, each process
+is cleared under its own `D`, and after that it can gain a descriptor
+naming the dead server only by copying one: `dup2` needs one in the
+same process (gone), `inherit` runs under `PROC` (serialised with
+`bury`), and `give` and `fill` test the gone mark. The debug check
+becomes `PCB_NAMED == 0` after the walk. Cost: 243 records on a cold
+path.
 
 ### 5.7 Page tables and the kernel's table (3.4.9)
 
 Prerequisite 4: the kernel never runs on a user table, so a space can be
 freed while another hart is in the kernel. `space::free` runs under
-`PROC` with `M[x]`, after `PCB_THREADS` is 0 and no thread of it is
+`PROC` with `PAGES`, after `PCB_THREADS` is 0 and no thread of it is
 pinned (asserted in debug builds).
 
 ### 5.8 Walks of the whole table
@@ -369,23 +398,26 @@ later in the list, except as noted.
    time: `forget` takes and gives each in turn)
 5. `F[x]`
 6. `P[x]`, lowest number first when a path needs several
-7. `M[x]`
-8. `SCHED`
-9. `SL`
-10. `PAGES`
-11. `H[h]`
-12. `CLOCK`
-13. `C`
-14. `POOL`
+7. `SCHED`
+8. `SL`
+9. `PAGES`
+10. `H[h]`
+11. `CLOCK`
+12. `C`
+13. `POOL`
 
 **Out-of-order needs** are met in one of two ways, and each site says
 which:
 
 - **Collect, then act.** `wake_sleepers` collects the due sleepers
-  under `SL`, gives it, then takes each `P[q]` and tests again; an alarm
+  under `SL`, gives it, and runs `down::step(true)` (`sched.tst`) only
+  after, under `PROC`; then takes each `P[q]` and tests again; an alarm
   that sends SIGALRM does so with nothing held (`post` takes `PROC`
-  first). `pick` pops under `SCHED`, gives it, then takes `P[q]` and
-  runs `q` only if it is still `ST_READY` (today's `pick` already passes
+  first; `post` has a second form for callers already holding `PROC`,
+  `bury` and `jobs::stopped`, since the order check panics on a
+  second take). `pick` pops under `SCHED`, gives it, then takes `P[q]` and
+  runs `q` only if it is still `ST_READY`; on an empty queue it does not
+  give `SCHED` before `stuck` and the idle-list insert (5.1, 5.4) (today's `pick` already passes
   over a queued record that is not ready, `sched.tst`).
 - **Try, else start again in order.** `receive` holds `P[p]` and finds
   in its own calling set (Q-E), from `TURN + 1` and wrapping, so the
@@ -394,8 +426,10 @@ which:
   wait); if that fails it gives `P[p]`, takes both lowest first, and
   tests again that `c` still calls `p`.
 
-`Proc::ready` takes `SCHED` inside the `P[x]` its caller holds, and
-rings a hart under `SCHED`. Making ready a thread in `ST_CALL` (its call
+`Proc::ready` takes `SCHED` inside the `P[x]` its caller holds and
+queues; it rings no hart. The idle hand-off ring stays where the fix
+puts it (Q-J), at hand-off in `resume`, which under `K` is just before
+`klock_give` and afterwards is inside `resume`'s `SCHED` hold. Making ready a thread in `ST_CALL` (its call
 failed) also changes its server's `CALLERS`: the caller holds both `P`
 locks.
 
@@ -409,21 +443,21 @@ REASONED. Hot paths first.
 | `receive(p)` | `P[p]`; then `P[c]` by try or restart; `SCHED` never (the caller stays blocked in `ST_REPLY`) |
 | `reply(p, c)` | `D[c's process]` if `c` has reservations, `P[p]`, `P[c]`, `SCHED` |
 | `pass(p, c, to)` | `D[c's process]` if reservations, `P` of the three lowest first, `SCHED` if `to` was receiving |
-| copies | `P[p]`, `P[c]`, `M` and `PAGES` if a stack grows; none during the bytes; `P[c]` to unpin |
-| `give`, `reserve`, `fill` | `D[c's process]`, `P[p]`, `P[c]` |
+| copies | `P[p]`, `P[c]`, `PAGES` if a stack grows (either or both); none during the bytes; `P[c]` to unpin |
+| `give`, `reserve`, `fill` | `D[c's process]`, then `P[p]`, `P[c]` and, when the server `p` is a thread, `P[p's process]` (`put` clears `PCB_CLOSED` there, `desc.tst`), lowest first |
 | `close`, `dup2`, `fdflags` | `D[own]`; `unref` then takes `P[server]` for the closed notice |
-| futex wait | `F[own]`, `P[p]`; a page that must grow first gives both, grows under `M` and `PAGES`, and starts again in order (Q-G) |
+| futex wait | `F[own]`, `P[p]`; a page that must grow first gives both, grows under `PAGES`, and starts again in order (Q-G) |
 | futex wake | `F[own]`, each waiter's `P` in turn, `SCHED` |
 | `send` / `recv` | `P[p]`, `P[q]` lowest first, `SCHED` |
 | `notify`, `rouse` | `P[q]`, `SCHED` |
 | `sleep`, `alarm` | `P[p]`, `SL` |
 | timer, `requeue`, `pick`, `idle` | `P[p]` (requeue), `SCHED`; `pick` as above; `H[h]` for the counters |
 | device interrupts (hart 0) | `DEV`, `P[driver]`, `SCHED`; `POOL` |
-| `brk`, `window`, faults that grow the stack | `M[own]`, `PAGES` |
-| `drive`, `arm` | `DEV`, `M[own]` |
+| `brk`, `window`, faults that grow the stack | `PAGES` |
+| `drive`, `arm` | `DEV`, `PAGES` |
 | `register`, `lookup` | `NAMES`, `P[p]` (lookup's sleep), each `P[q]` to wake lookups |
-| spawn, spawnw, spawnas, loadw | `PROC`, `D[parent]` (inherit), `P[child]`, `M[child]`, `PAGES` |
-| `exit`, kill, faults that end, `release`, `bury` | `PROC`, then per record `D`, `P`, `M`, `PAGES`, `DEV`, `NAMES` as each step needs, one record at a time, in this order |
+| spawn, spawnw, spawnas, loadw | `PROC`, `D[parent]` (inherit), `P[child]`, `PAGES` |
+| `exit`, kill, faults that end, `release`, `bury` | `PROC`, then as each step needs `NAMES`, `DEV`, `D`, `P`, `PAGES` in section 6's order; readying a thread in `ST_CALL` holds `P[t]` and `P[server]` lowest first, after `D` for `desc::release` |
 | signals (`post`, `sigaction`, `sigmask`, `sigreturn`, `take`) | `PROC`, each thread's `P`, and its server's `P` for `mark_held` (lowest first) |
 | `wait`, `waitpid`, `join`, thread start and exit | `PROC`, `P` of each record changed |
 | jobs, creds, `stepclock` | `PROC`; `CLOCK` for the clock |
@@ -461,7 +495,7 @@ speedup is expected from these PRs; their cost is measured (section 9).
 
 - **B1. Leaves:** `PAGES`, `C`, `POOL`, `CLOCK`, `H[h]`, `ticks` by
   `amoadd`.
-- **B2. Address spaces:** `M[x]`, the release-ordered `map`.
+- **B2. Address spaces:** page tables under `PAGES`, the release-ordered `map`.
 - **B3. The scheduler:** `SCHED`, `SL`; `pick`'s pop-then-lock;
   `wake_sleepers`' collect-then-act; `stuck` (5.4); `idle`'s list.
 - **B4. Records:** `P[x]` at all 43 state changes and every field of
@@ -556,7 +590,6 @@ is the author's choice (Q-H).
 | "c's call waits for q" | `call`, `pass` | `receive`, `ended`, `unpark`, `Proc::ready` | `mark_calling(q, c)`, `unmark_calling(q, c)`, `calling(q, c)`: the calling set's only access |
 | A pin | the copy | `thread::end`, `space::free`'s assert | `pin`, `unpin`, `pinned` |
 | "x is alive and can be reached" | `claim`, burial's gone mark | `call`, `send`, `notify`, `give`, `register` | `Proc::lives`, tested under the lock the caller holds |
-| Which lock owns a word | section 3 | the debug assertions | one `owner_of`-style table per subsystem, beside the assertions |
 | A lock's rank | section 6 | the order check | names in `include/layout.s` |
 | Lock waits | every take | `PCB_TLOCK`, `hart_lock`, `ps -o lock`, `top` | one `count_wait` |
 
@@ -606,8 +639,49 @@ The author's answers, 2026-12-26, with where each lands.
 | Q-I: a test-only hold point in the unlocked copy | yes, debug builds only | 8.2 |
 | Q-J: where the idle hand-off wake-up goes | keep the fix's placement, under `SCHED`; measure idle holds at 6 harts in C2 | section 9 |
 
-No question is open. New ones from review or from phase B's
-measurements go here.
+### Fixed after a fresh review of revision 3
+
+Each was found against the code (CONFIRMED by the reviewer unless
+marked) and is fixed where named:
+
+1. Burial's descriptor walk stopped early on a count other processes
+   change: it now walks every process (5.6).
+2. A hart could test the run queue empty, give `SCHED`, and go idle
+   after a waker had already looked for an idle hart, losing the wake;
+   and the last two harts could each judge the other awake and both
+   sleep (REASONED). The empty test, `stuck`'s verdict and the idle-list
+   insert are now one `SCHED` hold (5.1, 5.4, 6).
+3. `claim` clears the whole record, lock words included: the clear
+   skips them (3.3).
+4. `release` ends in `schedule`, which reads a record that may already
+   be buried and claimed: it goes to `pick` (prerequisite 3).
+5. The retry path runs on the user's table, past `ktrap`'s switch
+   (prerequisite 4).
+6. `give` and `fill` change the server's process record too (6.1).
+
+Smaller ones fixed with them: `post` gets a form for callers already
+holding `PROC`; `wake_sleepers` runs the shutdown step after giving
+`SL`; the ending row follows section 6's order; two `D` locks follow the
+lowest-first rule; the calling set is also cleared by a failed call;
+the idle ring's place now matches Q-J's answer everywhere.
+
+### Open: two more locks that may not need to exist
+
+From the over-engineering review. Neither changes correctness; each
+removes a lock and its rank, so there is less to get wrong.
+
+- **Q-K. Should the sleepers' list share the run queue's lock?** The
+  timer already checks the sleepers from inside `pick`, which holds
+  `SCHED`. One lock means one less rank and no special reading of the
+  wake-up time. The cost: every `sleep` and `alarm` waits on the run
+  queue's lock, which is the hottest lock after this change; if the
+  probe shows it busy, split them again.
+- **Q-L. Should the entropy pool use the device lock?** The pool is fed
+  only from device interrupts, which already hold `DEV`, and read by
+  the rare `random` call. Sharing `DEV` removes a lock; the cost is a
+  `random` call waiting behind an interrupt's work, which is short.
+
+New questions from phase B's measurements go here.
 
 ## 11. Risks
 
