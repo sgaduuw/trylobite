@@ -78,7 +78,10 @@ def test_fsck_reports_a_record_with_too_short_a_key(shell):
 
 def test_a_disk_that_keeps_changing_is_not_judged(shell):
     disk = bin_disk(loop="while true; do echo x > /f; done\n")
-    out = said(shell, "sh /loop &\nfsck\nkill %1\nfsck\necho $?\n", disk)
+    # kill does not wait for the loop to end, and the shell names a job's end
+    # only once it has, so without the wait the end can come after the next
+    # prompt or before it, whichever the harts' timing gives.
+    out = said(shell, "sh /loop &\nfsck\nkill %1\nwait %1\nfsck\necho $?\n", disk)
     assert (
         "$ fsck\nfsck: the disk kept changing while it was checked; try again\n"
         "sh: exit 8\n" in out
