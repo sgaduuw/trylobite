@@ -2,7 +2,6 @@
 // process table (include/layout.s), by its address.
 
 use globals;
-use harts;
 use kdata;
 use layout::NPROC;
 use layout::PCB_A1;
