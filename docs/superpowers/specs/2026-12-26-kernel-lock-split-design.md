@@ -8,6 +8,7 @@ land first.
 Revision 2, same day. The author chose fine locks everywhere and no big
 lock ("Q1: all at once"), and one boot page for nine full-size kernel
 stacks ("Q3"). The first revision's reader/writer route is gone.
+Revision 3 folds in the author's answers to Q-A to Q-J (section 10).
 
 Every claim is labelled. **MEASURED**: a figure from a run, with where
 it was run. **TRACED**: read in the code at 9aaec5c, with the file.
@@ -60,8 +61,8 @@ The locks (REASONED; what each guards is section 3):
 `PROC` is a lock only the cold paths take (spawn, exit, kill, wait,
 thread start and end, signals, jobs, creds). It is a fine lock in the
 sense that matters: no hot path (call, receive, reply, copies, read,
-write, futex, the scheduler, interrupts) takes it. Q-B asks whether to
-split it further.
+write, futex, the scheduler, interrupts) takes it. It stays one lock
+until the hold probe shows it busy, and is split then (Q-B).
 
 The design lands in pieces (section 7): instruments and per-hart stacks
 first, then copies outside `K`, then the fine locks added **while `K` is
@@ -128,8 +129,13 @@ part has only `POOL`.
 
 New words: `PCB_LOCK` (`P`), and in a process's own record
 `PCB_DLOCK` (`D`), `PCB_FLOCK` (`F`), `PCB_MLOCK` (`M`), and
-`PCB_PINNED` (section 5.3). Four words more a record, 243 records
-(REASONED; `pages::init`'s `TABLES` grows with `PCB_SIZE`).
+`PCB_PINNED` (section 5.3), `PCB_GONE` (5.6, Q-D), and `PCB_CALLING`,
+the server's calling set: `NPROC` trytes, set by `call` and cleared by
+`take` under `P[server]`, which replaces `PCB_CALL_LO` and
+`PCB_CALL_HI` (Q-E). About 85 words more a record (81 for the set, six lock and flag words, less the two it replaces), 243 records, some
+three pages more of tables (REASONED; `pages::init`'s `TABLES` grows
+with `PCB_SIZE`, and the smallest RAM the tests boot with must be
+checked against it).
 
 **The one rule for state:** `PCB_STATE` is written only by a hart
 holding `P[x]`, through `Proc::enter`, which asserts it in debug
@@ -144,7 +150,7 @@ holds that record's lock too (section 6).
 | `PCB_QUEUED` | `enqueue`, `pick`, `unlist` | `SCHED` |
 | `PCB_LISTED`, `PCB_ALARM`, `PCB_ALARMH` | `sleeps_until`, `wake_sleepers`, `unlist`; `alarm`, `ipc::ended` | `LISTED` under `SL`; the alarm's time under `P[x]` (`alarm` holds `P[x]`, then `SL`) |
 | `PCB_PEER` | `call`, `pass` | `P[x]`, and the server's `P` as the call is queued (6.1) |
-| Server side: `CALLERS`, `CALL_LO`/`CALL_HI` (or the calling set, Q-E), `TURN`, `SERVES`, `RETRY` | `call`, `receive`, `take`, `Proc::ready`, `retry_if` | `P[server]` |
+| Server side: `CALLERS`, the calling set `PCB_CALLING`, `TURN`, `SERVES`, `RETRY` | `call`, `receive`, `take`, `Proc::ready`, `retry_if` | `P[server]` |
 | Notices: `PENDING`, `IRQS`, `RANG`, `CLOSED`, `SIGNALS`, `NOTES`, `NFLAGS`, `INTRS` | `rouse` and callers, `mark_held`, `take_notice` | `P[x]` |
 | `PCB_INTR` | `mark_held`, `interrupted_caller` | `P[x]` |
 | `PCB_MAIL`, `PCB_FULL` | `send`, `recv` | `P[receiver]` |
@@ -222,12 +228,14 @@ TRACED, each with what it needs.
    every kernel access to user memory goes through the direct map,
    TRACED in `mem.tst`); `resume` switches to the next thread's, as now.
    Cost: one `csrw` a trap, and a TLB miss or two in the kernel's own
-   mappings if `PTBR_BOOT`'s ASID differs (REASONED; Q-F).
+   mappings if `PTBR_BOOT`'s ASID differs (REASONED). Chosen (Q-F); A2
+   measures its step cost at 1 hart.
 5. **Lock waits are counted for every lock.** `klock_take` adds its wait
    to `hart_lock` and leaves it for `ktrap` to add to `PCB_TLOCK`. Every
    take of every lock counts into a per-hart running total that the hart
    folds into `hart_lock` and the running thread's `PCB_TLOCK` under its
-   own `H[h]` (Q-C).
+   own `H[h]`. PI_LOCK and HI_LOCK are the sum of every lock's waits
+   (Q-C); the hold probe breaks them down by lock.
 6. **The hold probe** (`diag-hold`) updates one table with plain stores
    in `klock_give`: it needs a table per hart (summed when printed) and a
    lock index in its reason, once holds overlap.
@@ -276,7 +284,9 @@ may wake it and run it. So:
 
 ### 5.3 Copies, and the pin (3.4.3, 3.4.4)
 
-`copyin` and `copyout` above a size (Q-A): under the locks, find the held
+`copyin` and `copyout` above a size (Q-A: set by measurement on A3's
+branch, where hold time against copy size shows the locked and the
+unlocked copy crossing): under the locks, find the held
 call, check both ranges whole with today's `chunks(..., false)` (which
 may grow a stack: `M`, then `PAGES`), and set `PCB_PINNED` in the client
 thread; give every lock and copy, walking the same ranges with a lookup
@@ -317,7 +327,8 @@ where it took `K`, and `hartinfo` and `proc` take the `H` they read.
 ### 5.6 Burial (3.4.8)
 
 `bury` runs under `PROC`. It first marks the record gone under `P[p]`
-(`ST_DYING` for a process, or a gone word: Q-D), and every way to
+(`PCB_GONE`, a word of its own: Q-D; no state changes earlier than
+today), and every way to
 reach a live process (`call`, `send`, `notify`, `give`, `register`)
 tests liveness under the `P` (or `NAMES`) it already takes, so nothing
 new arrives; then `ipc::ended`, `names::ended` and `desc::ended` walk
@@ -336,8 +347,8 @@ pinned (asserted in debug builds).
 ### 5.8 Walks of the whole table
 
 `stuck`, `sample_load`, `any_waits`, `ipc::ended`, `names::wake_lookups`,
-futex `wake`, `waiter`, `leave`, `free_slot`, `interrupted_caller` and
-`receive`'s scan of its callers read records without holding their
+futex `wake`, `waiter`, `leave`, `free_slot` and `interrupted_caller`
+read records without holding their
 locks. Rule: **a walk reads racily to find candidates and acts on each
 one only under its lock, after testing it again.** A walk that only
 counts (`sample_load`) is a statistic and acts on nothing. `stuck` is
@@ -377,7 +388,9 @@ which:
   runs `q` only if it is still `ST_READY` (today's `pick` already passes
   over a queued record that is not ready, `sched.tst`).
 - **Try, else start again in order.** `receive` holds `P[p]` and finds
-  caller `c` with a lower number: it tries `P[c]` once (`lr`/`sc`, no
+  in its own calling set (Q-E), from `TURN + 1` and wrapping, so the
+  round robin `tests/test_ipc.py` pins stays, a caller `c` with a lower
+  number: it tries `P[c]` once (`lr`/`sc`, no
   wait); if that fails it gives `P[p]`, takes both lowest first, and
   tests again that `c` still calls `p`.
 
@@ -399,7 +412,7 @@ REASONED. Hot paths first.
 | copies | `P[p]`, `P[c]`, `M` and `PAGES` if a stack grows; none during the bytes; `P[c]` to unpin |
 | `give`, `reserve`, `fill` | `D[c's process]`, `P[p]`, `P[c]` |
 | `close`, `dup2`, `fdflags` | `D[own]`; `unref` then takes `P[server]` for the closed notice |
-| futex wait | `F[own]`, `P[p]` (and `M` if a page must grow: Q-G) |
+| futex wait | `F[own]`, `P[p]`; a page that must grow first gives both, grows under `M` and `PAGES`, and starts again in order (Q-G) |
 | futex wake | `F[own]`, each waiter's `P` in turn, `SCHED` |
 | `send` / `recv` | `P[p]`, `P[q]` lowest first, `SCHED` |
 | `notify`, `rouse` | `P[q]`, `SCHED` |
@@ -485,9 +498,8 @@ so each speedup and each new concurrency is measured and tested alone:
 
 A path without `K` runs beside paths that still take it; that is safe
 because every shared word is guarded by its owning lock in both
-(REASONED: it is the definition of phase B's coverage). If the author
-reads "all at once" as one switch instead, C1 to C4 collapse into one
-PR; Q-H asks.
+(REASONED: it is the definition of phase B's coverage). Path by path
+is the author's choice (Q-H).
 
 ## 8. State dimensions, tests and shared predicates
 
@@ -527,7 +539,7 @@ PR; Q-H asks.
   and that no page of a pinned client is freed (a debug assert in
   `space::free`); with the `thread::end` skip removed, that assert must
   fire. A debug hold point in the unlocked copy, released by the test,
-  hits the window every run (Q-I).
+  hits the window every run (Q-I: adopted, debug builds only).
 - Deadlock and power-off: `msg_done`, `msg_deadlock` and shutdown at 1
   and 6 harts; mutant: `stuck` deciding with another hart awake must
   power off early.
@@ -541,7 +553,7 @@ PR; Q-H asks.
 | This hart's kernel stack | boot's stack page | `ktrap`, `retry`, panic paths | `kstack_of(hart)` |
 | A system call's outcome | `syscall::run` | `kernel/syscall.s` | names in `include/layout.s` |
 | "p holds c's call" | `take` | `client_of`, `give`, `reserve`, `fill`, `pass`, pin asserts | `holds(p, c)` |
-| "c's call waits for q" | `call`, `pass` | `receive`, `ended`, `unpark`, `Proc::ready` | `calls(c, q)` (or the calling set, Q-E) |
+| "c's call waits for q" | `call`, `pass` | `receive`, `ended`, `unpark`, `Proc::ready` | `mark_calling(q, c)`, `unmark_calling(q, c)`, `calling(q, c)`: the calling set's only access |
 | A pin | the copy | `thread::end`, `space::free`'s assert | `pin`, `unpin`, `pinned` |
 | "x is alive and can be reached" | `claim`, burial's gone mark | `call`, `send`, `notify`, `give`, `register` | `Proc::lives`, tested under the lock the caller holds |
 | Which lock owns a word | section 3 | the debug assertions | one `owner_of`-style table per subsystem, beside the assertions |
@@ -567,88 +579,35 @@ Run on coruscant by the author; nothing here was run there.
 
 | PR | Expect (REASONED) | Falsified by |
 |---|---|---|
-| A1, A2 | no change beyond the passes' spread | a throughput change; a guard word overwritten |
+| A1 | no change beyond the passes' spread | a throughput change; a guard word overwritten |
+| A2 | throughput flat; a small step cost at 1 hart from the page-table switch at every trap (`make benchmark` steps, Q-F) | a step cost large enough to show in httpbench at 1 hart |
 | A3 | copies' held ticks fall to their checks and unpin; big4 at 6 harts no longer below 3 harts | copy held ticks not falling |
 | B1 to B6 | throughput flat at 3 and 6 harts (`K` still the limit); a step cost at 1 hart, since each request now takes several locks where it took one | more than a few percent at 1 hart, which would also bound phase C's gain |
 | C1 | ipd's PI_LOCK at 6 harts falls well below 27 to 29%; `P[ipd]` busy becomes ipd's ceiling | `K` still busy above half: a hot path still takes it |
-| C2 | idle and pick holds leave `K`; `SCHED` busy measured | `SCHED` busy near `K`'s old figure: the run queue is the new single lock |
+| C2 | idle and pick holds leave `K`; `SCHED` busy measured; idle holds per request at 6 harts no higher than with the hand-off fix under `K` (Q-J) | `SCHED` busy near `K`'s old figure: the run queue is the new single lock |
 | C3, C4 | the rest; `K` gone | |
 
-## 10. Questions for the author
+## 10. Decisions
 
-Q1 and Q3 are answered (fine locks everywhere, no big lock; one boot
-page of nine full-size stacks). Lettered now, so they don't collide with
-the old numbers.
+The author's answers, 2026-12-26, with where each lands.
 
-- **Q-A. How big must a copy be before it runs without locks?** Giving
-  the locks up and taking them again costs a few lock operations, so a
-  copy of a few trytes is cheaper done inside the lock. A low threshold
-  frees the lock for more copies but adds lock traffic to small ones; a
-  high one leaves small copies holding the lock. The suggestion is to
-  measure hold time against size on A3's branch and set it where the two
-  cross; a page is the first guess. Costs nothing to change later.
-- **Q-B. One lock for all the cold paths (`PROC`), or several?** One
-  lock means spawn, exit, kill, wait, signals and job control all queue
-  behind each other, which is simple to reason about and costs little if
-  they are rare, as they are under httpbench (REASONED: they are not in
-  the measured hold table). Several (say, a lock per process family)
-  would let unrelated spawns and exits run at once, at the cost of more
-  orderings to get right in the hardest code. Suggested: one, split
-  later if the probe shows it busy.
-- **Q-C. What should `ps -o lock` and `top`'s `lk` count?** With one
-  lock they count waiting for it. With many, they can count waiting for
-  any of them (one number, comparable with today's), or only some. The
-  suggestion is the sum of all, with the hold probe breaking it down by
-  lock; the cost is that the number's meaning changes slightly across
-  the release that lands phase C.
-- **Q-D. How does a process being buried say "gone" to new callers?**
-  Either it enters `ST_DYING` earlier than today (a state change that
-  wait and the tests see) or it gets a separate one-word mark. The state
-  is fewer words and one fewer thing to test, but moves a state other
-  code reads; the mark changes nothing visible. Suggested: the mark.
-- **Q-E. How does `receive` find its callers?** Today it scans the
-  records between the lowest and highest caller. Without the big lock
-  that scan still works, as long as each caller it finds is checked
-  again under that caller's lock. The alternative is a set of calling
-  slots kept in the server's own record (243 trytes each, about three
-  more pages of tables), which `receive` scans without looking at other
-  records at all. The scan is the smaller change; the set is simpler to
-  reason about and likely faster for a busy server. Suggested: the set,
-  as the long-lived fix; the scan is the quick one.
-- **Q-F. Should the kernel switch to the boot page table on every
-  trap?** It must not keep running on a process's table once that
-  process can end on another hart. Switching at every trap costs one
-  register write a trap and maybe a few TLB misses; the other way is to
-  make freeing wait until no hart has that table loaded, which costs
-  nothing per trap but adds a wait to every process's end and a word per
-  hart. Suggested: switch at every trap, and measure the step cost at 1
-  hart in A2.
-- **Q-G. Should a futex wait ever grow the stack?** Today the futex
-  check reads user memory through the same lookup that grows a stack.
-  Allowing it under the futex lock means taking the address-space and
-  page locks inside it; refusing (and treating a missing page as a
-  fault, or retrying with the locks in order) is simpler. Suggested:
-  retry in order; it never happens in practice, since a futex word is
-  in memory the thread has already used.
-- **Q-H. Drop the big lock path by path, or all in one switch?** Path by
-  path (C1 to C4) measures and tests each new concurrency alone and
-  gives a speedup per PR; one switch is one PR that turns everything on
-  at once, with one large measurement and one large debugging surface.
-  The end state is the same. Suggested: path by path.
-- **Q-I. A test-only hold point inside the unlocked copy?** Without it,
-  "the client was killed in the middle of a copy" happens only when
-  timing allows, so a test of it may pass without testing anything. With
-  it, a debug build waits at a known point until the test releases it,
-  so the case is tested every run. Costs a few lines in debug builds
-  only. Suggested: yes.
-- **Q-J. Where does the idle hand-off wake-up go?** The fix landing now
-  rings an idle hart just before the big lock is given back, so the
-  woken hart doesn't queue behind it. Without the big lock, a woken hart
-  queues only on the run queue's lock. Ringing at once when work is
-  queued (simplest) may wake harts that find nothing again; ringing on
-  the way back to user mode (today's fix, moved) keeps the wake-ups few.
-  Suggested: keep the fix's placement, under `SCHED`, and measure idle
-  holds at 6 harts in C2.
+| Question | Answer | Where |
+|---|---|---|
+| Q1: reader/writer `K`, or fine locks everywhere | fine locks everywhere, no `K` | the whole design |
+| Q3: where the per-hart stacks live | one page at boot, nine full-size stacks | prerequisite 1, A1 |
+| Q-A: when a copy runs without locks | measure for the best fit | 5.3; A3 measures hold time against size |
+| Q-B: one lock for the cold paths or several | one now, split when needed | section 2, `PROC` |
+| Q-C: what `ps -o lock` and `top`'s `lk` count | the sum of every lock's waits | prerequisite 5 |
+| Q-D: how a process being buried says "gone" | a mark of its own, `PCB_GONE` | 3.3, 5.6 |
+| Q-E: how `receive` finds its callers | the calling set in the server's record | 3.3, 6, 8.3 |
+| Q-F: the boot page table at every trap | yes; measure the step cost at 1 hart in A2 | prerequisite 4, section 9 |
+| Q-G: may a futex wait grow the stack | no: give the locks, grow, start again in order | 6.1 |
+| Q-H: drop `K` path by path or in one switch | path by path | phase C |
+| Q-I: a test-only hold point in the unlocked copy | yes, debug builds only | 8.2 |
+| Q-J: where the idle hand-off wake-up goes | keep the fix's placement, under `SCHED`; measure idle holds at 6 harts in C2 | section 9 |
+
+No question is open. New ones from review or from phase B's
+measurements go here.
 
 ## 11. Risks
 
