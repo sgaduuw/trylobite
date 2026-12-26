@@ -28,6 +28,7 @@ use layout::PCB_A3;
 use layout::PCB_CODE;
 use layout::PCB_HOW;
 use layout::PCB_PARENT;
+use layout::PCB_PINNED;
 use layout::PCB_SPACE;
 use layout::PCB_STOP;
 use layout::PCB_STOPWAIT;
@@ -172,6 +173,8 @@ pub fn drives_any(p: Proc) -> bool {
 // (thread::end), and the pages go back once the last has, the process then buried;
 // until then it waits as ST_DYING.
 pub fn release(p: Proc) {
+    // A pinned thread ends only once its server's copy unpins it (ipc.tst).
+    debug_assert(p.get(PCB_PINNED) == 0);
     let own = p.space();
     if p.get(PCB_TEXIT) == 0 {
         thread::end(own, p.get(PCB_A0), p.get(PCB_A1));

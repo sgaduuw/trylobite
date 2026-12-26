@@ -46,6 +46,7 @@ use layout::PCB_KILLED;
 use layout::PCB_NAME;
 use layout::PCB_PARENT;
 use layout::PCB_PC;
+use layout::PCB_PINNED;
 use layout::PCB_PTBR;
 use layout::PCB_SP;
 use layout::PCB_SPACE;
@@ -252,9 +253,9 @@ pub fn end(own: Proc, how: Word, code: Word) {
         // What has ended is not in the ring, or was ending already.
         debug_assert(t.is_alive() && t.state() != ST_DYING);
         t.set(PCB_KILLED, 1);
-        if t.state() < 0 {
-            t.ready(); // nothing else would wake it
-        }
+        if t.state() < 0 && t.get(PCB_PINNED) == 0 {
+            t.ready(); // nothing else would wake it; a pinned one, its server's
+        } // copy (ipc.tst, copy_call), once its pages are done with
         t = after(t, own);
         if t == own {
             return;

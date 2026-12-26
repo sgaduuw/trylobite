@@ -548,7 +548,16 @@ calls, as the file, disk, console and pipe servers do: `call` sends it four word
 until it replies with four of its own. The server takes calls one at a
 time with `receive`, which says who called; while it holds a call, it
 may copy to and from the caller's memory with `copyin` and `copyout`,
-which is how a path or a buffer named in the call travels. Calls that
+which is how a path or a buffer named in the call travels. A copy of
+more than `COPY_UNLOCKED` trytes (`tryst/kernel/ipc.tst`) is made with
+the kernel lock given: both ranges are checked whole under it, which may
+grow a stack, the caller is pinned (`PCB_PINNED`), and the lock is taken
+again once the trytes are across. While pinned, the caller's pages stay:
+only the server thread holding its call can answer it, a signal never
+cuts a held call short, and a kill leaves it held until the copy unpins
+it, which then readies it to end. Pages, once mapped, stay while their
+process lives, so the walk without the lock finds what the check did.
+Calls that
 wait together are taken round robin by slot: the first process calling
 after the one taken last, wrapping from the table's last slot to its
 first, so none waits longer than a lap of the others (tests/test_ipc.py

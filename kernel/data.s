@@ -27,6 +27,7 @@ next_wakeh: .word 0                    # low word and high (TIMEH_TICKS)
 clock_secs: .word 0                    # the time of day's offset from the real-time
 clock_us:   .word 0                    # clock: seconds, then 0..999,999 µs (SYS_STEPCLOCK)
 
+copy_hold: .word 0                     # kernel/lock.s, kunlock: 0 but in tests
 klock:  .word 0                        # the kernel lock: 0 while free, else the
                                        # hart holding it, from 1 (kernel/lock.s)
 idle_harts: .words NHART               # 1: the hart waits for work, by index

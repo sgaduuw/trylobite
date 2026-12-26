@@ -64,6 +64,29 @@ klock_give:
         amoswap.rl zero, zero, (t0)
         ret
 
+# kunlock, krelock: klock_give and klock_take for the kernel's Tryst, around
+# a copy made without the lock (ipc.tst, copy_call). krelock gives the ticks
+# it waited in a0. kunlock waits copy_hold steps after it gives the lock, 0
+# but in tests, so that another hart may act in the copy's window.
+# Neither takes a frame: ra waits in t5, which klock_give and klock_take
+# leave alone (and their panics never return).
+kunlock:
+        mv    t5, ra
+        call  klock_give
+        lw    t0, copy_hold
+1:      blez  t0, 2f
+        addi  t0, t0, -1
+        j     1b
+2:      mv    ra, t5
+        ret
+
+krelock:
+        mv    t5, ra
+        call  klock_take
+        mv    a0, t1
+        mv    ra, t5
+        ret
+
 # A take of the lock this hart holds, or a give of one it does not: a
 # kernel bug, so say which and power off, as a panic does (kernel/rt.s).
 lock_twice:

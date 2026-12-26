@@ -56,16 +56,19 @@ use layout::PCB_FULL;
 use layout::PCB_INTR;
 use layout::PCB_INTRS;
 use layout::PCB_IRQS;
+use layout::PCB_KILLED;
 use layout::PCB_MAIL;
 use layout::PCB_NFLAGS;
 use layout::PCB_NOTES;
 use layout::PCB_PARENT;
 use layout::PCB_PEER;
 use layout::PCB_PENDING;
+use layout::PCB_PINNED;
 use layout::PCB_RANG;
 use layout::PCB_SERVES;
 use layout::PCB_SIGNALS;
 use layout::PCB_SIGNOTE;
+use layout::PCB_TLOCK;
 use layout::PCB_TURN;
 use layout::ST_CALL;
 use layout::ST_EXITED;
@@ -74,6 +77,7 @@ use layout::ST_RECV;
 use layout::ST_REPLY;
 use mem::page_left;
 use mem::user_at;
+use mem::user_have;
 use proc::Proc;
 use proc::is_pid;
 use signal;
@@ -456,7 +460,7 @@ pub fn pass(p: Proc) -> Word {
 // copyin(pid, from, to, n): from the caller's memory to the server's.
 pub fn copyin(p: Proc) -> Word {
     match client_of(p, p.get(PCB_A1)) {
-        Some(c) => copy_mem(c, p.get(PCB_A2), p, p.get(PCB_A3), p.get(PCB_A4)),
+        Some(c) => copy_call(p, c, c, p.get(PCB_A2), p, p.get(PCB_A3), p.get(PCB_A4)),
         None => E_NOPROC,
     }
 }
@@ -464,9 +468,47 @@ pub fn copyin(p: Proc) -> Word {
 // copyout(pid, from, to, n): from the server's memory to the caller's.
 pub fn copyout(p: Proc) -> Word {
     match client_of(p, p.get(PCB_A1)) {
-        Some(c) => copy_mem(p, p.get(PCB_A2), c, p.get(PCB_A3), p.get(PCB_A4)),
+        Some(c) => copy_call(p, c, p, p.get(PCB_A2), c, p.get(PCB_A3), p.get(PCB_A4)),
         None => E_NOPROC,
     }
+}
+
+// A copy of more trytes than this is made without the kernel lock: below it,
+// giving the lock and taking it again holds the lock longer than the copy
+// would. Where the two cross, measured (docs/decisions, 2026-12-26, copies
+// outside the kernel lock).
+pub const COPY_UNLOCKED: Word = 570;
+
+// kernel/lock.s: give the kernel lock, and take it again, counting the ticks
+// waited into hart_lock and giving them.
+extern fn kunlock();
+extern fn krelock() -> Word;
+
+// copy_mem for server `p`, which holds client `c`'s call: a long copy is made
+// with the kernel lock given. Both ranges are checked whole under the lock
+// first, which may grow a stack; then `c` is pinned (PCB_PINNED), so its pages
+// stay while the bytes go: only `p` can answer its call, `p` cannot end while it
+// copies, and thread::end leaves a pinned thread for the unpin to ready. The
+// copy's walk finds only pages the check found, as a page, once mapped, stays
+// while its process lives (space.tst). `p`'s own pages stay as `p` is a live
+// thread of its space.
+fn copy_call(p: Proc, c: Proc, src: Proc, at: Word, dst: Proc, to: Word, n: Word) -> Word {
+    if n <= COPY_UNLOCKED {
+        return copy_mem(src, at, dst, to, n);
+    }
+    if !chunks(src, at, dst, to, n, false) {
+        return E_FAULT;
+    }
+    c.set(PCB_PINNED, 1);
+    unsafe { kunlock() };
+    chunks(src, at, dst, to, n, true);
+    let waited = unsafe { krelock() };
+    p.set(PCB_TLOCK, p.get(PCB_TLOCK) + waited); // as ktrap counts its own
+    c.set(PCB_PINNED, 0);
+    if c.get(PCB_KILLED) != 0 && c.state() == ST_REPLY {
+        c.ready(); // its process ended while pinned: thread::end left it
+    }
+    0
 }
 
 // notify(pid): mark the caller in process pid's PCB_SIGNALS and wake it if it
@@ -550,13 +592,15 @@ pub fn copy_mem(src: Proc, at: Word, dst: Proc, to: Word, n: Word) -> Word {
 
 // Walk copy_mem's pieces, a piece ending where either side's page does, copying
 // each if `copies`; false, having stopped, at a tryte either process does not
-// have.
+// have. Only the check, without `copies`, may grow a stack: the copy follows
+// one, so finds every page there, and may run without the kernel lock.
 fn chunks(src: Proc, at: Word, dst: Proc, to: Word, n: Word, copies: bool) -> bool {
     let mut done = 0;
     while done < n {
-        let a = user_at(src, at + done);
-        let b = user_at(dst, to + done);
+        let a = if copies { user_have(src, at + done) } else { user_at(src, at + done) };
+        let b = if copies { user_have(dst, to + done) } else { user_at(dst, to + done) };
         if a == 0 || b == 0 {
+            debug_assert(!copies); // the check found every page
             return false;
         }
         let left = builtin::min(page_left(at + done), page_left(to + done));

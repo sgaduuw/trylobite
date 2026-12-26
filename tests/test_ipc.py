@@ -2487,3 +2487,202 @@ def test_a_system_call_on_a_process_page_table_panics(old, new):
     assert "trylobite: panic, a system call ran on a process's page table\n" in (
         result.console
     ), result.console
+
+
+# A long copy: more than COPY_UNLOCKED (tryst/kernel/ipc.tst), so it is made
+# without the kernel lock, its client pinned.
+LONG = 2187
+
+# The server, process 1: it copies LONG trytes, each 1 but the last, 2, out to
+# where its one caller names, prints what copyout said, replies and exits.
+LONG_SERVER = f"""
+        .gp   USER_GP
+1:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, 1b
+        mv    s1, a0
+        mv    s2, a1
+        la    t0, here
+        li    t1, 1
+        li    t2, {LONG - 1}
+2:      st    t1, 0(t0)
+        addi  t0, t0, 1
+        addi  t2, t2, -1
+        bnez  t2, 2b
+        li    t1, 2
+        st    t1, 0(t0)
+        li    a0, SYS_COPYOUT
+        mv    a1, s1
+        la    a2, here
+        mv    a3, s2
+        li    a4, {LONG}
+        sys
+        call  sputn
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        li    a2, 0                    # the call's result
+        sys
+        li    a1, 0
+        {EXIT}
+{PUTN.replace("putn", "sputn").replace("digits", "sdigits")}
+here:   .zero {LONG}
+"""
+
+# Its client, process 2: it calls with its buffer and exits with the sum of
+# its trytes, or the call's error.
+LONG_CLIENT = f"""
+        .gp   USER_GP
+        li    a0, SYS_CALL
+        li    a1, 1
+        la    a2, lbuf
+        sys
+        bnez  a0, 9f
+        la    t0, lbuf
+        li    t2, {LONG}
+1:      lt    t1, 0(t0)
+        add   a0, a0, t1
+        addi  t0, t0, 1
+        addi  t2, t2, -1
+        bnez  t2, 1b
+9:      {exit_with("a0")}
+lbuf:   .zero {LONG}
+"""
+
+
+def test_a_long_copy_copies_every_tryte():
+    # Without the kernel lock, as with it: every tryte of the client's
+    # buffer is the server's, so they add up to LONG + 1.
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+        {wait_for("s2")}
+        {exit_with("a1")}
+"""
+    result = run(init, LONG_SERVER, LONG_CLIENT)
+    assert said(result) == [0], result.console
+    assert result.code_of(2) == 1 + LONG, result.console
+
+
+def test_a_long_copy_past_the_clients_memory_copies_nothing():
+    # Checked whole under the lock first, as a short one: E_FAULT, and the
+    # client's memory as it was.
+    client = LONG_CLIENT.replace("la    a2, lbuf", "li    a2, V_USER + 9842 - 1000")
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+        {wait_for("s2")}
+        {exit_with("a1")}
+"""
+    result = run(init, LONG_SERVER, client)
+    assert said(result) == [E_FAULT], result.console
+
+
+def test_a_long_copy_across_pages_on_both_sides_copies_every_tryte():
+    # From the server's stack and to the client's, each across the bottom
+    # of its own page into the one below, at different places: the copy goes
+    # in three pieces, and the client's page below, untouched, comes as the
+    # check reaches it.
+    server = LONG_SERVER.replace(
+        "        la    t0, here\n", "        li    t0, V_USER - 9842 - 1500\n"
+    ).replace("        la    a2, here\n", "        li    a2, V_USER - 9842 - 1500\n")
+    client = LONG_CLIENT.replace("la    a2, lbuf", "li    a2, V_USER - 9842 - 1000")
+    client = client.replace("la    t0, lbuf", "li    t0, V_USER - 9842 - 1000")
+    assert "here\n" not in server.split("here:")[0] and "lbuf\n" not in client
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+        {wait_for("s2")}
+        {exit_with("a1")}
+"""
+    result = run(init, server, client)
+    assert said(result) == [0], result.console
+    assert result.code_of(2) == 1 + LONG, result.console
+
+
+# kernel/data.s: how long the copy's window lasts with the lock given.
+COPY_HOLD = "copy_hold: .word 0"
+
+
+def test_a_client_killed_while_its_server_copies_ends_after_the_copy():
+    # At three harts, the copy spinning in its window (copy_hold): init waits
+    # for the client to be held (ST_REPLY), lets the server reach its copy,
+    # and kills it. The kill comes back at once; the client, pinned, stays
+    # ST_REPLY while the copy goes on into its pages (thread::end leaves it),
+    # and ends, killed, once the copy has unpinned it. The server prints
+    # copyout's result and the clock either side of it; init, the kill's
+    # result, the clock and the client's state just after it, and how the
+    # client ended, once both have.
+    server = LONG_SERVER.replace(
+        """        li    a0, SYS_COPYOUT
+        mv    a1, s1""",
+        """        csrr  s4, time
+        li    a0, SYS_COPYOUT
+        mv    a1, s1""",
+    ).replace(
+        """        sys
+        call  sputn
+""",
+        """        sys
+        csrr  s5, time
+        call  sputn
+        mv    a0, s4
+        call  sputn
+        mv    a0, s5
+        call  sputn
+""",
+    )
+    assert server.count("csrr") == 2
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+6:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, s2
+        la    a2, pinfo
+        sys
+        la    t0, pinfo
+        lw    t0, PI_STATE(t0)
+        li    t1, ST_REPLY
+        bne   t0, t1, 6b
+        li    t0, 20000                # the server's way to its copy
+7:      addi  t0, t0, -1
+        bnez  t0, 7b
+        li    a0, SYS_KILL
+        mv    a1, s2
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys
+        call  putn
+        csrr  a0, time
+        call  putn
+        li    a0, SYS_PROC
+        mv    a1, s2
+        la    a2, pinfo
+        sys
+        la    t0, pinfo
+        lw    a0, PI_STATE(t0)
+        call  putn
+        {wait_for("s2")}
+        mv    s3, a0
+        {wait_for("s1")}
+        mv    a0, s3
+        call  putn
+        li    a1, 0
+        {EXIT}
+{PUTN}
+        .align 1
+pinfo:  .words PROCINFO / 3
+"""
+    kernel = kernel_with("data.s", COPY_HOLD, "copy_hold: .word 2000000")
+    image = build(init, server, LONG_CLIENT, kernel=str(kernel))
+    result = run_image(image, harts=3, max_steps=80_000_000)
+    k = image.symbols
+    kill, now, state, copied, before, after, how = said(result)
+    assert before < now < after, result.console  # the kill came in the window
+    assert (kill, state, copied, how) == (0, k["ST_REPLY"], 0, k["WAIT_KILLED"])
