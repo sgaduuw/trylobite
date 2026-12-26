@@ -76,11 +76,19 @@ pub fn write_some(fd: Word, s: [Tryte]) -> Result[Word, Word] {
     if n > 0 { Ok(n) } else { Err(if n < 0 { n } else { E_IO }) }
 }
 
-// Write all of `s` to descriptor `fd`, in as many writes as it takes.
+// Write all of `s` to descriptor `fd`, in as many writes as it takes, E_IO as
+// above. It makes the call itself: over write_some it is 126 trytes more, and
+// every program that prints has it.
 pub fn write_all(fd: Word, s: [Tryte]) -> Result[(), Word] {
     let mut at = 0;
     while at < s.len() {
-        at += write_some(fd, s[at..])?;
+        // SAFETY: at is below the length, so the kernel reads the trytes of
+        // s from at to its end, which the borrow keeps in place.
+        let n = unsafe { tst_sys(SYS_WRITE, fd, builtin::addr(s[at]) as Word, s.len() - at, 0, 0) };
+        if n <= 0 {
+            return Err(if n < 0 { n } else { E_IO });
+        }
+        at += n;
     }
     Ok(())
 }

@@ -717,7 +717,6 @@ LIBRARIES = {
     "trycrypto": 'path = "root/crates/trycrypto"',
     "tryssh": 'path = "root/crates/tryssh"',
     "tryhttp": 'path = "root/crates/tryhttp"',
-    "trylog": 'path = "root/crates/trylog"',
     "trynum": 'path = "root/crates/trynum"',
 }
 CRYPTO = {"trycrypto", "tryssh"}

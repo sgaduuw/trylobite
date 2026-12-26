@@ -37,7 +37,8 @@ pub fn number(s: [Tryte]) -> Option[Word] {
     Some(n)
 }
 
-// Open the log `name`, one `valid_name` takes. Only root may, and E_NOENT says that there is no logd.
+// Open the log `name`, one `valid_name` takes. Only root may, and E_NOENT says
+// that there is no logd.
 pub fn open(name: [Tryte]) -> Result[File, Word] {
     let log = fs::open_to_write("/dev/log")?;
     // SAFETY: logd reads the trytes of name, which the borrow keeps in place.

@@ -130,23 +130,6 @@ pub fn reply(to: Word, value: Word) -> crate::io::Result<()> {
     check(call(word::SYS_REPLY, &[to, value])).map(|_| ())
 }
 
-/// Fill `buf` from `at` in the memory of process `from`, whose call this
-/// process holds (SYS_COPYIN): a name or a request's words, as the file
-/// server reads a path.
-pub fn copy_in(from: Word, at: Word, buf: &mut [u8]) -> crate::io::Result<()> {
-    let args = [from, at, len(buf.as_mut_ptr() as usize), len(buf.len())];
-    check(call(word::SYS_COPYIN, &args)).map(|_| ())
-}
-
-/// As `copy_in`, for the `n` trytes of words at `at`, a word's address, so
-/// from the tryte below it: into `words`, for its `word` to read.
-pub fn copy_in_words<const T: usize>(from: Word, at: Word, n: usize, words: &mut Words<T>) -> crate::io::Result<()> {
-    // `Words` leaves up to three trytes unused before its first word.
-    assert!(n + 4 <= T);
-    let args = [from, at - Word::ONE, words.ptr() - Word::ONE, len(n)];
-    check(call(word::SYS_COPYIN, &args)).map(|_| ())
-}
-
 /// How many arguments main has, as the start code laid them out.
 pub(crate) fn argc() -> usize {
     // SAFETY: argc reads what the start code saved at entry.

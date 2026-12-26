@@ -27,7 +27,6 @@ use trystd::device;
 use trystd::ipc;
 use trystd::ipc::Received;
 use trystd::log;
-use trystd::signal;
 use trystd::time;
 
 // Trytes of a write copied in at a time.
@@ -47,6 +46,11 @@ struct Handle {
     process: Word, // the last to write, for a line the closing ends
 }
 
+// SIGTERM has come: the signal's handler sets it (main.tst).
+pub static ENDING: AtomicWord = AtomicWord::new(0);
+
+fn told() -> bool { ENDING.load(Order::Acquire) != 0 }
+
 // Answer calls for ever; `fs` is the file server, whose passed opens alone
 // are taken.
 pub fn run(fs: Word) {
@@ -59,7 +63,7 @@ pub fn run(fs: Word) {
     loop {
         // After the alarm is set, here and below, so that one set over the
         // signal's is seen here.
-        if !ending && signal::noticed() {
+        if !ending && told() {
             ending = true;
             // Writes and opens from now on are refused, not taken and lost.
             for i in 0..NHANDLE {
@@ -88,7 +92,7 @@ pub fn run(fs: Word) {
             // Not the signal's alarm: the lines go first, and init waits for
             // them only so long.
             Received::Notice(NOTE_ALARM, _) => {
-                if !signal::noticed() {
+                if !told() {
                     shared::sweep();
                     ipc::alarm_until(time::ticks() + SWEEP);
                 }

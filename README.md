@@ -332,7 +332,7 @@ packet straight back.
 
 The programs of `/bin` are written in Tryst, but for `ssh`, `ssh-keygen`
 and the example `rthreads`, which are in Rust. Those of `/sbin` are in
-Tryst too, but for `httpd`, `logd` and `sshd`.
+Tryst too, but for `httpd` and `sshd`.
 
 | Kind | Programs |
 |------|----------|

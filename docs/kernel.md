@@ -2630,7 +2630,8 @@ old one, and writes to them fail: a service is then not logged until it
 is started again (`svctl restart`).
 
 What decides all this without I/O, the lines, the stamp, the rules and
-the rotation, is `crates/trylog`, with host tests (`cargo test` there).
+the rotation, is in modules of its own in `sbin/logd`, whose tests
+`make tryst-test` runs.
 
 ## Tryst in the kernel
 

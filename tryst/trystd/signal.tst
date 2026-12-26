@@ -156,26 +156,22 @@ pub fn end_input(sig: Word) -> Result[(), Word] {
     if got < 0 { Err(got) } else { Ok(()) }
 }
 
-// Whether the signal `notice` was given has come: its handler's to set.
-static NOTICED: AtomicWord = AtomicWord::new(0);
-
 // lib/tryst-notice.s: catch it, and have it set the word at `flag` to 1 and
 // the alarm of the thread it comes to for now.
 extern fn tst_notice(sig: Word, flag: Word) -> Word;
 
-// Have signal `sig` make `noticed` true, and ipc::receive give a NOTE_ALARM
-// notice, now or when next called, in place of any alarm set before: for a
-// server that has something to do before it ends. It is the thread the signal
-// comes to whose alarm that is, so every other is to `block` it. A process
-// has one entry for every signal it catches, as `end_input` says.
-pub fn notice(sig: Word) -> Result[(), Word] {
+// Have signal `sig` make `flag`, which is to be a static, 1, and ipc::receive
+// give a NOTE_ALARM notice, now or when next called, in place of any alarm set
+// before: for a server that has something to do before it ends. It is the
+// thread the signal comes to whose alarm that is, so every other is to `block`
+// it. A process has one entry for every signal it catches, as `end_input`
+// says.
+pub fn notice(sig: Word, flag: AtomicWord) -> Result[(), Word] {
     // SAFETY: the entry it names writes the one word, a static's, sets an
     // alarm and goes back.
-    let got = unsafe { tst_notice(sig, builtin::addr(NOTICED) as Word) };
+    let got = unsafe { tst_notice(sig, builtin::addr(flag) as Word) };
     if got < 0 { Err(got) } else { Ok(()) }
 }
-
-pub fn noticed() -> bool { NOTICED.load(Order::Acquire) != 0 }
 
 // Hold signal `sig` off this thread, and those it starts from now on: it
 // waits until one lets it in.

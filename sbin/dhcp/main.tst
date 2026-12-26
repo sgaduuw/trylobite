@@ -141,8 +141,8 @@ fn keep(inout client: Client) -> Word {
     let mut failures = 0;
     let mut held: Option[Address] = None;
     loop {
-        let mut got = if held.is_some() { client.renew() } else { client.obtain() };
-        if got.is_err() && held.is_some() {
+        let mut got = if held.is_some() { client.renew() } else { Err(Failure::NoAnswer) };
+        if got.is_err() {
             got = client.obtain();
         }
         let wait = match got {

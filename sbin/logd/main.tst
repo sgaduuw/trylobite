@@ -34,8 +34,9 @@ use trystd::thread;
 // Root's alone, 0o600: whoever opens the device may write into any log.
 const MODE: Word = 384;
 
-// Words of the writer's stack.
-const STACK: Word = 2916;
+// Words of the writer's stack: 358 is the most that tests/test_logd.py had it
+// take, 2026-12-26.
+const STACK: Word = 972;
 static mut WRITER: [Word; STACK] = [0; STACK];
 
 // The writer: the one thread `start` makes.
@@ -82,7 +83,7 @@ fn start() -> Result[(), Word] {
     if tid < 0 {
         return Err(tid);
     }
-    signal::notice(SIGTERM)?;
+    signal::notice(SIGTERM, serve::ENDING)?;
     signal::unblock(SIGTERM);
     serve::run(fs);
     Ok(())

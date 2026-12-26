@@ -1,7 +1,7 @@
 # tst_receive(at): SYS_RECEIVE, its a1 to a5, a call's four words and the
-# caller's process, left at `at`: its a0, whose call. Made again after E_INTR, as tst_sys
-# (lib/tryst-sys.s) is. tools/fs.py adds this to a Tryst program that calls
-# it: a server.
+# caller's process, left at `at`: its a0, whose call. Made again after
+# E_INTR, as tst_sys (lib/tryst-sys.s) is. tools/fs.py adds this to a Tryst
+# program that calls it: a server.
 
         .compress
 tst_receive:
