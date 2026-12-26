@@ -33,7 +33,9 @@ and panics if not: two instructions a call, as the lock checks of A1 are.
 
 **What it costs.** At one hart, `make benchmark` takes 0.09% more steps
 (77,707,191 on main, 77,775,582 here; 2026-12-26): the page-table switch
-at each trap and the check at each call.
+at each trap and the check at each call. httpbench on coruscant (seed 340,
+7 rounds, main, this, main again) shows no change at 1, 3 or 6 harts
+beyond the passes' spread.
 
 **Moved to B4, against the spec.** The spec put "the signal check moves
 inside the sleep" (5.2) in A2. It only matters once each record has its
