@@ -4,7 +4,8 @@
 // (FUTEX_WAIT_WORD, docs/kernel.md, Threads), and the holder wakes one
 // when it lets go, so a lock held long costs its waiters nothing. It
 // guards no data of its own: what it guards are statics the program
-// reaches only while it holds it.
+// reaches only while it holds it. And a Condvar, for a thread to sleep until
+// what a lock guards has changed.
 
 use layout::FUTEX_WAIT_WORD;
 use layout::FUTEX_WAKE;
@@ -59,5 +60,45 @@ impl RawLock {
     fn word(self) -> Word {
         // SAFETY: only the address is taken.
         unsafe { builtin::addr(self.state) as Word }
+    }
+}
+
+// Where threads sleep until another says that what they wait for may be
+// there, as crates/trystd's Condvar. One in a static, beside its lock.
+pub struct Condvar {
+    seq: AtomicWord, // counts the notifies
+}
+
+impl Condvar {
+    pub const fn new() -> Condvar {
+        Condvar { seq: AtomicWord::new(0) }
+    }
+
+    // Let `lock`, which the caller holds, go, sleep until a notify, and take
+    // it again. It may come back without one: look again at what was waited
+    // for.
+    pub fn wait(self, lock: RawLock) {
+        // Read with the lock held: a notify between letting it go and
+        // sleeping changes seq, so that the kernel does not let this thread
+        // sleep through it.
+        let seq = self.seq.load(Order::Relaxed);
+        lock.unlock();
+        // SAFETY: the word is the Condvar's own, aligned and in this
+        // process's memory.
+        unsafe { tst_sys(SYS_FUTEX, self.word(), FUTEX_WAIT_WORD, seq, 0, 0) };
+        lock.lock();
+    }
+
+    // Wake one thread that waits, after changing what it waits for.
+    pub fn notify_one(self) {
+        self.seq.fetch_add(1, Order::Release);
+        // SAFETY: as in wait.
+        unsafe { tst_sys(SYS_FUTEX, self.word(), FUTEX_WAKE, 1, 0, 0) };
+    }
+
+    // The address of its word, as RawLock's.
+    fn word(self) -> Word {
+        // SAFETY: only the address is taken.
+        unsafe { builtin::addr(self.seq) as Word }
     }
 }

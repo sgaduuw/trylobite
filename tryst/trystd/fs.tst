@@ -118,7 +118,13 @@ pub fn open_to_write(path: [Tryte]) -> Result[File, Word] {
 
 // Open the file at `path` for writing at its end, made if it is not there.
 pub fn append(path: [Tryte]) -> Result[File, Word] {
-    file(path, O_WRONLY + O_CREAT + O_APPEND, MODE_OPEN)
+    append_as(path, MODE_OPEN)
+}
+
+// The same, a file it makes with the permission bits `mode`, less the
+// umask's.
+pub fn append_as(path: [Tryte], mode: Word) -> Result[File, Word] {
+    file(path, O_WRONLY + O_CREAT + O_APPEND, mode)
 }
 
 // Make the file at `path`, empty, if it is not there.

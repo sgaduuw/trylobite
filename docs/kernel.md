@@ -455,7 +455,7 @@ $ ps
     4     0 root     receive     9       3406 piped
     5     0 root     receive     6       1550 netd
     6     0 root     receive    19      22930 ipd
-    7     0 root     receive     8       8719 logd
+    7     0 root     receive     6      17565 logd
     8     - root     futex       4       1013 logd
     9     0 root     receive     4        761 nulld
    10     0 root     receive     4        764 zerod
@@ -793,8 +793,8 @@ are a deadlock. trystd's `thread` and `sync` (`spawn`, `JoinHandle`,
 `Mutex`, `Condvar`, `Arc`) are built on these, and `bin/rthreads` counts
 primes in threads on two harts. A Tryst program's are `thread::tst_thread`,
 which starts each thread at the program's `fn thread(arg)` on a stack the
-caller gives (lib/tryst-thread.s), `join` and `me`, and `sync::RawLock`,
-which sleeps with `FUTEX_WAIT_WORD`. The IP server is the first server
+caller gives (lib/tryst-thread.s), `join` and `me`, and `sync::RawLock`
+and `sync::Condvar`, which sleep with `FUTEX_WAIT_WORD`. The IP server is the first server
 with a second thread, its own start code making it (The network, Its two
 threads).
 
@@ -2633,13 +2633,14 @@ writes, writes every line it holds, unfinished ones too, and only then
 ends, by that signal, so that init starts it again if it was sent by hand.
 When the shell exits it has init's 3 seconds for that: enough for full
 queues of six logs, but not of twelve, and of fewer when logs are rotated
-meanwhile (2026-12-24). Lines still queued then, or when the machine's power
+meanwhile (2026-12-26). Lines still queued then, or when the machine's power
 is cut or logd faults, are lost. If logd ends init starts it again, but descriptors opened before that name the
 old one, and writes to them fail: a service is then not logged until it
 is started again (`svctl restart`).
 
 What decides all this without I/O, the lines, the stamp, the rules and
-the rotation, is `crates/trylog`, with host tests (`cargo test` there).
+the rotation, is in modules of its own in `sbin/logd`, whose tests
+`make tryst-test` runs.
 
 ## Tryst in the kernel
 

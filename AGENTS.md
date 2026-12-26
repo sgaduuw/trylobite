@@ -204,7 +204,7 @@ pipe.
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
   trystd::prelude::*;` and `trystd::main!(run);` (`bin/rthreads/main.rs` is a
-  small one, `sbin/logd/main.rs` a full one, `sbin/httpd/main.rs` a larger).
+  small one, `sbin/httpd/main.rs` a large one).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
@@ -225,7 +225,7 @@ pipe.
   `lib/tryst-write.s` if it uses the print forms, `lib/tryst-sys2.s`
   if it makes a call that answers in more than a0, `lib/tryst-receive.s`
   if it takes other processes' calls, `lib/tryst-catch.s`
-  if it catches a signal, and `lib/tryst-end-input.s` if one is to end its
+  if it catches a signal, `lib/tryst-notice.s` if it takes one as a notice, and `lib/tryst-end-input.s` if one is to end its
   input, and with the Rust that hashes passwords,
   `lib/tryst-password.rs`, translated, if it calls that (`TRYST_RUST`),
   and gives it three crates,
@@ -255,8 +255,7 @@ pipe.
   `examples/` holds the demonstration programs of the image (ping,
   pong). A Rust program whose source names `tryhttp::` (`sbin/httpd/main.rs`)
   is built with `crates/tryhttp` too, httpd's I/O-free logic (tools/fs.py,
-  `LIBRARIES`), host-tested with `cargo test` there, as `trylog::`
-  (`sbin/logd`) with `crates/trylog`. **No cryptography of
+  `LIBRARIES`), host-tested with `cargo test` there. **No cryptography of
   our own:** hashing, ciphers, MACs, key exchange and signatures come
   from `crates/trycrypto`, which re-exports audited `no_std` crates
   (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,

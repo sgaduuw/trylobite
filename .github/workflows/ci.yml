@@ -233,9 +233,6 @@ jobs:
       - name: tryhttp's host tests
         run: cargo test
         working-directory: crates/tryhttp
-      - name: trylog's host tests
-        run: cargo test
-        working-directory: crates/trylog
       - name: rust-subset's tests
         run: cargo test
         working-directory: tools/rust/subset

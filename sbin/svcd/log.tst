@@ -4,7 +4,6 @@
 
 use layout::E_NOENT;
 use layout::LOG_DEFAULT;
-use layout::LOG_NAME_MAX;
 use layout::SIGKILL;
 use trystd::fd;
 use trystd::fs;
@@ -24,10 +23,6 @@ use trystd::time;
 const WAIT: DWord = 2000000;
 const LOOK: DWord = 50000;
 
-// More than any rule may be, which is logd's to say: where a number stops
-// growing, so that no run of digits leaves a word.
-const PAST: Word = 1000000;
-
 // The rules of service `name`'s log, as its file's keys have them, or None if
 // it is to have none. `say` hears what is wrong with a key, and that no log
 // can have the name: a service's is freer, and one is logd's.
@@ -35,7 +30,7 @@ pub fn rules[F: Fn([Tryte])](name: [Tryte], text: [Tryte], say: F) -> Option[Rul
     if service::is_set(text, "log.disabled") {
         return None;
     }
-    if !valid_name(name) || name.same("logd") {
+    if !log::valid_name(name) || name.same("logd") {
         say("no log can have this name, its output is on the console");
         return None;
     }
@@ -48,7 +43,7 @@ pub fn rules[F: Fn([Tryte])](name: [Tryte], text: [Tryte], say: F) -> Option[Rul
 
 fn rule[F: Fn([Tryte])](text: [Tryte], key: [Tryte], say: F) -> Word {
     match service::value(text, key) {
-        Some(v) => match number(v.of(text)) {
+        Some(v) => match log::number(v.of(text)) {
             Some(n) => n,
             None => {
                 say(format("{}: not a number, the default is used", key)[..]);
@@ -57,23 +52,6 @@ fn rule[F: Fn([Tryte])](text: [Tryte], key: [Tryte], say: F) -> Word {
         },
         None => LOG_DEFAULT,
     }
-}
-
-fn number(s: [Tryte]) -> Option[Word] {
-    if s.len() == 0 || !s.all(fn(t) t >= '0' && t <= '9') {
-        return None;
-    }
-    let mut n = 0;
-    for t in s {
-        n = (n * 10 + (t - '0') as Word).min(PAST);
-    }
-    Some(n)
-}
-
-// What logd takes for a name (IO_LOGNAME).
-fn valid_name(name: [Tryte]) -> bool {
-    name.len() <= LOG_NAME_MAX
-        && name.all(fn(t) t >= 'a' && t <= 'z' || t >= '0' && t <= '9' || t == '_' || t == '-')
 }
 
 // Wait for /dev/log to be there, until WAIT is over: init starts logd first,

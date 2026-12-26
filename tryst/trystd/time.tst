@@ -17,13 +17,19 @@ pub fn now() -> Word {
     unsafe { tst_sys(SYS_CLOCK, 0, 0, 0, 0, 0) }
 }
 
-// The same in microseconds.
-pub fn now_micros() -> DWord {
+// The same, and the microseconds past that second.
+pub fn now_parts() -> (Word, Word) {
     let mut more: [Word; 3] = [0; 3];
     // SAFETY: the call takes nothing, and the rest of its answer goes to
     // all words of more, which is this call's alone.
     let secs = unsafe { tst_sys2(SYS_CLOCK, 0, 0, 0, builtin::addr_mut(more[0]) as Word) };
-    secs as DWord * 1000000 + more[0] as DWord
+    (secs, more[0])
+}
+
+// The same in microseconds.
+pub fn now_micros() -> DWord {
+    let (secs, micros) = now_parts();
+    secs as DWord * 1000000 + micros as DWord
 }
 
 // Move the time of day by `micros` microseconds, back if below 0: a word

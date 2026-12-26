@@ -1,5 +1,6 @@
 // A device of /dev, served by a program of its own (docs/filesystem.md,
-// Devices): sbin/nulld, sbin/zerod and sbin/randomd.
+// Devices): sbin/nulld, sbin/zerod and sbin/randomd by `serve`, and sbin/logd,
+// which answers its calls itself.
 //
 // init starts the program with a grant for its one name at DEV_FD, with
 // which it registers. The file server checks an open of the name and passes
@@ -36,19 +37,19 @@ const MODE: Word = 438; // 0o666, to read and write by anyone
 // keeping nothing. Comes back only if the device cannot be registered, with
 // why.
 pub fn serve[F: FnMut(inout [Tryte]) -> Word](inout fill: F) -> Word {
-    let fs = match register() {
+    let fs = match register(MODE) {
         Ok(fs) => fs,
         Err(e) => return e,
     };
     let mut piece: [Tryte; PIECE] = [0; PIECE];
     loop {
         // A notice says that a descriptor closed, which changes nothing here.
-        if let Received::Call(who, words) = ipc::receive() {
+        if let Received::Call(who, _, words) = ipc::receive() {
             let handle = words[1];
             let size = words[3];
             if words[0] == PASSED {
                 // Only the file server has checked who opens it.
-                ipc::reply(who, if handle == fs { give(who) } else { E_PERM });
+                ipc::reply(who, if handle == fs { give(who, HANDLE) } else { E_PERM });
             } else if handle != HANDLE {
                 ipc::reply(who, E_BADF);
             } else if words[0] == IO_WRITE && size >= 0 {
@@ -68,11 +69,13 @@ pub fn serve[F: FnMut(inout [Tryte]) -> Word](inout fill: F) -> Word {
     }
 }
 
-// Register the device with the file server, whose process number that gives.
-fn register() -> Result[Word, Word] {
+// Register the device with the file server, to be opened by whom the
+// permission bits `mode` let: that server's process number, whose passed opens
+// (PASSED) alone are to be taken, as it has checked them.
+pub fn register(mode: Word) -> Result[Word, Word] {
     // SAFETY: neither call names memory. Nothing else has DEV_FD, and the
     // grant is of no more use.
-    let got = unsafe { tst_sys(SYS_IOCALL, DEV_FD, IO_MKDEV, MODE, 0, 0) };
+    let got = unsafe { tst_sys(SYS_IOCALL, DEV_FD, IO_MKDEV, mode, 0, 0) };
     if got < 0 {
         return Err(got);
     }
@@ -80,8 +83,9 @@ fn register() -> Result[Word, Word] {
     server("fs\0", FS_PROTOCOL)
 }
 
-// Give process `who`, whose call this is, a descriptor for the device.
-fn give(who: Word) -> Word {
+// Give process `who`, whose call this is, a descriptor for `handle` of the
+// device: its number, or an error.
+pub fn give(who: Word, handle: Word) -> Word {
     // SAFETY: the call names no memory.
-    unsafe { tst_sys(SYS_GIVE, who, HANDLE, 0, 0, 0) }
+    unsafe { tst_sys(SYS_GIVE, who, handle, 0, 0, 0) }
 }

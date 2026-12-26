@@ -55,6 +55,7 @@ LIBS = [
     "lib/tryst-brk.s",
     "lib/tryst-catch.s",
     "lib/tryst-end-input.s",
+    "lib/tryst-notice.s",
     "lib/tryst-rust.s",
     "lib/tryst-start.s",
     "lib/tryst-receive.s",

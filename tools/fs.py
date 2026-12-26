@@ -717,7 +717,6 @@ LIBRARIES = {
     "trycrypto": 'path = "root/crates/trycrypto"',
     "tryssh": 'path = "root/crates/tryssh"',
     "tryhttp": 'path = "root/crates/tryhttp"',
-    "trylog": 'path = "root/crates/trylog"',
     "trynum": 'path = "root/crates/trynum"',
 }
 CRYPTO = {"trycrypto", "tryssh"}
@@ -914,6 +913,7 @@ TRYST_CALLS = {
     "tst_receive": "tryst-receive.s",
     "tst_catch": "tryst-catch.s",
     "tst_end_input": "tryst-end-input.s",
+    "tst_notice": "tryst-notice.s",
     "tst_thread": "tryst-thread.s",
 }
 # The Rust it may call, translated for a program that calls one of its

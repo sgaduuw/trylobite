@@ -1,5 +1,6 @@
 // Signals, as crates/trystd's signal has them: their names, sending one,
-// and catching one to do nothing.
+// holding one off, and catching one to do nothing, to end the input or to be
+// told of it.
 
 use env;
 use io::Out;
@@ -7,6 +8,9 @@ use io::STDOUT;
 use layout::FOR_SELF;
 use layout::KILL_ANY;
 use layout::NSIG;
+use layout::SIG_BLOCK;
+use layout::SIG_DFL;
+use layout::SIG_UNBLOCK;
 use layout::SIGALRM;
 use layout::SIGCHLD;
 use layout::SIGCONT;
@@ -25,6 +29,9 @@ use layout::SIGUSR1;
 use layout::SIGUSR2;
 use layout::SYS_KILL;
 use layout::SYS_KILLPG;
+use layout::SYS_SIGACTION;
+use layout::SYS_SIGMASK;
+use process;
 use sys::tst_sys;
 
 // Add the name of signal `sig`, without SIG: nothing for one without a name.
@@ -147,4 +154,47 @@ pub fn end_input(sig: Word) -> Result[(), Word] {
     // SAFETY: the entry it names closes a descriptor and goes back.
     let got = unsafe { tst_end_input(sig) };
     if got < 0 { Err(got) } else { Ok(()) }
+}
+
+// lib/tryst-notice.s: catch it, and have it set the word at `flag` to 1 and
+// the alarm of the thread it comes to for now.
+extern fn tst_notice(sig: Word, flag: Word) -> Word;
+
+// Have signal `sig` make `flag`, which is to be a static, 1, and ipc::receive
+// give a NOTE_ALARM notice, now or when next called, in place of any alarm set
+// before: for a server that has something to do before it ends. It is the
+// thread the signal comes to whose alarm that is, so every other is to `block`
+// it. A process has one entry for every signal it catches, as `end_input`
+// says.
+pub fn notice(sig: Word, flag: AtomicWord) -> Result[(), Word] {
+    // SAFETY: the entry it names writes the one word, a static's, sets an
+    // alarm and goes back.
+    let got = unsafe { tst_notice(sig, builtin::addr(flag) as Word) };
+    if got < 0 { Err(got) } else { Ok(()) }
+}
+
+// Hold signal `sig` off this thread, and those it starts from now on: it
+// waits until one lets it in.
+pub fn block(sig: Word) { mask(SIG_BLOCK, sig); }
+
+// Let it in again, to this thread alone.
+pub fn unblock(sig: Word) { mask(SIG_UNBLOCK, sig); }
+
+fn mask(how: Word, sig: Word) {
+    let mut set = 1; // a set has bit 2^sig for each signal
+    for _ in 0..sig {
+        set *= 2;
+    }
+    // SAFETY: the call names no memory.
+    unsafe { tst_sys(SYS_SIGMASK, how, set, 0, 0, 0) };
+}
+
+// End this program by signal `sig`, one that ends a program by default,
+// caught or blocked here or not: whoever waits for it hears that it was
+// killed. It does not come back.
+pub fn end_by(sig: Word) {
+    // SAFETY: the call names no memory.
+    unsafe { tst_sys(SYS_SIGACTION, sig, SIG_DFL, 0, 0, 0) };
+    unblock(sig);
+    let _ = kill(process::id(), sig);
 }

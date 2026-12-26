@@ -44,7 +44,7 @@ PAGES = {
     "bin/vi": 1,
     "sbin/fsck": 2,
     "sbin/httpd": 3,
-    "sbin/logd": 2,
+    "sbin/logd": 1,
     "sbin/ntpd": 1,
     "sbin/svcd": 1,
     "sbin/svctl": 1,
