@@ -1,13 +1,12 @@
-# Round-robin scheduling, under the kernel lock. s0 is the process that
-# just stopped running on this hart.
+# Round-robin scheduling, under the kernel lock.
 
+# schedule: s0, preempted or yielding, can run again after those ready
+# (sched.tst), and this hart picks. Who comes here says so: one that slept
+# or ended goes to pick, as its record may be another hart's by now.
         .compress
 schedule:
-        lw    t0, PCB_STATE(s0)
-        li    t1, ST_RUNNING
-        bne   t0, t1, pick             # it blocked or exited
-        mv    a0, s0                   # preempted or yielded: it can run
-        call  k$requeue                # again, after those ready (sched.tst)
+        mv    a0, s0
+        call  k$requeue
 
 # pick: run the process that has been ready longest (k$pick,
 # tryst/kernel/sched.tst, which also wakes the sleepers whose time has
@@ -82,11 +81,7 @@ idle:
         li    t1, hart_dozed - hart_woke # and how far a look counted it
         add   t1, t6, t1               # (hart_dozed, info.tst's idle_end):
         sw    t2, 0(t1)                # from its start, so far
-        li    t0, PTBR_BOOT            # leave the address space of whatever
-        csrw  ptbr, t0                 # ran here last: it may end on another
-                                       # hart while this one waits, and its
-                                       # tables go back as free pages
-        call  klock_give
+        call  klock_give               # on the kernel's page table (ktrap)
         wfi
         csrr  t5, time                 # it has work from now: re-taking the
         sw    t5, 0(t6)                # lock counts as waiting for it (HI_LOCK),
