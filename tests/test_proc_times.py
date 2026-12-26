@@ -172,7 +172,10 @@ def test_every_change_of_state_goes_through_enter():
         for n, line in enumerate(path.read_text().splitlines(), 1)
         if re.search(r"\bset\([\w:]*PCB_STATE\b|\b(sw|st)\b.*PCB_STATE\(", line)
     ]
-    assert len(rust) > 5 and len(hand) > 5, (rust, hand)  # not an empty glob
+    # Not an empty glob: the Rust shrinks as it becomes Tryst, but while
+    # its directory is there the glob must find what is in it.
+    assert len(hand) > 5, hand
+    assert rust or not (ROOT / "kernel" / "rust").exists(), rust
     assert others == [], others
 
 
