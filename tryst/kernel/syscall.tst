@@ -234,7 +234,9 @@ fn blocks(p: Proc, asleep: bool) -> Word {
         signal::interrupt_sleeper(p);
     }
     // A call that said it sleeps and left the thread running would lose it:
-    // nothing queues it again. Read here while the kernel lock still holds it.
+    // nothing queues it again. The one read of a sleeper's record after its
+    // call, safe while the kernel lock holds it: B4 moves it inside the sleep,
+    // under the record's own lock, before the lock is split (#234).
     debug_assert(p.state() != ST_RUNNING);
     BLOCKED
 }

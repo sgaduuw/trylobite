@@ -17,10 +17,13 @@ A2 removes both reads. Under the one lock nothing changes in behaviour.
 to choose. `release` ends in `pick`, not `schedule`, since the record it
 just buried may be claimed by another hart. A call that says it sleeps and
 leaves the thread running would now lose it, so `syscall::blocks` asserts
-it does not, while the lock still makes that read safe.
+it does not, while the lock still makes that read safe; B4 moves the check
+inside the sleep, under the record's own lock.
 
 **The kernel runs on its own page table.** `ktrap` switches to
-`PTBR_BOOT` before anything else, and `resume` switches to the process's
+`PTBR_BOOT` once it has saved the registers into the record, which is
+kernel data mapped in every table, and before it calls anything or takes
+the lock, and `resume` switches to the process's
 table as the last step before it returns, after the retry branch, so a
 retried call also runs on the kernel's table. The switches that `release`
 and `idle` made are gone: they are always on it already. The kernel
@@ -28,8 +31,9 @@ reaches user memory only through the direct map (`mem.tst`). Every call
 checks it is on `PTBR_BOOT` at `syscall_again`, which a retry passes too,
 and panics if not: two instructions a call, as the lock checks of A1 are.
 
-**What it costs.** Measured in the PR: `make benchmark`'s steps at one
-hart, and httpbench at 1, 3 and 6 harts.
+**What it costs.** At one hart, `make benchmark` takes 0.09% more steps
+(77,707,191 on main, 77,775,582 here; 2026-12-26): the page-table switch
+at each trap and the check at each call.
 
 **Moved to B4, against the spec.** The spec put "the signal check moves
 inside the sleep" (5.2) in A2. It only matters once each record has its

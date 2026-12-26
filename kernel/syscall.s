@@ -2,7 +2,8 @@
 # each number and runs it; the routine leaves the result in the caller's
 # saved a0 and says what comes next: 0 the caller goes on, 1 it sleeps, 2 it
 # has ended, 3 it yields. The outcome alone decides: a sleeper may already be
-# another hart's to wake and run, so nothing here reads its record again.
+# another hart's to wake and run, once the kernel lock is split, so nothing
+# here reads its record again.
 # Every call runs on the kernel's page table (ktrap): once the kernel lock is
 # split (#234) a thread may end on another hart, and free its process's
 # tables, while this one is in the kernel.
