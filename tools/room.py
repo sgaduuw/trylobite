@@ -5,7 +5,7 @@
                               full the kernel's code and data pages are
 
 The kernel's code may run up to the firmware at the end of its NKCODE
-pages, its data up to KSTACK_ROOM below the stack's top; include/kernel.s
+pages, its data up to the end of its page (the stacks have their own); include/kernel.s
 and kernel/data.s assert both. A kernel that has outgrown either fails to
 assemble, with the assert's message, and so does this.
 """
@@ -31,7 +31,7 @@ def room(image: bytes) -> str:
     code_limit = k["FW_BOOT"] - 1 - k["KOFF"]  # ... and its assert
     used = labels["kcode_end"] - code_start
     size = code_limit - code_start
-    data = k["kstack_top"] - k["KSTACK_ROOM"] - labels["kdata_end"]
+    data = k["kdata_top"] - labels["kdata_end"]
     return (
         f"kernel code: {used:,} of {size:,} trytes, {size - used:,} spare;"
         f" data: {data:,} spare"

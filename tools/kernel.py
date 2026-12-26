@@ -128,8 +128,8 @@ def entries(text: str) -> list[str]:
 
 
 def stack_budget() -> int:
-    """The trytes of stack the compiled code has. The kernel's data may come
-    up to KSTACK_ROOM below the stack's top (kernel/data.s), and a word is
+    """The trytes of stack the compiled code has. Each hart's stack is
+    KSTACK_ROOM trytes, below the next one's (kernel/data.s), and a word is
     centred on its address, so the lowest one takes a tryte more. Of that, the
     assembly's largest frame twice: once above the compiled code, as log_init
     calls it from one, and once below."""

@@ -208,7 +208,18 @@ def test_server_assembly_that_calls_assembly_counts_both_frames(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "move", ["li    t0, -3000\n        add   sp, sp, t0", "addi  sp, sp, -3 * 1000"]
+    "move",
+    [
+        "li    t0, -3000\n        add   sp, sp, t0",
+        "addi  sp, sp, -3 * 1000",
+        # Like a new kernel stack (kernel/data.s), but not one: the add
+        # counts only right after the shi of tp by 7.
+        "shi   t0, tp, 6\n        add   sp, sp, t0",
+        "shi   t0, a0, 7\n        add   sp, sp, t0",
+        "shi   t0, tp, 7\n        nop\n        add   sp, sp, t0",
+        "li    sp, kstack_top\n        add   sp, sp, t0",
+        "li    sp, 3000",
+    ],
 )
 def test_an_assembly_frame_the_walk_cannot_read_is_refused(move, tmp_path, monkeypatch):
     asm = tmp_path / "frame.s"
@@ -218,6 +229,18 @@ def test_an_assembly_frame_the_walk_cannot_read_is_refused(move, tmp_path, monke
     monkeypatch.setattr(kernel, "ASSEMBLY", [*kernel.ASSEMBLY, asm])
     with pytest.raises(BuildError, match="leaf moves the stack pointer"):
         kernel.check_stack(rust("rk_top", 3, "call  leaf"))
+
+
+def test_a_new_kernel_stack_for_this_hart_is_no_frame(tmp_path, monkeypatch):
+    # As every entry to the kernel takes one, and a panic among the callees
+    # (kernel/rt.s, abort).
+    asm = tmp_path / "panic.s"
+    asm.write_text(
+        "leaf:\n        li    sp, kstack_mid\n        shi   t0, tp, 7\n"
+        "        add   sp, sp, t0\n        ret\nstart:\n        call  rk_top\n"
+    )
+    monkeypatch.setattr(kernel, "ASSEMBLY", [*kernel.ASSEMBLY, asm])
+    assert kernel.check_stack(rust("rk_top", 3, "call  leaf")) > 0
 
 
 def test_a_frame_made_on_its_labels_line_is_counted(tmp_path, monkeypatch):

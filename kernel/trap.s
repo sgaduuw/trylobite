@@ -55,7 +55,10 @@ ktrap:
         lw    t2, 0(t5)
         add   t2, t2, t0
         sw    t2, 0(t5)
-        la    sp, kstack_top           # the one kernel stack: ours while we hold the lock
+        li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
+                                       # tp is set above; t0 is free
+        shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
+        add   sp, sp, t0
         lw    t0, PCB_KILLED(s0)       # killed while it ran: it goes before
         bnez  t0, on_kill              # anything it asked for happens
 
@@ -156,7 +159,9 @@ resume:
 # address space, as it reads its arguments from user memory.
 retry:
         sw    zero, PCB_RETRY(s0)
-        la    sp, kstack_top
+        li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
+        shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
+        add   sp, sp, t0
         j     syscall_again
 
 on_timer:
@@ -232,7 +237,11 @@ on_signal:
 # A trap inside the kernel: nothing to save, nowhere to return to.
 kpanic:
         la    gp, kgp                  # in case the trap came before ktrap set it
-        la    sp, kstack_top
+        li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
+                                       # tp is the kernel's while sscratch is 0,
+                                       # but for ktrap's two lines that set it
+        shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
+        add   sp, sp, t0
         la    a0, msg_panic
         call  kputs
         csrr  a0, stcause
