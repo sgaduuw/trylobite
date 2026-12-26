@@ -13,10 +13,9 @@
 // load averages are the kernel's. There is a %Cpu line for each hart:
 // its shares of the ticks since the last screen run in user mode (us), in
 // the kernel (sy), waiting for the kernel's lock (lk) and waiting for work
-// (id). Then a line per process, with
-// its share of the clock in user mode since the last screen (CPU%; with
-// several harts the shares can add up past 100) and the ticks it has run
-// (TIME). COUNT screens, or until Ctrl-C ends it. Exit with 0, with 1 if
+// (id). Then a line per process, with its share of the clock in user mode
+// since the last screen (CPU%; with several harts the shares can add up
+// past 100) and the ticks it has run (TIME). COUNT screens, or until Ctrl-C ends it. Exit with 0, with 1 if
 // output fails, or with 2 for a bad argument.
 
 use layout::HART_MAX;

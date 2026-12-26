@@ -1,8 +1,9 @@
-// ps [-o COLUMN,...]: say each process on standard output, a line each,
+// ps [-e] [-o COLUMN,...]: say each process on standard output, a line each,
 // as Unix's ps does: its number, its parent's, the user it runs as (its
 // effective id, named from /etc/passwd), its state, the pages it holds,
 // the ticks it has run in user mode and its name. Every process, as ps
-// -e: there are no terminals to choose by. -o names the columns instead,
+// -e (which it takes, and needs not): there are no terminals to choose
+// by. -o names the columns instead,
 // in its order: pid, ppid, user, state, pages, time and name are those,
 // and sys, ready, idle, call, futex and other are the ticks the process
 // has spent in the kernel (its lock's waits included), ready for a hart,
@@ -39,12 +40,17 @@ const COLUMNS: Word = 13;
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
     let mut columns: Vec[Word] = Vec::new();
-    if args.count() == 1 {
-        for c in PID..NAME + 1 {
-            columns.push(c);
+    let mut i = 1;
+    while i < args.count() {
+        if args.at(i).same("-e") {
+            // Every process is what ps says anyway.
+            i += 1;
+            continue;
         }
-    } else if args.count() == 3 && args.at(1).same("-o") {
-        let list = args.at(2);
+        if !args.at(i).same("-o") || i + 1 == args.count() {
+            return usage();
+        }
+        let list = args.at(i + 1);
         let mut start = 0;
         while start <= list.len() {
             let end = start + list[start..].position(fn(t) t == ',').unwrap_or(list.len() - start);
@@ -54,8 +60,12 @@ pub fn run(argc: Word, argv: Word) -> Word {
             }
             start = end + 1;
         }
-    } else {
-        return usage();
+        i += 2;
+    }
+    if columns.len() == 0 {
+        for c in PID..NAME + 1 {
+            columns.push(c);
+        }
     }
     let known = users::users();
     // Each user's id and line, found once: there may be many processes.
@@ -93,7 +103,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
 }
 
 fn usage() -> Word {
-    io::eprint("usage: ps [-o COLUMN,...]");
+    io::eprint("usage: ps [-e] [-o COLUMN,...]");
     2
 }
 

@@ -20,7 +20,6 @@ use layout::PI_PARENT;
 use layout::PI_READY;
 use layout::PI_STATE;
 use layout::PI_SYS;
-use layout::PI_TIME;
 use layout::PROCINFO;
 use layout::SI_FREE;
 use layout::SI_HARTS;
@@ -171,9 +170,6 @@ impl Process {
 
     // Ticks it has run in user mode.
     pub fn cpu(self) -> Word { self.words[PI_CPU / 3] }
-
-    // The clock's low word as the kernel read the ticks below.
-    pub fn time(self) -> Word { self.words[PI_TIME / 3] }
 
     // Ticks it has spent in the kernel (its lock's waits included), ready
     // for a hart, waiting for work, waiting for its call's server, in a

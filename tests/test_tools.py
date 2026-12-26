@@ -116,6 +116,8 @@ def ps_times(out: str) -> list[dict[str, dict[str, int]]]:
 
 
 def test_ps_says_where_each_process_time_went(shell):
+    from tests import kernel
+
     columns = "pid,name," + ",".join(TIMES)
     out = said(
         shell,
@@ -140,6 +142,10 @@ def test_ps_says_where_each_process_time_went(shell):
     assert gone["8 sh"]["call"] + gone["8 sh"]["other"] > span // 2, gone["8 sh"]
     assert gone["9 spin"]["time"] > span // 2, gone["9 spin"]
     assert gone["9 spin"]["idle"] == gone["9 spin"]["call"] == 0, gone["9 spin"]
+    # On one hart spin has it most of the time, so the shell waits for it
+    # (ready) more than it runs in the kernel (sys).
+    if kernel.HARTS == 1:
+        assert gone["8 sh"]["ready"] > span // 4 > gone["8 sh"]["sys"], gone["8 sh"]
 
 
 def test_ps_takes_its_columns_in_the_order_given(shell):
@@ -151,10 +157,30 @@ def test_ps_takes_its_columns_in_the_order_given(shell):
     assert out.splitlines()[2].startswith("init         0 receive"), out
 
 
-@pytest.mark.parametrize("option", ["-o", "-o pid,", "-o ,pid", "-o pid,bogus", "-e"])
+@pytest.mark.parametrize("option", ["-o", "-o pid,", "-o ,pid", "-o pid,bogus", "-x"])
 def test_ps_refuses_a_column_it_does_not_have(shell, option):
     out = said(shell, f"ps {option}\n")
-    assert out == f"$ ps {option}\nusage: ps [-o COLUMN,...]\nsh: exit 2\n$ \n"
+    assert out == f"$ ps {option}\nusage: ps [-e] [-o COLUMN,...]\nsh: exit 2\n$ \n"
+
+
+def test_ps_lines_its_header_up_with_its_rows_and_takes_e(shell):
+    out = said(shell, "ps\nps -e\nps -e -o pid,name\n")
+    plain, every, named = (
+        [x for x in t.splitlines()[1:] if x.startswith(" ")]
+        for t in out.split("$ ps")[1:]
+    )
+    header, row = plain[0], plain[1]
+    # Each column's header ends where its numbers do, or starts where its
+    # words do: NAME over init, TIME over its ticks.
+    assert header.index("NAME") == row.index("init"), plain
+    assert header.index("TIME") + 4 == row.index(" init"), plain
+    assert header.index("STATE") == row.index("receive"), plain
+
+    def who(rows):  # PID, PPID, STATE and NAME, ps itself left out
+        return [[r.split()[i] for i in (0, 1, 3, 6)] for r in rows[1:-1]]
+
+    assert who(every) == who(plain) and every[-1].split()[-1] == "ps", every
+    assert named[0].split() == ["PID", "NAME"] and named[1].split() == ["0", "init"]
 
 
 def test_id_and_whoami_name_root_and_other_users(shell):

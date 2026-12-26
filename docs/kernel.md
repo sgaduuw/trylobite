@@ -439,7 +439,7 @@ the user each runs as, its effective id (`getcred`), by its name in
 
 ```text
 $ ps
-  PID  PPID USER     STATE    PAGES       TIME NAME
+  PID  PPID USER     STATE   PAGES       TIME NAME
     0     - root     receive     4      27426 init
     1     0 root     receive     5       9279 consd
     2     0 root     receive     5      26130 diskd
