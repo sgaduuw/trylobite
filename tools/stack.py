@@ -36,10 +36,15 @@ TABLE_WORDS = re.compile(r"\s*\.word\s+(.*)$")
 # given back, and a return to the frame pointer.
 SP_KNOWN = re.compile(r"\s*(?:addi\s+sp, sp, -?\d+|mv\s+sp, s\d+)\s*(?:#|$)")
 SP_MOVED = re.compile(r"\s*(?!s[wht]\b|b)[\w.]+\s+sp,")
-# This hart's kernel stack, after `li sp, kstack_mid` (kernel/data.s): the
-# add of tp times 2187 to it, which only the shi just before can make.
-NEW_STACK = re.compile(r"add\s+sp, sp, t0$")
-HART_STACK = re.compile(r"shi\s+t0, tp, 7$")
+# This hart's kernel stack (kernel/data.s), these three lines in a row, no
+# label between them: hart 0's top, and tp times 2187 added to it.
+NEW_STACK = (
+    re.compile(r"li\s+sp, kstack_mid$"),
+    re.compile(r"shi\s+t0, tp, 7$"),
+    re.compile(r"add\s+sp, sp, t0$"),
+)
+# Any label, a numbered one too, which a branch can reach mid-sequence.
+ANY_LABEL = re.compile(r"^\s*[\w.$]+\s*:")
 # The instructions after which the next label is not fallen into.
 LEAVES = re.compile(r"\s*(?:ret|j|jr|tail|sret)\b")
 # A conditional branch (not band, bor and the other binary ops), its operands.
@@ -229,24 +234,31 @@ def read_assembly(texts: list[str]) -> tuple[dict[str, set[str]], dict[str, str]
     entry to the kernel takes and only a panic among the callees."""
     goes: dict[str, set[str]] = {}
     odd: dict[str, str] = {}
-    current, last, last_code = "", "j", ""
+    current, last, run = "", "j", 0  # run: lines of NEW_STACK seen in a row
     for line in "\n".join(texts).splitlines():
+        if ANY_LABEL.match(line):
+            run = 0
         if m := LABEL.match(line):
             if not LEAVES.match(last):
                 goes[current].add(m[1])
-            current, last, last_code = m[1], "", ""
+            current, last = m[1], ""
             goes[current] = set()
         code = re.sub(r"^(\s*[\w.$]+\s*:)+", "", line).split("#")[0].strip()
         if current and code and code[0] != ".":  # .align, .nocompress
             goes[current] |= goes_to(code)
             last = code
-            new_stack = NEW_STACK.match(code) and HART_STACK.match(last_code)
+            run = run + 1 if NEW_STACK[run % 3].match(code) else 0
+            if run == 0 and NEW_STACK[0].match(code):
+                run = 1
+            # Its first and last lines move sp: the first only as part of it,
+            # and the last only after the other two.
+            in_new_stack = run == 3 or (run == 1 and NEW_STACK[0].match(code))
             if SP_MOVED.match(code) and not (
-                re.match(f"{SP_KNOWN.pattern}|la |li\\s+sp, kstack_mid$", code)
-                or new_stack
+                re.match(f"{SP_KNOWN.pattern}|la ", code) or in_new_stack
             ):
                 odd[current] = code
-            last_code = code
+            if run == 3:
+                run = 0
     return goes, odd
 
 

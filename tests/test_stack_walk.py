@@ -213,12 +213,16 @@ def test_server_assembly_that_calls_assembly_counts_both_frames(tmp_path):
         "li    t0, -3000\n        add   sp, sp, t0",
         "addi  sp, sp, -3 * 1000",
         # Like a new kernel stack (kernel/data.s), but not one: the add
-        # counts only right after the shi of tp by 7.
-        "shi   t0, tp, 6\n        add   sp, sp, t0",
-        "shi   t0, a0, 7\n        add   sp, sp, t0",
+        # counts only after `li sp, kstack_mid` and the shi of tp by 7.
+        "li    sp, kstack_mid\n        shi   t0, tp, 6\n        add   sp, sp, t0",
+        "li    sp, kstack_mid\n        shi   t0, a0, 7\n        add   sp, sp, t0",
         "shi   t0, tp, 7\n        nop\n        add   sp, sp, t0",
         "li    sp, kstack_top\n        add   sp, sp, t0",
         "li    sp, 3000",
+        # The offset alone, on a stack not reset, and across a label a
+        # branch could reach with another t0.
+        "shi   t0, tp, 7\n        add   sp, sp, t0",
+        "li    sp, kstack_mid\n        shi   t0, tp, 7\n1:      add   sp, sp, t0",
     ],
 )
 def test_an_assembly_frame_the_walk_cannot_read_is_refused(move, tmp_path, monkeypatch):
