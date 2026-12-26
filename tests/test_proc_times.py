@@ -163,6 +163,16 @@ def test_every_change_of_state_goes_through_enter():
         if re.search(r"\bset\([\w:]*PCB_STATE\b", line)
     ]
     assert [name for name, _ in stores] == ["proc.tst"], stores
+    # Nor a raw store by address: outside proc.tst the word is not named
+    # but to import it (Proc::state reads it).
+    named = [
+        (path.name, n)
+        for path in sorted(kernel.glob("*.tst"))
+        if path.name != "proc.tst"
+        for n, line in enumerate(path.read_text().splitlines(), 1)
+        if "PCB_STATE" in line and not line.startswith("use layout::PCB_STATE;")
+    ]
+    assert named == [], named
     rust = sorted((ROOT / "kernel" / "rust" / "trykern" / "src").glob("*.rs"))
     built = {"kernel-tryst.s", "trykern.s"}  # from the Tryst and the Rust
     hand = [p for p in (ROOT / "kernel").glob("*.s") if p.name not in built]

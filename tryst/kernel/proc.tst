@@ -25,7 +25,6 @@ use layout::ST_EXITED;
 use layout::ST_LOADING;
 use layout::ST_READY;
 use layout::ST_RECEIVE;
-use layout::ST_RUNNING;
 use layout::ST_ZOMBIE;
 use sched;
 use word::Time;

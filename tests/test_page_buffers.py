@@ -69,12 +69,16 @@ def same_both_ways(
 
 def test_proc_writes_across_a_page():
     # The name's nine trytes, PI_NAME on, are the three words from 12:
-    # four below the edge and five above it.
+    # four below the edge and five above it, with five words below.
+    first = across(L["PROCINFO"], below=5) + L["PI_NAME"]
+    assert first < EDGE <= first + L["PROC_NAME"] - 1  # the name crosses
     offsets = ["PI_STATE", "PI_PARENT", "12", "15", "18"]
     offsets += ["PI_SIGMASK", "PI_SIGIGN", "PI_SIGCATCH"]
     name = call("SYS_NAME", "long")
     long = '        .align 1\nlong:   .string "abcdefgh"\n'
-    same_both_ways("SYS_PROC", ("0",), "PROCINFO", offsets, first=name, data=long)
+    same_both_ways(
+        "SYS_PROC", ("0",), "PROCINFO", offsets, first=name, data=long, below=5
+    )
 
 
 def test_info_writes_across_a_page():

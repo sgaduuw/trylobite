@@ -1574,7 +1574,8 @@
                                           # has named since receive last told it
         .equ  PCB_CPU,    PCB_CLOSED + NHANDLE + 1   # ticks it has run in user
                                           # mode (the time CSR, ktrap adds them)
-        .equ  PCB_RAN,    PCB_CPU + 3     # time when it last started to run (resume)
+        .equ  PCB_RAN,    PCB_CPU + 3     # time when it last started to run (resume),
+                                          # 0 once ktrap has counted the stretch
         .equ  PCB_NAME,   PCB_RAN + 2     # its name, PROC_NAME trytes, 0-padded:
                                           # the last part of argv[0] (spawnw) or
                                           # what it gave SYS_NAME; empty if neither
