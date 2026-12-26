@@ -127,6 +127,9 @@ resume:
         csrw  ptbr, t0
         lw    t0, PCB_RETRY(s0)        # its call runs again: a server woken
         bnez  t0, retry                # in receive or lookup (ipc.tst, names.tst)
+        call  k$wake_one               # what is still ready gets a hart
+                                       # (harts.tst): every way back to user
+                                       # mode passes here, under the lock
         addi  t1, tp, HART_MAX         # this hart is in user mode from now
         shi   t1, t1, 1                # (hartinfo), and so is the process
         la    t2, hart_ran             # (ktrap counts it; proc reads it):
