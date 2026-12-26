@@ -376,8 +376,6 @@ pub fn start_times(k: Word, now: Time) {
         globals::hart_waits[k] = 0;
         globals::hart_woke[k] = 0;
         globals::hart_left[k] = 0;
-        globals::hart_seen[k] = 0;
-        globals::hart_dozed[k] = 0;
     }
 }
 

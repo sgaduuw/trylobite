@@ -612,28 +612,47 @@ def test_a_stretch_begun_past_the_low_words_wrap_counts_from_its_start(harts):
     assert (negative, cpu_far, user_far) == (0, 0, 0), result.console
 
 
-# On a machine the readers may hold the lock in the moment between a hart's
+# On a machine a look may hold the lock in the moment between a hart's
 # clock read and its store of what it read, too short to meet here; a pause
-# put there is how a test meets it. Nothing else changes, so a look that
-# falls is the readers' doing (the review of 015ac14).
+# put there is how a test meets it. A look in it counts the stretch past
+# the time then stored, and leaves where it counted to; a second pause,
+# only then, lets another look come between the store and the lock take
+# and find the earlier time there (the reviews of 015ac14 and 1252ee3: a
+# look holds the lock past any fixed pause, and the hart then takes it).
+# Nothing else changes, so a look that falls is the looks' doing.
 PAUSE = "        li    t1, {n}\n9:      addi  t1, t1, -1\n        bnez  t1, 9b\n"
-# ktrap's is paused twice: after its clock read, and between its store and
-# its lock take, where a second look finds the trap's time, earlier than
-# where a first look counted the stretch to.
+AGAIN = """        la    t1, {seen}
+        add   t1, t1, {at}
+        lw    t1, 0(t1)
+        sub   t1, t1, {stored}
+        blez  t1, 8f
+        li    t1, 20000
+9:      addi  t1, t1, -1
+        bnez  t1, 9b
+8:
+"""
 KTRAP = (
-    "        csrr  t0, time                 # its stretch of user mode ends now:\n"
+    "        csrr  t0, time                 # its stretch of user mode ends now:\n",
     "        la    t2, hart_left            # the one word written before the\n"
     "        add   t2, t2, t5               # lock (tests/test_proc_times.py)\n"
-    "        sw    t0, 0(t2)\n"
+    "        sw    t0, 0(t2)\n",
+    AGAIN.format(seen="hart_seen", at="t5", stored="t0"),
 )
-WOKE = "        csrr  t5, time                 # it has work from now: re-taking the\n"
+WOKE = (
+    "        csrr  t5, time                 # it has work from now: re-taking the\n",
+    "        sw    t5, 0(t6)                "
+    "# lock counts as waiting for it (HI_LOCK),\n",
+    AGAIN.format(seen="hart_dozed", at="s2", stored="t5"),
+)
 
 
-def slowed(name: str, line: str, n: int) -> str:
-    pause = PAUSE.format(n=n)
-    first, rest = line.split("\n", 1)
-    new = first + "\n" + pause + rest + (pause if rest else "")
-    return str(kernel_with(name, line, new))
+def slowed(name: str, moment: tuple[str, str, str], n: int) -> str:
+    """kernel/`name` paused `n` rounds after its clock read, and again after
+    its store if a look has counted past it."""
+    read, store, again = moment
+    return str(
+        kernel_with(name, read + store, read + PAUSE.format(n=n) + store + again)
+    )
 
 
 def slow_run(init: str, kernel: str, harts: int):
@@ -651,17 +670,66 @@ def test_a_look_never_goes_back_when_ktrap_is_slow_to_store(harts):
 
 @pytest.mark.parametrize("harts", [3], indirect=True)
 @pytest.mark.parametrize(
-    ("word", "name", "line", "n"),
+    ("word", "name", "moment", "n"),
     [("USER", "trap.s", KTRAP, 300), ("IDLE", "sched.s", WOKE, 3000)],
     ids=["USER", "IDLE"],
 )
 def test_a_harts_look_never_goes_back_when_its_store_is_slow(
-    harts, word, name, line, n
+    harts, word, name, moment, n
 ):
-    result = slow_run(look_at_harts(word), slowed(name, line, n), harts)
+    result = slow_run(look_at_harts(word), slowed(name, moment, n), harts)
     fell, total = said(result)[:2]
     assert total > 0, result.console
     assert fell == 0, result.console
+
+
+# A hart plugged in once the low word has wrapped negative: its idle starts
+# where idle sets hart_dozed, not at the 0 left from boot, which would read
+# as later than any negative time (the review of 1252ee3).
+PLUGGED = 3**27 - 3_000_000_000_000  # ticks: high word 1, low -3 x 10^12
+ROUNDS = 5
+PLUGGED_IDLE = f"""
+        .gp   USER_GP
+        li    a1, -3000000000000
+        li    a2, 1
+        li    a0, SYS_SLEEP
+        sys
+        {nap(50_000)}
+        li    s2, {ROUNDS}
+1:      li    a0, SYS_HARTINFO
+        li    a1, 1
+        la    a2, hinfo
+        sys
+        call  putn
+        lw    a0, hinfo + HI_IDLE
+        call  putn
+        lw    a0, hinfo + HI_TIME
+        lw    t0, hinfo + HI_STARTED
+        sub   a0, a0, t0
+        call  putn
+        {nap(10_000)}
+        addi  s2, s2, -1
+        bnez  s2, 1b
+        li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+        .align 1
+hinfo:  .words HARTINFO / 3
+{PUTN}
+"""
+
+
+@pytest.mark.parametrize("harts", [1], indirect=True)
+def test_a_hart_plugged_past_the_wrap_counts_idle_from_its_wait(harts):
+    result = run(
+        PLUGGED_IDLE, harts=harts, plug=[(PLUGGED + 10_000, 1)], max_steps=20_000_000
+    )
+    n = said(result)
+    assert len(n) == 3 * ROUNDS, result.console
+    rows = [n[i : i + 3] for i in range(0, len(n), 3)]
+    assert all(err == 0 for err, _, _ in rows), rows  # hart 1 was there
+    assert any(idle > 0 for _, idle, _ in rows), rows  # it was seen idle
+    assert all(0 <= idle <= ran for _, idle, ran in rows), rows
 
 
 def code(path: str, fn: str) -> str:
@@ -677,13 +745,9 @@ def test_a_look_takes_no_end_after_its_own_clock():
     # load would give an end past HI_TIME or PI_TIME. That moment is a few
     # steps of the look's own, and no pause in kernel/*.s widens it, so
     # this is read from the source: each end is checked against the clock,
-    # and both looks read the clock before they end a stretch. So is a
-    # look's taking no less than an earlier look's end: a second look
-    # between ktrap's store and its lock take needs it, and the pauses
-    # above did not bring one there (the review of 015ac14 and after).
-    user, idle = code("info.tst", "user_end"), code("info.tst", "idle_end")
-    assert "now - left >= 0" in user and "later(ended, kdata::hart_seen(k))" in user
-    assert "now - woke >= 0" in idle and "later(ended, kdata::hart_dozed(k))" in idle
+    # and both looks read the clock before they end a stretch.
+    assert "now - left >= 0" in code("info.tst", "user_end")
+    assert "now - woke >= 0" in code("info.tst", "idle_end")
     look = code("info.tst", "hartinfo")
     assert look.index("Time::now()") < look.index("user_end(") < look.index("idle_end(")
     times = code("procinfo.tst", "times")
