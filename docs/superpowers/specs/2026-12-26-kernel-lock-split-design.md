@@ -95,7 +95,7 @@ value that is a moment old. Each such reader says why.
 | `seen_at[hart][slot]` | `resume`, own row | own row | none: per hart |
 | `log_pos`, the log page | `kout` | `info::log` | `C` |
 | `numbuf` | `kputn` | `kputn` | moves onto the kernel stack (stage A1) |
-| `sleepers`, `next_wake`, `next_wakeh` | `wake_sleepers`, `sleeps_until`, `wake_at`, `stuck` | `due`, `resume`, `idle` | `SCHED`. `resume` and `idle` read the pair under the `SCHED` hold they already take |
+| `sleepers`, `next_wake`, `next_wakeh` | `wake_sleepers`, `sleeps_until`, `wake_at`, `stuck` | `due`, `resume`, `idle` | `SCHED`. `idle` reads the pair inside its `SCHED` hold (`sched.s`, the timer setup before `wfi`). `resume` takes no `SCHED` on every path (TRACED: `trap.s` reads the pair before the retry branch), so it reads high, low, high again until the high word holds; a stale time only makes the timer early or late by one wake, which `due` corrects |
 | `sleep_at[]`, `nsleep` | `sleeps_until`, `wake_sleepers`, `unlist` | `any_sleeps` | `SCHED` |
 | `run_at[]`, `run_head`, `nrun` | `enqueue`, `pick`, `unlist` | the same | `SCHED` |
 | `idle_harts[]`, `nidle` | `idle`, `harts::ring` | `wake_one`, `ask_to_leave`, `stuck` | `SCHED` |
@@ -408,7 +408,7 @@ later in the list, except as noted.
 which:
 
 - **Collect, then act.** `wake_sleepers` collects the due sleepers
-  under `SCHED` (inside `pick`'s hold), gives it, and runs `down::step(true)` (`sched.tst`) only
+  under `SCHED` (inside `pick`'s hold, or `requeue`'s, which gives `P[p]` before it collects), gives it, and runs `down::step(true)` (`sched.tst`) only
   after, under `PROC`; then takes each `P[q]` and tests again; an alarm
   that sends SIGALRM does so with nothing held (`post` takes `PROC`
   first; `post` has a second form for callers already holding `PROC`,
@@ -455,7 +455,7 @@ REASONED. Hot paths first.
 | `brk`, `window`, faults that grow the stack | `PAGES` |
 | `drive`, `arm` | `DEV`, `PAGES` |
 | `register`, `lookup` | `NAMES`, `P[p]` (lookup's sleep), each `P[q]` to wake lookups |
-| spawn, spawnw, spawnas, loadw | `PROC`, `D[parent]` (inherit), `P[child]`, `PAGES` |
+| spawn, spawnw, spawnas, loadw | `PROC`, `D[parent]` (inherit), `P[child]`, `SCHED` (`claim`'s `unlist`, `spawn.tst`), `PAGES` |
 | `exit`, kill, faults that end, `release`, `bury` | `PROC`, then as each step needs `NAMES`, `DEV`, `D`, `P`, `PAGES` in section 6's order; readying a thread in `ST_CALL` holds `P[t]` and `P[server]` lowest first, after `D` for `desc::release` |
 | signals (`post`, `sigaction`, `sigmask`, `sigreturn`, `take`) | `PROC`, each thread's `P`, and its server's `P` for `mark_held` (lowest first) |
 | `wait`, `waitpid`, `join`, thread start and exit | `PROC`, `P` of each record changed |
@@ -603,7 +603,7 @@ Run on coruscant by the author; nothing here was run there.
 - The hold probe on the branch: per lock, holds, ticks held, mean and
   longest hold, ticks waited, and lock busy (the share of the window
   some hart holds it), for `K` while it exists, `P` of ipd, netd and
-  the httpd workers, `SCHED`, `PAGES`, `PROC`.
+  the httpd workers, `SCHED`, `DEV`, `PAGES`, `PROC`.
 - `ps -o pid,name,time,sys,lock` for ipd's main thread, netd and the
   httpd workers; `top`'s `lk` in a separate run.
 - One hart: `make benchmark`'s step count (deterministic) before and
@@ -617,7 +617,7 @@ Run on coruscant by the author; nothing here was run there.
 | B1 to B6 | throughput flat at 3 and 6 harts (`K` still the limit); a step cost at 1 hart, since each request now takes several locks where it took one | more than a few percent at 1 hart, which would also bound phase C's gain |
 | C1 | ipd's PI_LOCK at 6 harts falls well below 27 to 29%; `P[ipd]` busy becomes ipd's ceiling | `K` still busy above half: a hot path still takes it |
 | C2 | idle and pick holds leave `K`; `SCHED` busy measured; idle holds per request at 6 harts no higher than with the hand-off fix under `K` (Q-J) | `SCHED` busy near `K`'s old figure: the run queue is the new single lock |
-| C3, C4 | the rest; `K` gone | |
+| C3, C4 | the rest; `K` gone; `DEV` busy small (Q-L) | `DEV` busy enough to delay interrupts: split the pool off again |
 
 ## 10. Decisions
 
@@ -670,10 +670,16 @@ the idle ring's place now matches Q-J's answer everywhere.
 
 MEASURED 2026-12-26, the hold probe on coruscant: `alarm` was 1.7 to
 3.4% of lock-held time (ipd re-arms after nearly every event), and
-`sleep` and `random` made 0 calls. So the sleepers add a little to
-`SCHED`'s hold time, mostly ipd's `alarm`, and the pool adds nothing
-measurable to `DEV`. C2's row in section 9 watches `SCHED` busy, which
-is where a split would show first.
+`sleep` and `random` made 0 calls.
+
+REASONED from that: the sleepers add a little to `SCHED`'s hold time,
+mostly ipd's `alarm`, and C2's row in section 9 watches `SCHED` busy,
+where a split would show first. The pool's cost under `DEV` is not
+nothing: a `random` call that reseeds runs five SHA-256 blocks, some
+100,000 steps (TRACED, `random.rs`), and hart 0's interrupts, `drive`
+and `arm` wait behind it. With 0 calls in the run measured that is
+rare, but a workload that calls `random` often would show it; C3's row
+watches `DEV` busy.
 
 New questions from phase B's measurements go here.
 
