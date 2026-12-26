@@ -15,8 +15,9 @@
 // the kernel (sy), waiting for the kernel's lock (lk) and waiting for work
 // (id). Then a line per process, with its share of the clock in user mode
 // since the last screen (CPU%; with several harts the shares can add up
-// past 100) and the ticks it has run (TIME). COUNT screens, or until Ctrl-C ends it. Exit with 0, with 1 if
-// output fails, or with 2 for a bad argument.
+// past 100) and the ticks it has run (TIME). COUNT screens, or until
+// Ctrl-C ends it. Exit with 0, with 1 if output fails, or with 2 for a
+// bad argument.
 
 use layout::HART_MAX;
 use layout::LOAD_ONE;

@@ -3,8 +3,8 @@
 // effective id, named from /etc/passwd), its state, the pages it holds,
 // the ticks it has run in user mode and its name. Every process, as ps
 // -e (which it takes, and needs not): there are no terminals to choose
-// by. -o names the columns instead,
-// in its order: pid, ppid, user, state, pages, time and name are those,
+// by. -o names the columns instead, in its order: pid, ppid, user,
+// state, pages, time and name are those,
 // and sys, ready, idle, call, futex and other are the ticks the process
 // has spent in the kernel (its lock's waits included), ready for a hart,
 // waiting for work, waiting for its call's server, in a futex or a join,

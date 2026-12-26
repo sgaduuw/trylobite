@@ -143,9 +143,15 @@ def test_ps_says_where_each_process_time_went(shell):
     assert gone["9 spin"]["time"] > span // 2, gone["9 spin"]
     assert gone["9 spin"]["idle"] == gone["9 spin"]["call"] == 0, gone["9 spin"]
     # On one hart spin has it most of the time, so the shell waits for it
-    # (ready) more than it runs in the kernel (sys).
+    # (ready) more than it runs in the kernel (sys). With three it has a
+    # hart of its own, and its kernel work, its lock's waits among them,
+    # outweighs its waits for one. (2026-12-26: 38% and 1% on one hart, 6%
+    # and 30% on three.)
+    sh = gone["8 sh"]
     if kernel.HARTS == 1:
-        assert gone["8 sh"]["ready"] > span // 4 > gone["8 sh"]["sys"], gone["8 sh"]
+        assert sh["ready"] > span // 4 > sh["sys"], sh
+    else:
+        assert sh["sys"] > span // 8 > sh["ready"], sh
 
 
 def test_ps_takes_its_columns_in_the_order_given(shell):
