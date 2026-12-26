@@ -5,18 +5,19 @@
 //
 //   top - 01:52:07 up 00:00:42, trylobite 0.1.0, load average: 0.00, 0.01, 0.00
 //   Tasks:   9 total,   1 running,   0 ready,   8 waiting,   0 zombie
-//   %Cpu0 :   3.1 us,   1.2 sy,  95.7 id
+//   %Cpu0 :   3.1 us,   1.0 sy,   0.2 lk,  95.7 id
 //   Mem   :     81 pages total,     70 free,     11 used  (19,683 trytes a page)
 //
 // The time of day is the real-time clock's, in UTC; the uptime is the
 // monotonic clock's, which stepping the time of day does not move; the
 // load averages are the kernel's. There is a %Cpu line for each hart:
 // its shares of the ticks since the last screen run in user mode (us), in
-// the kernel (sy) and waiting for work (id). Then a line per process, with
-// its share of the clock in user mode since the last screen (CPU%; with
-// several harts the shares can add up past 100) and the ticks it has run
-// (TIME). COUNT screens, or until Ctrl-C ends it. Exit with 0, with 1 if
-// output fails, or with 2 for a bad argument.
+// the kernel (sy), waiting for the kernel's lock (lk) and waiting for work
+// (id). Then a line per process, with its share of the clock in user mode
+// since the last screen (CPU%; with several harts the shares can add up
+// past 100) and the ticks it has run (TIME). COUNT screens, or until
+// Ctrl-C ends it. Exit with 0, with 1 if output fails, or with 2 for a
+// bad argument.
 
 use layout::HART_MAX;
 use layout::LOAD_ONE;
@@ -186,7 +187,7 @@ fn tasks(inout o: String, now: Sample) {
 // Hart `h`'s shares of the ticks since the last screen, or since it
 // started if it was not the same then.
 fn cpu(inout o: String, h: Word, before: Option[Hart], now: Hart) {
-    let mut base = Hart { time: now.started, started: now.started, user: 0, idle: 0 };
+    let mut base = Hart { time: now.started, started: now.started, user: 0, idle: 0, lock: 0 };
     if let Some(b) = before {
         if b.started == now.started {
             base = b;
@@ -195,10 +196,11 @@ fn cpu(inout o: String, h: Word, before: Option[Hart], now: Hart) {
     let span = now.time - base.time;
     let us = tenths(now.user - base.user, span);
     let id = tenths(now.idle - base.idle, span);
-    let sy = (1000 - us - id).max(0);
+    let lk = tenths(now.lock - base.lock, span);
+    let sy = (1000 - us - id - lk).max(0);
     write(inout o, "%Cpu{}{}", h, if h < 0 { ":" } else { " :" });
     write(inout o, "{:>4}.{} us,{:>4}.{} sy,", us / 10, us % 10, sy / 10, sy % 10);
-    write(inout o, "{:>4}.{} id\n", id / 10, id % 10);
+    write(inout o, "{:>4}.{} lk,{:>4}.{} id\n", lk / 10, lk % 10, id / 10, id % 10);
 }
 
 // `part` of `whole` in tenths of a percent: 0 for no whole.

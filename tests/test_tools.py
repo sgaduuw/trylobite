@@ -93,6 +93,102 @@ def test_ps_names_each_process_user(shell):
     assert {r[2] for r in rows[1:]} == {"root"}, out
 
 
+TIMES = ("time", "sys", "ready", "idle", "call", "futex", "other")
+
+
+def ps_times(out: str) -> list[dict[str, dict[str, int]]]:
+    """Each table of `ps -o pid,name,` and the TIMES, by process: its name
+    and ticks in each, and their sum as "all"."""
+    tables = []
+    for table in out.split("$ ps -o")[1:]:
+        lines = table.splitlines()
+        assert lines[1].split() == ["PID", "NAME"] + [t.upper() for t in TIMES]
+        rows = {}
+        for line in lines[2:]:
+            if not line.startswith(" "):
+                break
+            pid, name, *ticks = line.split()
+            row = dict(zip(TIMES, map(int, ticks), strict=True))
+            row["all"] = sum(row.values())
+            rows[f"{pid} {name}"] = row
+        tables.append(rows)
+    return tables
+
+
+def test_ps_says_where_each_process_time_went(shell):
+    from tests import kernel
+
+    columns = "pid,name," + ",".join(TIMES)
+    out = said(
+        shell,
+        f"spin &\nps -o {columns}\n/bin/sleep 1\nps -o {columns}\n/bin/kill -9 $!\n",
+        max_steps=60_000_000,
+    )
+    before, after = ps_times(out)
+    # Each ps is a new process, and sleep came and went between them.
+    lived = [k for k in before if k in after and not k.endswith(" ps")]
+    gone = {k: {t: after[k][t] - before[k][t] for t in after[k]} for k in lived}
+    assert {"0 init", "2 diskd", "3 fsd", "8 sh", "9 spin"} <= gone.keys(), out
+    # With the user's ticks the columns are every tick of a process's life,
+    # so between the tables each process that lived through them has the
+    # same number of ticks more: what passed between ps's two looks at it.
+    spans = sorted(g["all"] for g in gone.values())
+    assert spans[0] >= 1_000_000 and spans[-1] - spans[0] < spans[0] // 100, gone
+    span = spans[0]
+    # Each in its own column: a server waiting for work, the shell waiting
+    # for its children and the console's reply, a busy process running.
+    for server in ("0 init", "2 diskd", "3 fsd"):
+        assert gone[server]["idle"] > span * 8 // 10, gone[server]
+    assert gone["8 sh"]["call"] + gone["8 sh"]["other"] > span // 2, gone["8 sh"]
+    assert gone["9 spin"]["time"] > span // 2, gone["9 spin"]
+    assert gone["9 spin"]["idle"] == gone["9 spin"]["call"] == 0, gone["9 spin"]
+    # On one hart spin has it most of the time, so the shell waits for it
+    # (ready) more than it runs in the kernel (sys). With three it has a
+    # hart of its own, and its kernel work, its lock's waits among them,
+    # outweighs its waits for one. (2026-12-26: 38% and 1% on one hart, 6%
+    # and 30% on three.)
+    sh = gone["8 sh"]
+    if kernel.HARTS == 1:
+        assert sh["ready"] > span // 4 > sh["sys"], sh
+    else:
+        assert sh["sys"] > span // 8 > sh["ready"], sh
+
+
+def test_ps_takes_its_columns_in_the_order_given(shell):
+    out = said(shell, "ps -o name,pid,state\n")
+    rows = [line.split() for line in out.splitlines()[1:-1]]
+    assert rows[0] == ["NAME", "PID", "STATE"], out
+    assert rows[1] == ["init", "0", "receive"] and rows[-1] == ["ps", "9", "run"]
+    # A name not last fills its width, so that the next column lines up.
+    assert out.splitlines()[2].startswith("init         0 receive"), out
+
+
+@pytest.mark.parametrize("option", ["-o", "-o pid,", "-o ,pid", "-o pid,bogus", "-x"])
+def test_ps_refuses_a_column_it_does_not_have(shell, option):
+    out = said(shell, f"ps {option}\n")
+    assert out == f"$ ps {option}\nusage: ps [-e] [-o COLUMN,...]\nsh: exit 2\n$ \n"
+
+
+def test_ps_lines_its_header_up_with_its_rows_and_takes_e(shell):
+    out = said(shell, "ps\nps -e\nps -e -o pid,name\n")
+    plain, every, named = (
+        [x for x in t.splitlines()[1:] if x.startswith(" ")]
+        for t in out.split("$ ps")[1:]
+    )
+    header, row = plain[0], plain[1]
+    # Each column's header ends where its numbers do, or starts where its
+    # words do: NAME over init, TIME over its ticks.
+    assert header.index("NAME") == row.index("init"), plain
+    assert header.index("TIME") + 4 == row.index(" init"), plain
+    assert header.index("STATE") == row.index("receive"), plain
+
+    def who(rows):  # PID, PPID, STATE and NAME, ps itself left out
+        return [[r.split()[i] for i in (0, 1, 3, 6)] for r in rows[1:-1]]
+
+    assert who(every) == who(plain) and every[-1].split()[-1] == "ps", every
+    assert named[0].split() == ["PID", "NAME"] and named[1].split() == ["0", "init"]
+
+
 def test_id_and_whoami_name_root_and_other_users(shell):
     out = said(shell, "whoami\nid\nid nobody\nid nemo\n", on=bin_disk(users=True))
     assert out == (
@@ -273,16 +369,25 @@ def test_top_shows_a_screen_each_period(shell):
         total, *states = map(int, re.findall(r"\d+", lines[1]))
         assert sum(states) == total, lines[1]
         cpus = lines[2 : 2 + kernel.HARTS]
+        locks = []
         for cpu in cpus:
             m = re.fullmatch(
-                r"%Cpu-?\d *: +([\d.]+) us, +([\d.]+) sy, +([\d.]+) id", cpu
+                r"%Cpu-?\d *: +([\d.]+) us, +([\d.]+) sy, +([\d.]+) lk, "
+                r"+([\d.]+) id",
+                cpu,
             )
             assert m, cpu
             assert 99.0 <= sum(float(x) for x in m.groups()) <= 100.0, cpu
+            locks.append(float(m[3]))
             # top waits a period between screens, so from the second on
             # every hart was idle for most of it (about 84% for top's).
             if n > 0:
-                assert float(m[3]) >= 50.0, cpu
+                assert float(m[4]) >= 50.0, cpu
+        # The first screen counts from each hart's start: the boot, where
+        # several harts take the kernel's lock in turn, so one of them waited
+        # for it. With one hart there is nobody to wait for.
+        if n == 0:
+            assert (max(locks) > 0) == (kernel.HARTS > 1), cpus
         mem = lines[2 + kernel.HARTS]
         m = re.fullmatch(
             r"Mem   : +243 pages total, +(\d+) free, +(\d+) used  "

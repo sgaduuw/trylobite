@@ -439,7 +439,7 @@ the user each runs as, its effective id (`getcred`), by its name in
 
 ```text
 $ ps
-  PID  PPID USER     STATE    PAGES       TIME NAME
+  PID  PPID USER     STATE   PAGES       TIME NAME
     0     - root     receive     4      27426 init
     1     0 root     receive     5       9279 consd
     2     0 root     receive     5      26130 diskd
@@ -458,25 +458,51 @@ $ ps
    15    14 root     run         5      64479 ps
 ```
 
+`ps -o COLUMN,...` names the columns instead, in its order, each headed
+by its name in capitals: `pid`, `ppid`, `user`, `state`, `pages`,
+`time` and `name` are those above, and `sys`, `ready`, `idle`, `call`,
+`futex` and `other` are the `PI_` state times. With `time` they are a
+process's every tick, so between two runs each process that lived
+through both gains the same number of ticks, and the columns say where
+they went (three harts, a `spin &` running; a thread is a row of its
+own, as ipd's sender, 7, is):
+
+```text
+$ ps -o pid,name,state,time,sys,ready,idle,call,futex,other
+  PID NAME     STATE         TIME        SYS      READY       IDLE       CALL      FUTEX      OTHER
+    0 init     receive       7832      43599      45671    2302683     241878          0          0
+    1 consd    receive      73410     314919      58730    2199385          0          0          0
+    2 diskd    receive      12167      76730      33115    2523294          0          0          0
+    3 fsd      receive     246882      63621      33207    2194730     100974          0          0
+    4 piped    receive       3430      12407      20363    2413428          0          0          0
+    5 netd     receive       1404      17359      22667    2407102          0          0          0
+    6 ipd      receive      22220      18359      24424    2374400       2256          0          0
+    7 ipd      receive        209       6490      24715    2391113          0          0          0
+    8 sh       wait        138572     380694      78300          0     447328          0    1314046
+    9 spin     run        2037511     113751      44949          0          0          0        469
+   11 ps       run          95672      14031       9096          0      31679          0       9096
+```
+
 `top [-n COUNT]` clears the terminal and shows a header in the shape
 of GNU top's, then the same table with each process's share of the
 clock since the last screen (`CPU%`), every million ticks, until Ctrl-C
-or COUNT screens (here `spin | top` on three harts):
+or COUNT screens (here the second of `top -n 2`, a `spin &` running, on
+three harts):
 
 ```
-top - 08:59:37 up 00:00:00, trylobite 0.1.0, load average: 0.08, 0.02, 0.01
-Tasks:  19 total,   2 running,   0 ready,  17 waiting,   0 zombie
-%Cpu-1:   0.2 us,   1.3 sy,  98.5 id
-%Cpu0 :  96.3 us,   3.7 sy,   0.0 id
-%Cpu1 :  12.8 us,   7.3 sy,  79.9 id
-Mem   :  59049 pages total,  58844 free,    205 used  (19,683 trytes a page)
+top - 08:48:05 up 00:00:00, trylobite 0.1.0, load average: 0.08, 0.02, 0.01
+Tasks:  11 total,   2 running,   0 ready,   9 waiting,   0 zombie
+%Cpu-1:  95.9 us,   4.0 sy,   0.1 lk,   0.0 id
+%Cpu0 :   9.8 us,   5.8 sy,   0.4 lk,  84.0 id
+%Cpu1 :   0.1 us,   0.8 sy,   0.1 lk,  99.0 id
+Mem   :    243 pages total,     96 free,    147 used  (19,683 trytes a page)
 ```
 
 The time of day is the real-time clock's, the uptime the monotonic
 clock's,
 the load averages the kernel's, and a `%Cpu` line gives each hart's
-shares of the ticks since the last screen in user mode, in the kernel
-and idle (`hartinfo`). It reads all a screen shows first, and then
+shares of the ticks since the last screen in user mode, in the kernel,
+waiting for the kernel's lock (`lk`, `HI_LOCK`) and idle (`hartinfo`). It reads all a screen shows first, and then
 writes the screen in one write. It waits with `sleep`,
 whose time is absolute, so the screens keep step. A sleeper is woken
 by the hart that next schedules, and a hart with nothing to run sets

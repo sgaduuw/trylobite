@@ -3,16 +3,23 @@
 use io::Out;
 use layout::HARTINFO;
 use layout::HI_IDLE;
+use layout::HI_LOCK;
 use layout::HI_STARTED;
 use layout::HI_STARTEDH;
 use layout::HI_TIME;
 use layout::HI_TIMEH;
 use layout::HI_USER;
+use layout::PI_CALL;
 use layout::PI_CPU;
+use layout::PI_FUTEX;
+use layout::PI_IDLE;
 use layout::PI_NAME;
+use layout::PI_OTHER;
 use layout::PI_PAGES;
 use layout::PI_PARENT;
+use layout::PI_READY;
 use layout::PI_STATE;
+use layout::PI_SYS;
 use layout::PROCINFO;
 use layout::SI_FREE;
 use layout::SI_HARTS;
@@ -99,9 +106,10 @@ fn wide(high: Word, low: Word) -> DWord {
 
 // A hart's use of its time: the clock as it was read and when the hart
 // started, and of the ticks between those, those in user mode and those
-// it waited for work, each of which wraps as a word does.
+// it waited for work and those it waited for the kernel lock, each of
+// which wraps as a word does.
 #[derive(Copy, Clone)]
-pub struct Hart { pub time: DWord, pub started: DWord, pub user: Word, pub idle: Word }
+pub struct Hart { pub time: DWord, pub started: DWord, pub user: Word, pub idle: Word, pub lock: Word }
 
 // Hart `h`, -HART_MAX to HART_MAX: None if it is not there.
 pub fn hart(h: Word) -> Option[Hart] {
@@ -117,6 +125,7 @@ pub fn hart(h: Word) -> Option[Hart] {
         started: wide(w[HI_STARTEDH / 3], w[HI_STARTED / 3]),
         user: w[HI_USER / 3],
         idle: w[HI_IDLE / 3],
+        lock: w[HI_LOCK / 3],
     })
 }
 
@@ -161,6 +170,17 @@ impl Process {
 
     // Ticks it has run in user mode.
     pub fn cpu(self) -> Word { self.words[PI_CPU / 3] }
+
+    // Ticks it has spent in the kernel (its lock's waits included), ready
+    // for a hart, waiting for work, waiting for its call's server, in a
+    // futex or a join, and in any other state: with cpu, every tick since
+    // it began.
+    pub fn sys(self) -> Word { self.words[PI_SYS / 3] }
+    pub fn ready(self) -> Word { self.words[PI_READY / 3] }
+    pub fn idle(self) -> Word { self.words[PI_IDLE / 3] }
+    pub fn call(self) -> Word { self.words[PI_CALL / 3] }
+    pub fn futex(self) -> Word { self.words[PI_FUTEX / 3] }
+    pub fn other(self) -> Word { self.words[PI_OTHER / 3] }
 
     // Its name, empty for none.
     pub fn name(self) -> [Tryte] from self {
