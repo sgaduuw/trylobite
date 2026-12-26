@@ -230,6 +230,10 @@ domain term or changes what one means updates this list.
 - **spawnas**: `SYS_SPAWNAS` (65), `spawnw` with the child's ids in a
   run-as record, since `spawnw` has no register left for a group
   (`file_as` in `tryst/kernel/spawn.tst`).
+- **State times**: where a slot's time went, by kind of state
+  (`PI_SYS`, `PI_READY`, `PI_IDLE`, `PI_CALL`, `PI_FUTEX`, `PI_OTHER`, with
+  `PI_CPU`), counted by `Proc::enter` as the slot changes state, and each
+  hart's lock waits, `HI_LOCK` (docs/kernel.md, Processes and Harts).
 - **Stopped**: a service state: its process ended after `SVC_STOP`, and
   svcd does not start it again until `SVC_START` or the next boot.
   `svctl ls stopped` lists it with the ones that are done.

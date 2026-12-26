@@ -58,10 +58,45 @@ hart_started: .words NHART             # the time when the kernel started it,
 hart_startedh: .words NHART            # low word and high
 hart_user:  .words NHART               # ticks it ran processes (ktrap adds them)
 hart_idle:  .words NHART               # ticks it waited for work (idle)
+hart_lock:  .words NHART               # ticks it waited for the kernel lock
+                                       # (klock_take adds them)
 hart_ran:   .words NHART               # the time it last resumed a process, 0
                                        # while in the kernel (resume, ktrap)
+# The PCB_T word of each state, ST_LOADING (-13) to ST_RUNNING (2), offset
+# into the record: Proc::enter adds a stretch to the one of the state it
+# leaves with one load (proc.tst, time_word).
+        .assert ST_LOADING == -13, "state_word: the states moved"
+        .assert ST_RUNNING == 2, "state_word: the states moved"
+state_word: .word PCB_TOTHER           # ST_LOADING
+            .word PCB_TOTHER           # ST_STOPPED
+            .word PCB_TOTHER           # ST_SLEEP
+            .word PCB_TIDLE            # ST_LOOKUP
+            .word PCB_TIDLE            # ST_RECEIVE
+            .word PCB_TCALL            # ST_REPLY
+            .word PCB_TCALL            # ST_CALL
+            .word PCB_TOTHER           # ST_DYING
+            .word PCB_TFUTEX           # ST_JOIN
+            .word PCB_TFUTEX           # ST_FUTEX
+            .word PCB_TOTHER           # ST_ZOMBIE
+            .word PCB_TOTHER           # ST_WAIT
+            .word PCB_TIDLE            # ST_RECV
+            .word PCB_TOTHER           # ST_EXITED
+            .word PCB_TREADY           # ST_READY
+            .word PCB_TRUN             # ST_RUNNING
+hart_left:  .words NHART               # when it last trapped from user mode
+                                       # (ktrap; hart_ran at resume, later once
+                                       # the stretch ended): of the process's
+                                       # stretch too, while hart_ran is not 0
+hart_seen:  .words NHART               # how far a look counted that stretch
+                                       # (info.tst, user_end); ktrap counts it
+                                       # at least so far
 hart_waits: .words NHART               # the time it began to wait for work, 0
                                        # while not idle (kernel/sched.s)
+hart_woke:  .words NHART               # the time its wfi ended, 0 until then:
+                                       # its idle ends there (hartinfo)
+hart_dozed: .words NHART               # how far a look counted its idle
+                                       # (info.tst, idle_end); idle counts it
+                                       # at least so far
 booted:     .word 0                    # the real-time clock at boot, Unix seconds
 load_avg:   .words 3                   # load averages, LOAD_ONE a process (sched.tst)
 next_load:  .word 0                    # when the next sample is due, low word

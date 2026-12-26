@@ -149,8 +149,12 @@ pipe.
 - **One kernel lock.** Every path from trap entry to `resume` runs
   holding it (`kernel/lock.s`), and so may touch any kernel data,
   including the one kernel stack. Code before `klock_take` touches only
-  the trapping process's own record and its hart's own counters
-  (`hart_ran`, `hart_user`, which only that hart writes).
+  the trapping process's own record, and of the counts only the time it
+  stopped: ktrap's `hart_left` and, after a `wfi`, idle's `hart_woke`.
+  The counts themselves are written under the lock. A reader takes such
+  a time as an end only if it is no later than its own clock, and leaves
+  the end it counted to (`hart_seen`, `hart_dozed`), which ktrap and idle
+  then count to at least (tests/test_proc_times.py).
 - **Physical memory is reached through the direct map**
   (`physical + DMAP`). Never free a page while it is part of the active
   address space: switch `ptbr` away first, as `release` does.

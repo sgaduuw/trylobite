@@ -371,8 +371,11 @@ pub fn start_times(k: Word, now: Time) {
         globals::hart_startedh[k] = now.high;
         globals::hart_user[k] = 0;
         globals::hart_idle[k] = 0;
+        globals::hart_lock[k] = 0;
         globals::hart_ran[k] = 0;
         globals::hart_waits[k] = 0;
+        globals::hart_woke[k] = 0;
+        globals::hart_left[k] = 0;
     }
 }
 
@@ -388,6 +391,12 @@ pub fn hart_idle(k: Word) -> Word {
     unsafe { globals::hart_idle[k] }
 }
 
+// Ticks the hart waited for the kernel lock (klock_take adds them).
+pub fn hart_lock(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { globals::hart_lock[k] }
+}
+
 // The clock's low word as the hart last resumed a process, 0 while it is in
 // the kernel.
 pub fn hart_ran(k: Word) -> Word {
@@ -399,6 +408,48 @@ pub fn hart_ran(k: Word) -> Word {
 pub fn hart_waits(k: Word) -> Word {
     // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
     unsafe { globals::hart_waits[k] }
+}
+
+// The time the hart's wfi ended, 0 while it still waits: sched.s's idle
+// writes it without the lock, a word at once, before it takes the lock.
+pub fn hart_woke(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s.
+    unsafe { globals::hart_woke[k] }
+}
+
+// When the hart last trapped from user mode: ktrap writes it before it takes
+// the lock, a word at once; resume sets it to hart_ran, so a later time means
+// the stretch has ended there (kernel/trap.s).
+pub fn hart_left(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s.
+    unsafe { globals::hart_left[k] }
+}
+
+// How far a look under the lock counted the hart's stretch of user mode, and
+// of idle (info.tst, user_end and idle_end): ktrap and idle count each at
+// least so far. Under the kernel lock, as resume, idle and the looks are.
+pub fn hart_seen(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { globals::hart_seen[k] }
+}
+
+pub fn set_hart_seen(k: Word, w: Word) {
+    // SAFETY: as hart_seen's.
+    unsafe {
+        globals::hart_seen[k] = w;
+    }
+}
+
+pub fn hart_dozed(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { globals::hart_dozed[k] }
+}
+
+pub fn set_hart_dozed(k: Word, w: Word) {
+    // SAFETY: as hart_dozed's.
+    unsafe {
+        globals::hart_dozed[k] = w;
+    }
 }
 
 // The address of the kernel's version, a 0-ended string.

@@ -29,7 +29,6 @@ use layout::PCB_A0;
 use layout::PCB_A1;
 use layout::PCB_A2;
 use layout::PCB_A3;
-use layout::PCB_STATE;
 use layout::SRV;
 use layout::SRV_NAME;
 use layout::SRV_NAME_MAX;
@@ -98,7 +97,7 @@ pub fn lookup(p: Proc) -> bool {
             false
         }
         None => {
-            p.set(PCB_STATE, ST_LOOKUP);
+            p.enter(ST_LOOKUP);
             true
         }
     }

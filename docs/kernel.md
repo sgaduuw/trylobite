@@ -318,11 +318,22 @@ the kernel started the hart, 0 for hart 0), each with its high word in
 `HI_TIMEH` and `HI_STARTEDH`, `HI_USER` (ticks it has run
 processes in user mode: `ktrap` adds each stretch from `resume`, as it
 does to the process's `PI_CPU`) and `HI_IDLE` (ticks it has waited for
-work in `idle`); the rest of `HI_TIME - HI_STARTED` it spent in the
-kernel or waiting for the kernel lock. A stretch still under way counts
-up to `HI_TIME`, so a tool that subtracts two readings gets each hart's
-shares of the time between them; an absent hart is `E_NOHART`. Each
-hart writes only its own counters, `ktrap` before it takes the lock.
+work in `idle`, up to the moment its `wfi` ends) and `HI_LOCK` (ticks
+it has waited for the kernel lock: `klock_take` reads the clock only
+when it finds the lock held, and adds the wait once it holds it); the
+rest of `HI_TIME - HI_STARTED` it spent in the kernel. A stretch of user
+mode or idle still under way counts up to `HI_TIME`, a lock wait only
+once it ends. Each hart writes only its own counters, under the kernel
+lock as `hartinfo` and `proc` read them; before a trapped or woken hart
+holds the lock it only leaves the time it stopped (`hart_left`,
+`hart_woke`). A reading counts an open stretch up to that time, or up to
+its own clock if the time is later or not yet there, and leaves where it
+counted to (`hart_seen`, `hart_dozed`); the hart then counts the stretch
+at least that far. So no reading passes its own `HI_TIME` or shows less
+than an earlier one, and a tool that subtracts two readings gets each
+hart's shares of the time between them; an absent hart is `E_NOHART`.
+A process's stretch under way is its hart's, so `proc` ends it the same
+way.
 
 **The time of day.** `clock` reads the machine's real-time clock
 (detrytus platform.md, The real-time clock): Unix seconds and
@@ -399,12 +410,26 @@ keep no times yet.
 value), `PI_PARENT` (`NO_PARENT`, −1, for none), `PI_PAGES` (its four,
 its image's pages above its own, its block windows and its heap; 0
 once ended), `PI_CPU` (the ticks it has run in
-user mode: the kernel adds the time from `resume` to the next trap) and
+user mode: the kernel adds the time from `resume`'s return to user mode
+to the next trap) and
 its name, 8 code points and a 0 from `PI_NAME`, then three signal sets
 (bit 2^sig for each): `PI_SIGMASK`, those the slot's own thread blocks,
 and `PI_SIGIGN` and `PI_SIGCATCH`, those its process ignores and
 catches. `PI_SIGIGN` and `PI_SIGCATCH` are the same for each of its
-threads. A process's name is the
+threads. Then where the slot's time went, as of `PI_TIME`, the clock's
+low word as `proc` read it: `PI_SYS` (running in the kernel, waiting
+for its lock included), `PI_READY` (ready, waiting for a hart),
+`PI_IDLE` (waiting for work: `receive`, `recv`, `lookup`), `PI_CALL`
+(its call waiting for a server to take it or answer), `PI_FUTEX` (a
+futex or a `join`) and `PI_OTHER` (any other state: `sleep`, `wait`,
+stopped, loading). With `PI_CPU` these are every tick since the slot's
+first change of state, the stretch it is in now included, so two
+readings' differences add up to the difference of their `PI_TIME`
+exactly. The kernel counts them as it changes a slot's state: every
+change goes through one function (`Proc::enter`, proc.tst), which adds
+the ticks since the last to the word of the state it leaves. Each word
+goes past the largest word, +H27, after some 44 days at a microsecond a
+tick, as `PI_CPU` does. A process's name is the
 last part of the first argument `spawnw` gave it (`/bin/ps` is `ps`), or
 for a program of the kernel image what it gave `name` as it started:
 `init`, `consd`, `diskd`, `fsd`, `piped`, `netd`, `ipd`. Init starts

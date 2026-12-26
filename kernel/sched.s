@@ -76,19 +76,33 @@ idle:
         add   t1, t1, s2
         csrr  t2, time
         sw    t2, 0(t1)
+        la    t6, hart_woke            # t6: when its wfi ends, 0 till then
+        add   t6, t6, s2
+        sw    zero, 0(t6)
+        li    t1, hart_dozed - hart_woke # and how far a look counted it
+        add   t1, t6, t1               # (hart_dozed, info.tst's idle_end):
+        sw    t2, 0(t1)                # from its start, so far
         li    t0, PTBR_BOOT            # leave the address space of whatever
         csrw  ptbr, t0                 # ran here last: it may end on another
                                        # hart while this one waits, and its
                                        # tables go back as free pages
         call  klock_give
         wfi
-        call  klock_take
+        csrr  t5, time                 # it has work from now: re-taking the
+        sw    t5, 0(t6)                # lock counts as waiting for it (HI_LOCK),
+        call  klock_take               # and hartinfo ends its idle here, or
+        li    t1, hart_dozed - hart_woke # where a look under the lock counted
+        add   t1, t6, t1               # it to, if later: no later look may
+        lw    t1, 0(t1)                # show less
+        sub   t3, t1, t5
+        blez  t3, 5f
+        mv    t5, t1
+5:
         la    t1, hart_waits           # the ticks it waited, under the lock
         add   t1, t1, s2               # as hartinfo reads them
         lw    t0, 0(t1)
         sw    zero, 0(t1)
-        csrr  t2, time
-        sub   t0, t2, t0
+        sub   t0, t5, t0
         la    t1, hart_idle
         add   t1, t1, s2
         lw    t2, 0(t1)

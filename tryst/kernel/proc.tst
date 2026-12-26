@@ -1,6 +1,7 @@
 // A process record, the PCB_ words kernel/*.s keeps for each slot of the
 // process table (include/layout.s), by its address.
 
+use globals;
 use harts;
 use kdata;
 use layout::NPROC;
@@ -14,12 +15,14 @@ use layout::PCB_NFLAGS;
 use layout::PCB_PEER;
 use layout::PCB_PENDING;
 use layout::PCB_RETRY;
+use layout::PCB_SINCE;
 use layout::PCB_SIZE;
 use layout::PCB_SPACE;
 use layout::PCB_STATE;
 use layout::PCB_STOP;
 use layout::ST_CALL;
 use layout::ST_EXITED;
+use layout::ST_LOADING;
 use layout::ST_READY;
 use layout::ST_RECEIVE;
 use layout::ST_ZOMBIE;
@@ -29,6 +32,15 @@ use word::load;
 use word::load_tryte;
 use word::store;
 use word::store_tryte;
+
+// The PCB_T word that counts the ticks a slot spends in state `st`, one of
+// ST_LOADING to ST_RUNNING: kernel/data.s's state_word, one load, since
+// enter asks on every change of state.
+pub fn time_word(st: Word) -> Word {
+    // SAFETY: st is a state, so a word of the 16 in kernel/data.s, which never
+    // changes; a raw load, as the array's bounds check would cost every change.
+    load(unsafe { builtin::addr(globals::state_word) as Word } + 3 * (st - ST_LOADING))
+}
 
 // Whether `w` is a process number, a slot's: what a register or user memory
 // holds may be any word.
@@ -126,6 +138,26 @@ impl Proc {
         self.get(PCB_STATE)
     }
 
+    // Put it in state `st`, adding the ticks since it entered the one it
+    // leaves to that state's PCB_T word. Every change of PCB_STATE comes
+    // here, so the PCB_T words hold every tick of its life;
+    // tests/test_proc_times.py checks no other store of it is left. A
+    // record claim has just cleared (PCB_SINCE 0) has nothing to count yet.
+    // The low word of the clock: a difference is right for a stretch up to
+    // some 44 days; a longer wait (a server idle in receive) comes out wrong
+    // by 3^27, negative even, as hartinfo's idle does. On every change of
+    // state, so kept short.
+    pub fn enter(self, st: Word) {
+        let now = Time::now_low();
+        let since = self.get(PCB_SINCE);
+        self.set(PCB_SINCE, now);
+        if since != 0 {
+            let w = time_word(self.state());
+            self.set(w, self.get(w) + (now - since));
+        }
+        self.set(PCB_STATE, st);
+    }
+
     // The time a sleeper waits for, in its saved a1 and a2.
     pub fn until(self) -> Time {
         Time { high: self.get(PCB_A2), low: self.get(PCB_A1) }
@@ -161,7 +193,7 @@ impl Proc {
             debug_assert(q.get(PCB_CALLERS) > 0);
             q.set(PCB_CALLERS, q.get(PCB_CALLERS) - 1);
         }
-        self.set(PCB_STATE, ST_READY);
+        self.enter(ST_READY);
         sched::enqueue(self);
         harts::wake_one();
     }
