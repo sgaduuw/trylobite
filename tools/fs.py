@@ -914,6 +914,7 @@ TRYST_CALLS = {
     "tst_receive": "tryst-receive.s",
     "tst_catch": "tryst-catch.s",
     "tst_end_input": "tryst-end-input.s",
+    "tst_notice": "tryst-notice.s",
     "tst_thread": "tryst-thread.s",
 }
 # The Rust it may call, translated for a program that calls one of its

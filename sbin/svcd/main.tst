@@ -77,7 +77,7 @@ pub fn run(_argc: Word, _argv: Word) -> Word {
             }
             Received::Notice(NOTE_ALARM, _) => kill_overdue(inout all[..]),
             Received::Notice(_, _) => {}
-            Received::Call(who, words) => {
+            Received::Call(who, _, words) => {
                 let answer = call(inout all, me, who, words);
                 ipc::reply(who, answer);
             }

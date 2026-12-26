@@ -36,7 +36,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
     }
     if args.at(1).same("pass") {
         loop {
-            if let Received::Call(who, _) = ipc::receive() {
+            if let Received::Call(who, _, _) = ipc::receive() {
                 // SAFETY: the call names no memory.
                 say(unsafe { tst_sys(SYS_PASS, who, number(2), 0, 0, 0) });
                 return 0;

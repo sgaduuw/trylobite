@@ -317,7 +317,9 @@ def test_logd_outlives_a_machine_out_of_memory(shell):
     console, made = run(
         shell,
         f"logc open name:a say:one {SETTLE} eat logs:200 {SETTLE}\n"
-        f"logc open name:a say:two {SETTLE}\n",
+        # Behind a line, and so a directory to make, for each log there was
+        # memory for.
+        "logc open name:a say:two sleep:6000000\n",
         steps=1_900_000_000,
     )
     refused = re.search(r"^logs (\d+)$", console, re.M)

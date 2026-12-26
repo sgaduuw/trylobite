@@ -2,7 +2,9 @@
 // written.
 
 use layout::E_IO;
+use layout::IO_LSEEK;
 use layout::IO_WINSIZE;
+use layout::SEEK_END;
 use layout::SYS_IOCALL;
 use layout::SYS_READ;
 use layout::SYS_WRITE;
@@ -27,6 +29,13 @@ pub fn read(fd: Word, inout buf: [Tryte]) -> Result[Word, Word] {
     // and buf is this call's alone.
     let n = unsafe { tst_sys(SYS_READ, fd, builtin::addr_mut(buf[0]) as Word, most, 0, 0) };
     if n < 0 { Err(n) } else { Ok(n) }
+}
+
+// Have the next read of file `fd` begin `n` trytes before its end.
+pub fn seek_back(fd: Word, n: Word) -> Result[(), Word] {
+    // SAFETY: the call names no memory.
+    let got = unsafe { tst_sys(SYS_IOCALL, fd, IO_LSEEK, -n, SEEK_END, 0) };
+    if got < 0 { Err(got) } else { Ok(()) }
 }
 
 // Add all that `fd` has left to `v`.
@@ -57,18 +66,21 @@ pub fn copy(input: Word, output: Word) -> Result[(), Word] {
     }
 }
 
-// Write all of `s` to descriptor `fd`, in as many writes as it takes. A
-// server that takes nothing would have it try for ever, so that is E_IO.
+// Write `s`, which is not empty, to descriptor `fd`, or its start: how much,
+// 1 or more. A server that takes nothing would have its caller try for ever,
+// so that is E_IO.
+pub fn write_some(fd: Word, s: [Tryte]) -> Result[Word, Word] {
+    // SAFETY: the kernel reads the trytes of s, which the borrow keeps in
+    // place.
+    let n = unsafe { tst_sys(SYS_WRITE, fd, builtin::addr(s[0]) as Word, s.len(), 0, 0) };
+    if n > 0 { Ok(n) } else { Err(if n < 0 { n } else { E_IO }) }
+}
+
+// Write all of `s` to descriptor `fd`, in as many writes as it takes.
 pub fn write_all(fd: Word, s: [Tryte]) -> Result[(), Word] {
     let mut at = 0;
     while at < s.len() {
-        // SAFETY: at is below the length, so the kernel reads the trytes of
-        // s from at to its end, which the borrow keeps in place.
-        let n = unsafe { tst_sys(SYS_WRITE, fd, builtin::addr(s[at]) as Word, s.len() - at, 0, 0) };
-        if n <= 0 {
-            return Err(if n < 0 { n } else { E_IO });
-        }
-        at += n;
+        at += write_some(fd, s[at..])?;
     }
     Ok(())
 }

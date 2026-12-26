@@ -17,7 +17,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
     io::read_to_end(file.fd(), inout text).unwrap();
     ipc::register("ntp\0", NTP_PROTOCOL).unwrap();
     loop {
-        if let Received::Call(who, words) = ipc::receive() {
+        if let Received::Call(who, _, words) = ipc::receive() {
             if args.count() == 3 {
                 ipc::reply(who, env::number(args.at(2), 10, 9).unwrap());
                 continue;

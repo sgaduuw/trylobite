@@ -71,23 +71,25 @@ pub fn register(name: [Tryte], version: Word) -> Result[(), Word] {
     if got < 0 { Err(got) } else { Ok(()) }
 }
 
-// What came: a call, of the process to answer and its four words, the
-// operation first; or a notice of the kernel's, a NOTE_ number and what it is
-// about, such as the process that ended.
-pub enum Received { Call(Word, [Word; 4]), Notice(Word, Word) }
+// What came: a call, of the process or thread to answer, the process that is
+// (its own number, but for a thread), and its four words, the operation first;
+// or a notice of the kernel's, a NOTE_ number and what it is about, such as
+// the process that ended.
+pub enum Received { Call(Word, Word, [Word; 4]), Notice(Word, Word) }
 
-// lib/tryst-receive.s: whose call came, its words left in the four at `at`.
+// lib/tryst-receive.s: whose call came, its words and then its process left in
+// the five at `at`.
 extern fn tst_receive(at: Word) -> Word;
 
 // Wait for the next call or notice.
 pub fn receive() -> Received {
-    let mut words: [Word; 4] = [0; 4];
-    // SAFETY: it writes all of words, which is this call's alone.
-    let who = unsafe { tst_receive(builtin::addr_mut(words[0]) as Word) };
+    let mut got: [Word; 5] = [0; 5];
+    // SAFETY: it writes all of got, which is this call's alone.
+    let who = unsafe { tst_receive(builtin::addr_mut(got[0]) as Word) };
     if who == FROM_KERNEL {
-        Received::Notice(words[0], words[1])
+        Received::Notice(got[0], got[1])
     } else {
-        Received::Call(who, words)
+        Received::Call(who, got[4], [got[0], got[1], got[2], got[3]])
     }
 }
 
@@ -126,6 +128,18 @@ pub fn copy_in(who: Word, at: Word, inout buf: [Tryte]) -> Result[(), Word] {
     // SAFETY: the kernel writes n trytes from buf's first, and buf is this
     // call's alone; it checks the other process's side.
     let got = unsafe { tst_sys(SYS_COPYIN, who, at, builtin::addr_mut(buf[0]) as Word, n, 0) };
+    if got < 0 { Err(got) } else { Ok(()) }
+}
+
+// The same for words, such as a call's table of them, `at` the address of the
+// first.
+pub fn copy_in_words(who: Word, at: Word, inout words: [Word]) -> Result[(), Word] {
+    let n = words.len() * 3;
+    // SAFETY: as in copy_in. A word's address is its middle tryte's, so on
+    // both sides the trytes start one before it.
+    let got = unsafe {
+        tst_sys(SYS_COPYIN, who, at - 1, builtin::addr_mut(words[0]) as Word - 1, n, 0)
+    };
     if got < 0 { Err(got) } else { Ok(()) }
 }
 
