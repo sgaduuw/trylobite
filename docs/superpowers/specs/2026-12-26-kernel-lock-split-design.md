@@ -11,7 +11,9 @@ stacks ("Q3"). The first revision's reader/writer route is gone.
 Revision 3 folds in the author's answers to Q-A to Q-J (section 10),
 the fixes from a fresh review of revision 3 (six defects in the design,
 listed in section 10), and one cut: page tables go under `PAGES`, with
-no lock of their own.
+no lock of their own. Revision 4 (after #436 merged) folds in Q-K
+and Q-L: the sleepers go under `SCHED` and the entropy pool under
+`DEV`, leaving 11 locks.
 
 Every claim is labelled. **MEASURED**: a figure from a run, with where
 it was run. **TRACED**: read in the code at 9aaec5c, with the file.
@@ -48,17 +50,15 @@ The locks (REASONED; what each guards is section 3):
 |---|---|---|
 | `PROC` | one word | the process tree and lifecycle: slots, parents and children, groups, threads' membership, ending, signals' dispositions, creds, shutdown |
 | `NAMES` | one word | the server names |
-| `DEV` | one word | drivers and armed sources |
+| `DEV` | one word | drivers, armed sources and the entropy pool (Q-L) |
 | `D[x]` | a word in process `x`'s record | `x`'s descriptor table |
 | `F[x]` | a word in process `x`'s record | the futex waits in `x`'s address space |
 | `P[x]` | a word in each record | the record's state machine and everything about its own waits, calls and notices |
-| `SCHED` | one word | the run queue and the idle harts |
-| `SL` | one word | the sleepers' list, `next_wake`, the load averages |
+| `SCHED` | one word | the run queue, the idle harts, the sleepers' list, `next_wake` and the load averages (Q-K) |
 | `PAGES` | one word | the free pages, every user page table and the page fields of each record (every writer of a table entry also takes or frees pages; split per space if the probe shows it busy) |
 | `H[h]` | a word per hart | hart `h`'s time counters, and the running thread's run-time words |
 | `CLOCK` | one word | the time-of-day offset |
 | `C` | one word | the console and the log |
-| `POOL` | one word | the entropy pool |
 
 `PROC` is a lock only the cold paths take (spawn, exit, kill, wait,
 thread start and end, signals, jobs, creds). It is a fine lock in the
@@ -95,14 +95,14 @@ value that is a moment old. Each such reader says why.
 | `seen_at[hart][slot]` | `resume`, own row | own row | none: per hart |
 | `log_pos`, the log page | `kout` | `info::log` | `C` |
 | `numbuf` | `kputn` | `kputn` | moves onto the kernel stack (stage A1) |
-| `sleepers`, `next_wake`, `next_wakeh` | `wake_sleepers`, `sleeps_until`, `wake_at`, `stuck` | `due`, `resume`, `idle` | `SL`. `resume` and `idle` read the pair under `SL`, or as high, low, high again until the high word holds; a stale time only makes the timer early or late by one wake, which `due` corrects |
-| `sleep_at[]`, `nsleep` | `sleeps_until`, `wake_sleepers`, `unlist` | `any_sleeps` | `SL` |
+| `sleepers`, `next_wake`, `next_wakeh` | `wake_sleepers`, `sleeps_until`, `wake_at`, `stuck` | `due`, `resume`, `idle` | `SCHED`. `resume` and `idle` read the pair under the `SCHED` hold they already take |
+| `sleep_at[]`, `nsleep` | `sleeps_until`, `wake_sleepers`, `unlist` | `any_sleeps` | `SCHED` |
 | `run_at[]`, `run_head`, `nrun` | `enqueue`, `pick`, `unlist` | the same | `SCHED` |
 | `idle_harts[]`, `nidle` | `idle`, `harts::ring` | `wake_one`, `ask_to_leave`, `stuck` | `SCHED` |
 | `leaving[]` | `harts::start`, `ask_to_leave`, `hart_leave` | `pick` | `SCHED` |
 | `irq_armed`, `drivers[]` | `devices::drive`, `arm`, `disarm`, `ended` | `interrupts`, `stuck`, `drives_any`, `drives` | `DEV`. `stuck` reads `irq_armed` racily under the all-idle rule (section 5.4) |
 | `clock_secs`, `clock_us`, `booted` | `step_clock`, boot | `clock`, `info` | `CLOCK` |
-| `load_avg[]`, `next_load`, `next_loadh` | `sample_load` | `info` | `SL`; `info` racy |
+| `load_avg[]`, `next_load`, `next_loadh` | `sample_load` | `info` | `SCHED`; `info` racy |
 | `down`, `down_at`, `down_ath` | `down.tst` | `stuck`, `wake_sleepers`, `spawn`, `wait::leave` | `PROC` |
 | `names` | `register`, `names::ended` | `lookup` | `NAMES` |
 | `hart_started[]`, `hart_startedh[]` | `harts::start` | `hartinfo` | `H[h]` |
@@ -116,7 +116,7 @@ value that is a moment old. Each such reader says why.
 
 | Data | Writers | Owning lock |
 |---|---|---|
-| `POOL` (`kernel/rust/trykern/src/random.rs`, a `static mut`) | `rk_random_event` (interrupts, hart 0), `rk_random_u32` (SYS_RANDOM) | `POOL` |
+| `POOL` (`kernel/rust/trykern/src/random.rs`, a `static mut`) | `rk_random_event` (`devices::interrupts`, hart 0, under the `DEV` it already holds, TRACED `devices.tst`), `rk_random_u32` (SYS_RANDOM, takes `DEV`) | `DEV` |
 | The console and its lines | `kout`, `kconout` | `C` (keeps `console.tst`'s promise that driver output and kernel messages do not land in each other's lines) |
 | Hart controller `HC_SEND` | `harts::ring`, any hart | `SCHED` (ringing is part of taking a hart off the idle list) |
 | `HC_EVENT`, `IRQ_CLAIM`, `IRQ_COMPLETE` | hart 0 only | none: single hart by construction |
@@ -125,7 +125,7 @@ value that is a moment old. Each such reader says why.
 
 TRACED: there is no other mutable kernel state. `grep static` over
 `tryst/kernel` finds only `globals.tst`'s `extern static`s, and the Rust
-part has only `POOL`.
+part has only the entropy pool, `POOL`.
 
 ### 3.3 The process record (`PCB_*`, include/layout.s)
 
@@ -152,7 +152,7 @@ holds that record's lock too (section 6).
 | Saved registers while running (`PCB_SP`..`PCB_PC`) | own hart (`ktrap`, `resume`, the system call) | none: the record is this hart's alone while `ST_RUNNING` |
 | Saved `PCB_A0`..`A5` while blocked | the waker: `take`, `reply`, `ipc::ended`, `send`, futex `wake`, `interrupt`, `hand_over`, `bury`, `join_now`, `jobs::stopped`; and `thread::start`, `deliver`/`sigreturn` | `P[x]` (they are part of the wait) |
 | `PCB_QUEUED` | `enqueue`, `pick`, `unlist` | `SCHED` |
-| `PCB_LISTED`, `PCB_ALARM`, `PCB_ALARMH` | `sleeps_until`, `wake_sleepers`, `unlist`; `alarm`, `ipc::ended` | `LISTED` under `SL`; the alarm's time under `P[x]` (`alarm` holds `P[x]`, then `SL`) |
+| `PCB_LISTED`, `PCB_ALARM`, `PCB_ALARMH` | `sleeps_until`, `wake_sleepers`, `unlist`; `alarm`, `ipc::ended` | `LISTED` under `SCHED`; the alarm's time under `P[x]` (`alarm` holds `P[x]`, then `SCHED`) |
 | `PCB_PEER` | `call`, `pass` | `P[x]`, and the server's `P` as the call is queued (6.1) |
 | Server side: `CALLERS`, the calling set `PCB_CALLING`, `TURN`, `SERVES`, `RETRY` | `call`, `receive`, `take`, `Proc::ready`, `retry_if` | `P[server]` |
 | Notices: `PENDING`, `IRQS`, `RANG`, `CLOSED`, `SIGNALS`, `NOTES`, `NFLAGS`, `INTRS` | `rouse` and callers, `mark_held`, `take_notice` | `P[x]` |
@@ -278,7 +278,7 @@ Each pair's test and sleep take the same lock:
 | futex wait / wake | `F[process]`; the waker's user store precedes its give of `F`, so a waiter that takes `F` after it sees the new value (isa.md 5.5, acquire and release) |
 | `lookup` / `register` | `NAMES` |
 | `wait` / `bury`, `join` / `bury` | `PROC` |
-| `sleep` / `wake_sleepers` | `P[sleeper]` for the state, `SL` for the list; `wake_sleepers` rechecks the state under `P` |
+| `sleep` / `wake_sleepers` | `P[sleeper]` for the state, `SCHED` for the list; `wake_sleepers` rechecks the state under `P` |
 | a hart going idle / a thread made ready | `SCHED`: the empty test, `stuck`'s verdict and the idle-list insert are one hold, and the hand-off ring reads the idle list under `SCHED`, so either the ringer sees the idle hart or the idler sees the queued thread |
 
 ### 5.2 The blocking hart lets go of the thread (3.4.2)
@@ -399,18 +399,16 @@ later in the list, except as noted.
 5. `F[x]`
 6. `P[x]`, lowest number first when a path needs several
 7. `SCHED`
-8. `SL`
-9. `PAGES`
-10. `H[h]`
-11. `CLOCK`
-12. `C`
-13. `POOL`
+8. `PAGES`
+9. `H[h]`
+10. `CLOCK`
+11. `C`
 
 **Out-of-order needs** are met in one of two ways, and each site says
 which:
 
 - **Collect, then act.** `wake_sleepers` collects the due sleepers
-  under `SL`, gives it, and runs `down::step(true)` (`sched.tst`) only
+  under `SCHED` (inside `pick`'s hold), gives it, and runs `down::step(true)` (`sched.tst`) only
   after, under `PROC`; then takes each `P[q]` and tests again; an alarm
   that sends SIGALRM does so with nothing held (`post` takes `PROC`
   first; `post` has a second form for callers already holding `PROC`,
@@ -450,9 +448,10 @@ REASONED. Hot paths first.
 | futex wake | `F[own]`, each waiter's `P` in turn, `SCHED` |
 | `send` / `recv` | `P[p]`, `P[q]` lowest first, `SCHED` |
 | `notify`, `rouse` | `P[q]`, `SCHED` |
-| `sleep`, `alarm` | `P[p]`, `SL` |
+| `sleep`, `alarm` | `P[p]`, `SCHED` |
 | timer, `requeue`, `pick`, `idle` | `P[p]` (requeue), `SCHED`; `pick` as above; `H[h]` for the counters |
-| device interrupts (hart 0) | `DEV`, `P[driver]`, `SCHED`; `POOL` |
+| device interrupts (hart 0) | `DEV` (and the pool under it), `P[driver]`, `SCHED` |
+| `random` | `DEV` |
 | `brk`, `window`, faults that grow the stack | `PAGES` |
 | `drive`, `arm` | `DEV`, `PAGES` |
 | `register`, `lookup` | `NAMES`, `P[p]` (lookup's sleep), each `P[q]` to wake lookups |
@@ -493,10 +492,10 @@ holds its owner. `K` still makes the kernel correct; the assertions
 show coverage, and the suite runs with them on at 1 and 6 harts. No
 speedup is expected from these PRs; their cost is measured (section 9).
 
-- **B1. Leaves:** `PAGES`, `C`, `POOL`, `CLOCK`, `H[h]`, `ticks` by
+- **B1. Leaves:** `PAGES`, `C`, `CLOCK`, `H[h]`, `ticks` by
   `amoadd`.
 - **B2. Address spaces:** page tables under `PAGES`, the release-ordered `map`.
-- **B3. The scheduler:** `SCHED`, `SL`; `pick`'s pop-then-lock;
+- **B3. The scheduler:** `SCHED`, the sleepers included; `pick`'s pop-then-lock;
   `wake_sleepers`' collect-then-act; `stuck` (5.4); `idle`'s list.
 - **B4. Records:** `P[x]` at all 43 state changes and every field of
   3.3 it owns, `try`-or-restart in `receive`, burial's gone mark.
@@ -638,6 +637,8 @@ The author's answers, 2026-12-26, with where each lands.
 | Q-H: drop `K` path by path or in one switch | path by path | phase C |
 | Q-I: a test-only hold point in the unlocked copy | yes, debug builds only | 8.2 |
 | Q-J: where the idle hand-off wake-up goes | keep the fix's placement, under `SCHED`; measure idle holds at 6 harts in C2 | section 9 |
+| Q-K: the sleepers' list under its own lock or `SCHED` | one lock, `SCHED`; split again if the lock-wait probe shows `SCHED` busy | sections 2, 3.1, 5.1, 6 |
+| Q-L: the entropy pool under its own lock or `DEV` | `DEV`; split again if the probe shows `DEV` busy | sections 2, 3.2, 6 |
 
 ### Fixed after a fresh review of revision 3
 
@@ -661,25 +662,18 @@ marked) and is fixed where named:
 
 Smaller ones fixed with them: `post` gets a form for callers already
 holding `PROC`; `wake_sleepers` runs the shutdown step after giving
-`SL`; the ending row follows section 6's order; two `D` locks follow the
+the sleepers' lock (now `SCHED`, Q-K); the ending row follows section 6's order; two `D` locks follow the
 lowest-first rule; the calling set is also cleared by a failed call;
 the idle ring's place now matches Q-J's answer everywhere.
 
-### Open: two more locks that may not need to exist
+### What Q-K and Q-L cost
 
-From the over-engineering review. Neither changes correctness; each
-removes a lock and its rank, so there is less to get wrong.
-
-- **Q-K. Should the sleepers' list share the run queue's lock?** The
-  timer already checks the sleepers from inside `pick`, which holds
-  `SCHED`. One lock means one less rank and no special reading of the
-  wake-up time. The cost: every `sleep` and `alarm` waits on the run
-  queue's lock, which is the hottest lock after this change; if the
-  probe shows it busy, split them again.
-- **Q-L. Should the entropy pool use the device lock?** The pool is fed
-  only from device interrupts, which already hold `DEV`, and read by
-  the rare `random` call. Sharing `DEV` removes a lock; the cost is a
-  `random` call waiting behind an interrupt's work, which is short.
+MEASURED 2026-12-26, the hold probe on coruscant: `alarm` was 1.7 to
+3.4% of lock-held time (ipd re-arms after nearly every event), and
+`sleep` and `random` made 0 calls. So the sleepers add a little to
+`SCHED`'s hold time, mostly ipd's `alarm`, and the pool adds nothing
+measurable to `DEV`. C2's row in section 9 watches `SCHED` busy, which
+is where a split would show first.
 
 New questions from phase B's measurements go here.
 
