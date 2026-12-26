@@ -13,6 +13,7 @@ use layout::PI_CALL;
 use layout::PI_CPU;
 use layout::PI_FUTEX;
 use layout::PI_IDLE;
+use layout::PI_LOCK;
 use layout::PI_NAME;
 use layout::PI_OTHER;
 use layout::PI_PAGES;
@@ -181,6 +182,10 @@ impl Process {
     pub fn call(self) -> Word { self.words[PI_CALL / 3] }
     pub fn futex(self) -> Word { self.words[PI_FUTEX / 3] }
     pub fn other(self) -> Word { self.words[PI_OTHER / 3] }
+
+    // Of sys, the ticks it waited for the kernel lock, each wait once it
+    // ended.
+    pub fn lock(self) -> Word { self.words[PI_LOCK / 3] }
 
     // Its name, empty for none.
     pub fn name(self) -> [Tryte] from self {

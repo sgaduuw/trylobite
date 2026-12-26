@@ -154,6 +154,19 @@ def test_ps_says_where_each_process_time_went(shell):
         assert sh["sys"] > span // 8 > sh["ready"], sh
 
 
+def test_ps_says_each_process_lock_waits_as_part_of_its_kernel_time(shell):
+    from tests import kernel
+
+    out = said(shell, "ps -o name,sys,lock\n")
+    rows = [line.split() for line in out.splitlines()[2:-1]]
+    assert len(rows) >= 9 and all(len(r) == 3 for r in rows), out
+    assert all(0 <= int(lock) <= int(sys_) for _, sys_, lock in rows), out
+    # Booting on three harts, the servers start at once and meet at the
+    # lock; on one, nobody waits for it.
+    waited = [name for name, _, lock in rows if int(lock) > 0]
+    assert bool(waited) == (kernel.HARTS > 1), out
+
+
 def test_ps_takes_its_columns_in_the_order_given(shell):
     out = said(shell, "ps -o name,pid,state\n")
     rows = [line.split() for line in out.splitlines()[1:-1]]

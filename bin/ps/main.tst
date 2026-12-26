@@ -9,6 +9,8 @@
 // has spent in the kernel (its lock's waits included), ready for a hart,
 // waiting for work, waiting for its call's server, in a futex or a join,
 // and in any other state. With time they are every tick since it began.
+// lock is the part of sys it waited for the kernel lock, each wait once it
+// ended: not one more share to add to those.
 // Each column's header is its name in capitals. Exit with 0, with 1 if
 // output fails, or with 2 for a bad argument.
 
@@ -35,7 +37,8 @@ const IDLE: Word = 9;
 const CALL: Word = 10;
 const FUTEX: Word = 11;
 const OTHER: Word = 12;
-const COLUMNS: Word = 13;
+const LOCK: Word = 13;
+const COLUMNS: Word = 14;
 
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
@@ -123,6 +126,7 @@ fn say(c: Word, inout o: String) {
         CALL => o.append("call"),
         FUTEX => o.append("futex"),
         OTHER => o.append("other"),
+        LOCK => o.append("lock"),
         _ => {}
     }
 }
@@ -165,6 +169,7 @@ fn value(inout o: String, c: Word, pid: Word, p: Process, known: Table, ids: [(W
         CALL => write(inout o, "{}", p.call()),
         FUTEX => write(inout o, "{}", p.futex()),
         OTHER => write(inout o, "{}", p.other()),
+        LOCK => write(inout o, "{}", p.lock()),
         _ => {}
     }
 }
