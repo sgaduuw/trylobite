@@ -235,14 +235,21 @@ def test_an_assembly_frame_the_walk_cannot_read_is_refused(move, tmp_path, monke
         kernel.check_stack(rust("rk_top", 3, "call  leaf"))
 
 
-def test_a_new_kernel_stack_for_this_hart_is_no_frame(tmp_path, monkeypatch):
+NEW = (
+    "        li    sp, kstack_mid\n        shi   t0, tp, 7\n        add   sp, sp, t0\n"
+)
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [NEW, "        li    sp, kstack_mid\n" + NEW, NEW + NEW],
+    ids=["once", "after-a-li", "twice"],
+)
+def test_a_new_kernel_stack_for_this_hart_is_no_frame(lines, tmp_path, monkeypatch):
     # As every entry to the kernel takes one, and a panic among the callees
-    # (kernel/rt.s, abort).
+    # (kernel/rt.s, abort); a li starts it again.
     asm = tmp_path / "panic.s"
-    asm.write_text(
-        "leaf:\n        li    sp, kstack_mid\n        shi   t0, tp, 7\n"
-        "        add   sp, sp, t0\n        ret\nstart:\n        call  rk_top\n"
-    )
+    asm.write_text(f"leaf:\n{lines}        ret\nstart:\n        call  rk_top\n")
     monkeypatch.setattr(kernel, "ASSEMBLY", [*kernel.ASSEMBLY, asm])
     assert kernel.check_stack(rust("rk_top", 3, "call  leaf")) > 0
 

@@ -247,12 +247,13 @@ def read_assembly(texts: list[str]) -> tuple[dict[str, set[str]], dict[str, str]
         if current and code and code[0] != ".":  # .align, .nocompress
             goes[current] |= goes_to(code)
             last = code
-            run = run + 1 if NEW_STACK[run % 3].match(code) else 0
-            if run == 0 and NEW_STACK[0].match(code):
-                run = 1
-            # Its first and last lines move sp: the first only as part of it,
-            # and the last only after the other two.
-            in_new_stack = run == 3 or (run == 1 and NEW_STACK[0].match(code))
+            if NEW_STACK[run].match(code):
+                run += 1
+            else:  # a li starts it again
+                run = 1 if NEW_STACK[0].match(code) else 0
+            # Its first and last lines move sp: the li, and the add only
+            # after the other two.
+            in_new_stack = run in (1, 3)
             if SP_MOVED.match(code) and not (
                 re.match(f"{SP_KNOWN.pattern}|la ", code) or in_new_stack
             ):
