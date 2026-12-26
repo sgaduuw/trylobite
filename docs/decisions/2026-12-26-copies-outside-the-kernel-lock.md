@@ -44,4 +44,35 @@ instructions a long copy, except in tests, which set it with
 client test). It is not left to a debug build, so the window the tests
 exercise is the one that ships.
 
-**What it costs.** Filled in from the measurements below before review.
+**What it costs, and what it buys.** MEASURED, 2026-12-26.
+
+At one hart, `make benchmark` takes 0.76% more steps (77,775,582 on main,
+78,366,209 here): each long copy gives and takes the lock again, about
+212 steps, while the copy itself is one `tmove` step either way, so steps
+show the cost and none of the gain.
+
+httpbench on coruscant (detrytus a193b20, seed 340, 7 rounds, median
+requests a second, main, this, main again):
+
+| | main | this | main |
+|---|---:|---:|---:|
+| small, 1 hart | 280.5 | 279.5 | 279.5 |
+| small, 3 harts | 822.9 | 940.7 | 835.2 |
+| small, 6 harts | 756.3 | 878.7 | 769.0 |
+| big4, 1 hart | 12.4 | 13.3 | 13.5 |
+| big4, 3 harts | 18.1 | 20.8 | 18.0 |
+| big4, 6 harts | 15.8 | 19.4 | 15.7 |
+
+The hold probe (5fc1096, on main and on this, two passes each, which
+agree to within 3%) shows why. Under big4 at 3 harts a `copyin` held the
+lock 78.3 ticks on average, and here 4.6 plus 2.4 for taking it again;
+a `copyout`, 38.6 then 5.1 plus that. The lock's whole held time over
+the measured window fell from 3.75 to 2.29 million ticks while the
+requests served rose. At 6 harts: 4.14 to 2.75 million.
+
+**What the spec predicted, and what did not happen.** It predicted
+copies' held ticks would fall to their checks plus the unpin, which
+they did, and that big4 at 6 harts would no longer be below 3 harts,
+which it still is (19.4 against 20.8; it was 15.8 against 18.1). The
+lock still serialises the rest of each request, and six harts still
+queue on it more than three: phase B and C's work.
