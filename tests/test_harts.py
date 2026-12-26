@@ -237,7 +237,7 @@ def test_harts_waiting_for_the_kernel_lock_sleep():
         "run", "--ram-pages", str(RAM_PAGES), "--harts", "3", "--trace", str(image.path)
     )
     assert done.returncode == 0, done.stderr[-300:]
-    start, end = image.labels["klock_take"], image.labels["klock_give"]
+    start, end = image.labels["ltake"], image.labels["lgive"]  # its wait loop
     pcs = re.findall(r"^\[\s*-?\d+\s+(-?\d+) r", done.stderr, re.M)
     in_lock = sum(1 for pc in pcs if start <= int(pc) < end)
     assert 0 < in_lock < 30_000, in_lock

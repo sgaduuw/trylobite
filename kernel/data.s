@@ -33,6 +33,7 @@ klock:  .word 0                        # the kernel lock, K: 0 while free, else 
 pages_lk:   .word 0                    # PAGES: free_head, free_count, fresh_page
 clock_lk:   .word 0                    # CLOCK: clock_secs, clock_us, booted
 con_lk:     .word 0                    # C: the console, log_pos and the log page
+                                       # (log_base is boot's, before any other hart)
 idle_harts: .words NHART               # 1: the hart waits for work, by index
 nidle:  .word 0                        # how many idle_harts entries are 1
 leaving: .words NHART                  # 1: the platform asked the hart to go
@@ -108,7 +109,7 @@ hart_lk:    .words NHART               # H[h]: the hart_ words of hart h but
 lock_held:  .words NHART               # the ranks of the locks it holds, summed
 lock_owed:  .words NHART               # ticks it waited for locks, not yet in
                                        # hart_lock (lfold)
-con_n:      .words NHART               # trytes in its line, con_buf's
+con_n:      .words NHART               # code points in its line, con_buf's
 con_save:   .words 9 * NHART           # kout's registers while it flushes
 con_buf:    .words CON_LINE * NHART    # each hart's line, until a newline: code
                                        # points, which a tryte may not hold

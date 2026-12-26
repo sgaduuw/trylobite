@@ -35,6 +35,10 @@ ksecondary:
         li    t0, 0
         csrw  sscratch, t0
         call  klock_take
+        call  htake                    # what it waited for K is its own,
+        li    t2, 0                    # no process's (lfold)
+        call  lfold
+        call  hgive
         li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
         shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
         add   sp, sp, t0

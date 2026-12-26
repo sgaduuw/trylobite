@@ -20,8 +20,9 @@ keep the sum of every earlier rank below the next. A take of a lock the
 hart already holds panics in every build, on the slow path only, where
 it finds the word held. Every wait goes into a per-hart total that the
 hart moves to `hart_lock` and the thread's `PCB_TLOCK` under its own
-`H`: in `ktrap`, in `resume` and after `idle`, and in `krelock` for the
-copy that gave `K`.
+`H`: in `ktrap`, in `resume`, after `idle` and as a hart starts
+(`ksecondary`, into no thread), and in `krelock` for the copy that gave
+`K`.
 
 **Why the order check is in checked builds only.** MEASURED, laptop,
 detrytus a193b20, 2026-12-27: built always in, `make benchmark` took
@@ -44,14 +45,18 @@ work, which will take locks earlier in the order once B4 lands.
 
 **`C` a line at a time.** Each hart gathers what the kernel prints in a
 line of its own and puts it on the console and in the log under `C` at
-a newline, when `CON_LINE` trytes fill it, and before the hart leaves
+a newline, when `CON_LINE` code points fill it, and before the hart leaves
 the kernel (`resume`, `idle`, `hart_leave`). Taking `C` around each
 message would have meant some 90 call sites, and `C` held across code
 that composes a message, which may take earlier locks once `K` goes.
-`conout` prints its chunk under `C` after the hart's own line, so the
+`conout` prints its chunk under `C`, so the
 console keeps `console.tst`'s promise that driver output and kernel
 lines do not land in each other. A panic prints straight to the
 console with no lock (`kputs_raw`), since the hart may hold `C`.
+Once `K` goes two gaps open, both left for phase C: a line longer than
+`CON_LINE` goes out in pieces another hart's line may land between,
+and a part of a line pending as `copy_call` gives `K` prints after
+what other harts print in its window.
 
 **What it costs.** MEASURED, laptop, detrytus a193b20, 2026-12-27. At
 one hart `make benchmark` takes 3.69% more steps than main, the price

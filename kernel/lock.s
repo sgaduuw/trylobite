@@ -121,7 +121,8 @@ hgive:
 # lfold: move the ticks this hart waited for locks (lock_owed) to its
 # hart_lock and, with t2 a thread's record and not 0, to the thread's
 # PCB_TLOCK. Under this hart's H. ktrap folds into the thread that
-# trapped, resume into the one it runs, idle into none.
+# trapped, resume into the one it runs, idle and a starting hart
+# (ksecondary) into none.
 # ponytail: a call that blocks leaves what it waited after ktrap's fold to
 # the next thread this hart resumes. Under K the finer locks never wait,
 # so nothing is misplaced yet; once phase C drops K, fold where it blocks.
@@ -147,8 +148,8 @@ lfold:
 
 # For the kernel's Tryst (tryst/kernel/lock.tst): ltake_a and lgive_a are
 # ltake and lgive with the lock in a0 and its rank in a1; lheld is 1 if
-# this hart holds the lock at a0, else 0. None takes a frame: ra waits in
-# t5, which ltake and lgive leave alone (and their panics never return).
+# this hart holds the lock at a0, else 0. None takes a frame: each jumps
+# to a routine that returns to its caller.
 ltake_a:
         mv    t0, a0
         mv    t1, a1

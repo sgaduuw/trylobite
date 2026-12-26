@@ -4,7 +4,17 @@ first runs at about time 93000, after the kernel has booted."""
 
 import pytest
 
-from tests.kernel import GETPID_LOOP, SPAWN_BOTH, exit_with, run, start
+from tests.kernel import (
+    GETPID_LOOP,
+    SPAWN_BOTH,
+    build,
+    exit_with,
+    kernel_with,
+    run,
+    run_image,
+    start,
+)
+from tests.test_files import PUTN, said
 from tests.test_harts import spin_then_hart
 
 LONG = spin_then_hart(100_000)  # about 200000 steps of work each
@@ -281,3 +291,65 @@ after:  .words HARTINFO / 3
     result = run(init, child, harts=2, **hotplug)
     assert "trylobite: hart -1 joined" in result.console
     assert result.code_of(0) == 0, result.console
+
+
+# Hart 0 holds K for a long while just after it starts a plugged-in hart,
+# so the new hart waits at ksecondary for K, before it has any process.
+DELAY = """        call  k$hotplug_events
+        li    t0, 30000
+7:      addi  t0, t0, -1
+        bnez  t0, 7b
+"""
+
+
+def spin(until: int) -> str:
+    return f"""
+        li    t1, {until}
+1:      csrr  t0, time
+        blt   t0, t1, 1b"""
+
+
+def test_a_starting_harts_wait_is_no_processs():
+    # A hart that starts waits for K with no process: the wait is its own
+    # (HI_LOCK), not the first process it resumes (PI_LOCK no more than
+    # PI_SYS). Hart 0's events, slowed, hold K while hart 1 joins.
+    # Init and child 1 spin on hart 0 with no system calls; hart 1 joins at
+    # 150,000 and its first pick takes whichever of them is ready. What it
+    # waited for K as it started is the hart's (HI_LOCK), not that
+    # process's: PI_LOCK is part of PI_SYS, never more (docs/kernel.md).
+    init = f"""
+        .gp   USER_GP
+{start(1)}
+{spin(600_000)}
+        li    s1, 0
+2:      li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, pinfo
+        sys
+        lw    a0, pinfo + PI_LOCK
+        call  putn
+        lw    a0, pinfo + PI_SYS
+        call  putn
+        addi  s1, s1, 1
+        li    t0, 2
+        bne   s1, t0, 2b
+        li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+        .align 1
+pinfo:  .words PROCINFO / 3
+{PUTN}
+"""
+    child = f"""{spin(700_000)}
+        li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+"""
+    kernel = kernel_with("trap.s", "        call  k$hotplug_events\n", DELAY)
+    image = build(init, child, kernel=str(kernel))
+    r = run_image(image, harts=1, plug=[(150_000, 1)], max_steps=4_000_000)
+    assert "trylobite: hart 1 joined" in r.console, r.console
+    n = said(r)
+    procs = [tuple(n[i : i + 2]) for i in range(0, 4, 2)]
+    for lock, sys_ in procs:
+        assert 0 <= lock <= sys_, (procs, r.console[-400:])

@@ -1,13 +1,13 @@
 # Kernel console output, which is also the kernel's log: every code point
 # the kernel prints is kept in a page of its own (log_base), the last
 # LOG_SIZE of them, for SYS_LOG (info.tst) to read back, as Unix's dmesg
-# reads the kernel's message buffer. Each helper clobbers only a0 and
-# t0..t5.
+# reads the kernel's message buffer. Each helper clobbers only a0, a1
+# and t0..t5, kflush a2 too, as its comment says.
 #
 # Each hart gathers what it prints in a line of its own (con_buf, a word
 # a code point), and puts
 # the line on the console and in the log under C when it ends: at a
-# newline, when CON_LINE trytes fill it, and where the kernel is about to
+# newline, when CON_LINE code points fill it, and where the kernel is about to
 # leave this hart's pass through it (kflush: resume, idle, hart_leave). So
 # no line of one hart lands inside another's, whatever the other locks,
 # and C is held for a line, not across whatever composes it.
@@ -17,7 +17,7 @@
         .compress
 # kout: print code point t0, into this hart's line. Clobbers t2, t3, t5,
 # and keeps the rest while it flushes, in con_save: callers hold their
-# place in t1, t4, a0 or a1, and some (ktrap's panic) have no stack.
+# place in t1, t4, a0 or a1, and a panic may come with no stack.
 kout:
         addi  t5, tp, HART_MAX
         shi   t2, t5, 1
@@ -141,15 +141,15 @@ kputs_raw:
 3:      ret
 
 # kconout: put the a1 (> 0) trytes at a0 on the console, and not in the
-# log: a driver's output (console.tst, conout), under C, after this hart's
-# line. Four steps a tryte, as the server's own loop took. Clobbers a0,
-# a1, a2, t0..t5.
+# log: a driver's output (console.tst, conout), under C. This hart's line
+# is empty here: each pass ends with a flush, and conout prints nothing
+# of its own first. Four steps a tryte, as the server's own loop took.
+# Clobbers a0, a1, t0..t5.
 kconout:
         mv    t5, ra
         la    t0, con_lk
         li    t1, LOCK_C
         call  ltake
-        call  kdrain
         li    t0, V_CONSOLE
         add   a1, a1, a0               # a1: just past the last
 1:      lt    t1, 0(a0)

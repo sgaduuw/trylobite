@@ -1197,9 +1197,9 @@ call), but not into the log: each chunk is printed under `C`, the
 console's lock, as the kernel's own lines are, so that on several harts
 neither lands inside the other. Each hart gathers the kernel's lines in
 a line of its own and prints it under `C` at its newline, when it fills,
-or when the hart leaves the kernel (kernel/console.s), so a line is
-never cut by another hart's, whatever locks it holds while it composes
-it. The server stored each tryte to the output
+or when the hart leaves the kernel (kernel/console.s), so a line of
+up to `CON_LINE` code points is never cut by another hart's, whatever
+locks it holds while it composes it. The server stored each tryte to the output
 register itself before, from user mode, and a kernel line printed on
 another hart meanwhile came out mixed into a program's
 (docs/decisions/2026-12-25-the-console-server-prints-through-the-kernel.md).
