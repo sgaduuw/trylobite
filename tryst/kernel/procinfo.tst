@@ -23,7 +23,6 @@ use layout::PCB_SIGCATCH;
 use layout::PCB_SIGIGN;
 use layout::PCB_SIGMASK;
 use layout::PCB_SINCE;
-use layout::PCB_STATE;
 use layout::PCB_TCALL;
 use layout::PCB_TFUTEX;
 use layout::PCB_TIDLE;
@@ -111,12 +110,13 @@ fn times(q: Proc, b: Span) {
     // ktrap counts a stretch of user mode under the lock, as this reads, so
     // PCB_CPU and PCB_RAN agree. A stretch under way counts up to now, or to
     // PCB_LEFT if that is after it began: it has trapped and waits for the
-    // lock (kernel/trap.s). The clock after PCB_LEFT: a trap between the
-    // two then leaves no end past PI_TIME.
+    // lock (kernel/trap.s). The clock first, and PCB_LEFT the end only if it
+    // is no later: one written after it means the stretch was open then, so
+    // PI_CPU neither passes PI_TIME nor falls below an earlier reading.
+    let now = Time::now_low();
     let ran = q.get(PCB_RAN); // not 0 from resume until ktrap counts it
     let left = q.get(PCB_LEFT);
-    let now = Time::now_low();
-    let ended = if left - ran > 0 { left } else { now };
+    let ended = if left - ran > 0 && now - left >= 0 { left } else { now };
     let cpu = q.get(PCB_CPU) + if ran != 0 { ended - ran } else { 0 };
     store(b.at(PI_TIME), now);
     store(b.at(PI_CPU), cpu);

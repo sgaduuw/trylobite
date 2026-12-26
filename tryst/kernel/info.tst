@@ -122,8 +122,8 @@ fn slots_in_use() -> Word {
 
 // hartinfo(hart, buffer): the HI_ words of hart `hart` at buffer: when the
 // kernel started it, and the ticks it has spent running processes, waiting
-// for work and waiting for the kernel lock since. bin/top takes differences between two calls for each hart's
-// share of user, kernel and idle time.
+// for work and waiting for the kernel lock since. bin/top takes differences
+// between two calls for each hart's share of user, kernel and idle time.
 pub fn hartinfo(p: Proc) -> Word {
     let h = p.get(PCB_A1);
     if !harts::present(h) {
@@ -138,23 +138,26 @@ pub fn hartinfo(p: Proc) -> Word {
     store(b.at(HI_STARTED), started.low);
     store(b.at(HI_STARTEDH), started.high);
     // Counted so far, and the stretch it is in now, if any: a hart adds a
-    // stretch of user mode or of waiting only once it ends. The words the
-    // hart writes without the lock first, then the clock: one written
-    // between them is then no later than HI_TIME.
-    let ran = kdata::hart_ran(k);
-    let left = kdata::hart_left(k);
-    let woke = kdata::hart_woke(k);
+    // stretch of user mode or of waiting only once it ends. The clock
+    // first, then the words a hart writes without the lock (hart_left,
+    // hart_woke), each taken as the stretch's end only if it is no later
+    // than the clock: one written after it means the stretch was still
+    // open then. So a reading neither passes HI_TIME nor shows less than
+    // an earlier one (tests/test_proc_times.py).
     let now = Time::now();
     store(b.at(HI_TIME), now.low);
     store(b.at(HI_TIMEH), now.high);
     // A hart in user mode: up to now, or to when it trapped, if it has
     // since and waits for the lock to count it (kernel/trap.s).
-    let ended = if left - ran > 0 { left } else { now.low };
+    let ran = kdata::hart_ran(k);
+    let left = kdata::hart_left(k);
+    let ended = if left - ran > 0 && now.low - left >= 0 { left } else { now.low };
     store(b.at(HI_USER), kdata::hart_user(k) + since(ran, ended));
     // An idle hart that woke and now waits for the lock (this hart holds
     // it) was idle only until its wfi ended: the rest is HI_LOCK's, once
-    // it has the lock. So a later reading never shows less idle.
-    let until = if woke != 0 { woke } else { now.low };
+    // it has the lock.
+    let woke = kdata::hart_woke(k);
+    let until = if woke != 0 && now.low - woke >= 0 { woke } else { now.low };
     store(b.at(HI_IDLE), kdata::hart_idle(k) + since(kdata::hart_waits(k), until));
     // A wait for the lock counts once it ends: this hart holds the lock, so
     // only another may be waiting, and its stretch shows at its next call.

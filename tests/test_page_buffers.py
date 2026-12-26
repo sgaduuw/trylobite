@@ -69,7 +69,7 @@ def same_both_ways(
 
 def test_proc_writes_across_a_page():
     # The name's nine trytes, PI_NAME on, are the three words from 12:
-    # four below the edge and five above it, with five words below.
+    # with five words below the edge, three trytes below it and six above.
     first = across(L["PROCINFO"], below=5) + L["PI_NAME"]
     assert first < EDGE <= first + L["PROC_NAME"] - 1  # the name crosses
     offsets = ["PI_STATE", "PI_PARENT", "12", "15", "18"]

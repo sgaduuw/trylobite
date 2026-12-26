@@ -607,3 +607,29 @@ def test_a_stretch_begun_past_the_low_words_wrap_counts_from_its_start(harts):
     assert (timeh, low_negative) == (1, 1), result.console  # the sleep worked
     assert running > 0, result.console  # it was seen mid-stretch
     assert (negative, cpu_far, user_far) == (0, 0, 0), result.console
+
+
+def reader(path: str, fn: str) -> str:
+    """The body of `fn` in tryst/kernel/`path`."""
+    text = (ROOT / "tryst" / "kernel" / path).read_text()
+    begin = text.index(f"fn {fn}(")
+    return text[begin : text.index("\n}\n", begin)]
+
+
+def test_readers_read_the_clock_first_and_take_no_end_after_it():
+    # A word a hart writes without the lock (hart_left, PCB_LEFT,
+    # hart_woke) can change while a reader holds it. Loaded before the
+    # clock, a trap or wake between the two leaves the reader counting an
+    # ended stretch up to now, and the next reading shows less; loaded
+    # after it and trusted, it counts past HI_TIME. So the clock first,
+    # and the word an end only if no later (review of 412b886: the window
+    # is a few steps, too short to meet in the emulator).
+    info = reader("info.tst", "hartinfo")
+    clock = info.index("Time::now()")
+    for word in ("kdata::hart_left(k)", "kdata::hart_woke(k)"):
+        assert clock < info.index(word), word
+    assert re.search(r"now\.low - left >= 0", info), info
+    assert re.search(r"now\.low - woke >= 0", info), info
+    times = reader("procinfo.tst", "times")
+    assert times.index("Time::now_low()") < times.index("q.get(PCB_LEFT)"), times
+    assert re.search(r"now - left >= 0", times), times
