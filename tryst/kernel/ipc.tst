@@ -77,7 +77,7 @@ use layout::ST_RECV;
 use layout::ST_REPLY;
 use mem::page_left;
 use mem::user_at;
-use mem::user_have;
+use mem::lookup;
 use proc::Proc;
 use proc::is_pid;
 use signal;
@@ -597,8 +597,8 @@ pub fn copy_mem(src: Proc, at: Word, dst: Proc, to: Word, n: Word) -> Word {
 fn chunks(src: Proc, at: Word, dst: Proc, to: Word, n: Word, copies: bool) -> bool {
     let mut done = 0;
     while done < n {
-        let a = if copies { user_have(src, at + done) } else { user_at(src, at + done) };
-        let b = if copies { user_have(dst, to + done) } else { user_at(dst, to + done) };
+        let a = lookup(src, at + done, !copies);
+        let b = lookup(dst, to + done, !copies);
         if a == 0 || b == 0 {
             debug_assert(!copies); // the check found every page
             return false;

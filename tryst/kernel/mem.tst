@@ -28,13 +28,10 @@ pub fn user_at(p: Proc, a: Word) -> Word {
     lookup(p, a, true)
 }
 
-// user_at, but an address with no page yet stays 0: what a copy made without
-// the kernel lock uses, as growing a stack takes pages (ipc.tst, copy_call).
-pub fn user_have(p: Proc, a: Word) -> Word {
-    lookup(p, a, false)
-}
-
-fn lookup(p: Proc, a: Word, grows: bool) -> Word {
+// user_at, but unless `grows`, an address with no page yet stays 0: what a
+// copy made without the kernel lock asks, as growing a stack takes pages
+// (ipc.tst, copy_call).
+pub fn lookup(p: Proc, a: Word, grows: bool) -> Word {
     let p = p.space(); // a thread's memory is its process's
     let own = a - (V_USER - HALF); // trytes from its own page's first
     if own >= 0 && own < PAGE {

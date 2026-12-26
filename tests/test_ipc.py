@@ -2603,6 +2603,25 @@ def test_a_long_copy_across_pages_on_both_sides_copies_every_tryte():
     assert result.code_of(2) == 1 + LONG, result.console
 
 
+def test_a_failed_long_copy_leaves_the_clients_memory_as_it_was():
+    # The 1,000 trytes the copy would reach in the client's page, before it
+    # runs past it, stay 0: nothing is copied until both ranges are whole.
+    client = LONG_CLIENT.replace("la    a2, lbuf", "li    a2, V_USER + 9842 - 1000")
+    client = client.replace("la    t0, lbuf", "li    t0, V_USER + 9842 - 1000")
+    client = client.replace(f"li    t2, {LONG}", "li    t2, 1000")
+    assert "lbuf\n" not in client.split("lbuf:")[0]
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+        {wait_for("s2")}
+        {exit_with("a1")}
+"""
+    result = run(init, LONG_SERVER, client)
+    assert said(result) == [E_FAULT], result.console
+    assert result.code_of(2) == 0, result.console
+
+
 # kernel/data.s: how long the copy's window lasts with the lock given.
 COPY_HOLD = "copy_hold: .word 0"
 
