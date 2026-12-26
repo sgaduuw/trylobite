@@ -33,5 +33,8 @@ which is the lock split's.
 
 `tests/test_proc_times.py` pins both sides: a call and its answer between
 two processes on 3 harts leave the harts waiting for the lock under a
-fifth of the time (a quarter before), and three processes ready at once
-still get a hart each.
+fifth of the time (a quarter before), and two children started one after
+the other, with their parent spinning, still get a hart each. The chain,
+several made ready in one hold and woken one hart after another, is
+traced through the code but not tested: no test makes several ready in
+one hold without also waking every idle hart on a sleeper's timer.

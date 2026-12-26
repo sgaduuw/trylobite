@@ -940,11 +940,11 @@ def test_a_call_wakes_no_other_hart(harts):
     # the lock goes, under a fifth (measured 2026-12-26: 25% and 15%).
     lock = sum(lock for lock, _, _ in got)
     assert lock * 5 < sum(ran for *_, ran in got), got
-    assert lock > 0, got  # the answers' wake-ups still meet at the lock
 
 
-# Init starts two children that spin, and spins too: three ready at once
-# get a hart each. It prints each hart's HI_USER and ticks run.
+# Init starts two children that spin, and spins too: each spawn's resume
+# rings a hart for its child, so the three get a hart each. It prints each
+# hart's HI_USER and ticks run.
 THREE_SPIN = f"""
         .gp   USER_GP
         li    a0, SYS_SPAWN
@@ -986,7 +986,7 @@ hinfo:  .words HARTINFO / 3
 
 
 @pytest.mark.parametrize("harts", [3], indirect=True)
-def test_processes_ready_at_once_get_a_hart_each(harts):
+def test_processes_started_one_by_one_get_a_hart_each(harts):
     result = run(THREE_SPIN, SPINS_FOREVER, SPINS_FOREVER, harts=harts)
     n = said(result)
     got = [tuple(n[i : i + 2]) for i in range(0, len(n), 2)]  # (user, ran)

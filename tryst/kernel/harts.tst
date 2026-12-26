@@ -110,7 +110,9 @@ fn ask_to_leave(h: Word) {
 }
 
 // As this hart lets the lock go (resume, or leaving): if a process is still
-// ready, nobody here runs it, so ring one hart that waits for work, if any.
+// queued, nobody here runs it, so ring one hart that waits for work, if any
+// (an entry pick will pass over, its process stopped since, rings one in
+// vain: that hart finds the queue empty and waits again).
 // Ringing when a process became ready would wake a hart that most often
 // finds nothing, since the hart that made it ready runs it next, and would
 // make it wait for the lock that hart holds (#234). The one rung does the
