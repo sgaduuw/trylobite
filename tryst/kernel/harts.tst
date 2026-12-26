@@ -17,9 +17,11 @@ use layout::HC_SEND;
 use layout::HC_START_ARG;
 use layout::HC_START_PC;
 use layout::HC_STATE;
+use layout::LOCK_H;
 use layout::NHART;
 use layout::V_HART;
 use layout::V_HARTS;
+use lock;
 use word::Time;
 use word::load;
 use word::store;
@@ -62,7 +64,9 @@ fn start(h: Word) -> bool {
     // A fresh start: not leaving, whatever an earlier life of the hart was
     // asked, and its use of time counts from now (hartinfo).
     kdata::set_leaving(h + HART_MAX, 0);
+    lock::take(kdata::hart_lk(h + HART_MAX), LOCK_H);
     kdata::start_times(h + HART_MAX, Time::now());
+    lock::give(kdata::hart_lk(h + HART_MAX), LOCK_H);
     store(slot(h) + HC_CONTROL, 1);
     true
 }

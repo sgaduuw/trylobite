@@ -159,6 +159,9 @@ def build_tryst(out: Path = TRYST_OUT, checks: bool = False, rust: Path = OUT) -
     if not rust.exists():
         raise BuildError(f"{rust} is not built: build the Rust part first")
     text = section(TRYST, "k$", {"layout": LAYOUT}, checks=checks)
+    # The assembly's own checks (kernel/lock.s) go with the Tryst's: the
+    # assembler has no conditional assembly, so they branch on this.
+    text += f"\n        .equ  KCHECKS, {int(checks)}\n"
     check_stack(f"{rust.read_text()}\n{text}")
     out.write_text(text)
     return out

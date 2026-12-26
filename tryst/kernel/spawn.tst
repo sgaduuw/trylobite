@@ -165,14 +165,15 @@ fn spawn(par: Option[Proc], image: Word, above: Word, args: Args) -> Word {
     let stack = space::stack_pages(argv_at - 1);
     debug_assert(stack <= -STACK_LEAF); // ARG_MAX and ENV_MAX see to it
 
-    // Check memory before taking any.
-    if kdata::free_count() < PAGES_PER_PROCESS + above + stack {
+    // Reserve memory before taking any.
+    if !pages::reserve(PAGES_PER_PROCESS + above + stack) {
         return E_NOMEM;
     }
     claim(s, s);
     space::make(s, image, above);
-    let grew = space::grow_stack(s, stack);
-    debug_assert(grew);
+    if stack > 0 {
+        space::stack_to(s, stack);
+    }
     s.set(PCB_FILE, if image == 0 { 1 } else { 0 }); // a program file may not drive a device
     s.set(PCB_PARENT, NO_PARENT);
     if let Some(par) = par {

@@ -10,6 +10,7 @@ use harts::harts_present;
 use kdata;
 use layout::DISK_BLOCKS;
 use layout::IRQ_SOURCES;
+use layout::LOCK_CLOCK;
 use layout::NET_KA;
 use layout::NET_LINK;
 use layout::NET_MAC_HI;
@@ -24,6 +25,7 @@ use layout::P_NET;
 use layout::V_DISK;
 use layout::V_IRQ;
 use layout::V_POWER;
+use lock;
 use word::load;
 
 // The version, then memory, harts, devices and the process table, one line
@@ -31,7 +33,9 @@ use word::load;
 // init, so the free pages are those init can have.
 pub fn report() {
     // When it booted, by the real-time clock, for uptime (info).
+    lock::take(kdata::clock_lk(), LOCK_CLOCK);
     kdata::set_booted(load(V_POWER + POWER_CLOCK));
+    lock::give(kdata::clock_lk(), LOCK_CLOCK);
     puts("trylobite: version ");
     puts_at(kdata::version_at());
     puts(", a microkernel for detrytus, the balanced-ternary machine\n");

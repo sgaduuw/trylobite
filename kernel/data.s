@@ -28,8 +28,11 @@ clock_secs: .word 0                    # the time of day's offset from the real-
 clock_us:   .word 0                    # clock: seconds, then 0..999,999 µs (SYS_STEPCLOCK)
 
 copy_hold: .word 0                     # kernel/lock.s, kunlock: 0 but in tests
-klock:  .word 0                        # the kernel lock: 0 while free, else the
+klock:  .word 0                        # the kernel lock, K: 0 while free, else the
                                        # hart holding it, from 1 (kernel/lock.s)
+pages_lk:   .word 0                    # PAGES: free_head, free_count, fresh_page
+clock_lk:   .word 0                    # CLOCK: clock_secs, clock_us, booted
+con_lk:     .word 0                    # C: the console, log_pos and the log page
 idle_harts: .words NHART               # 1: the hart waits for work, by index
 nidle:  .word 0                        # how many idle_harts entries are 1
 leaving: .words NHART                  # 1: the platform asked the hart to go
@@ -60,8 +63,8 @@ hart_started: .words NHART             # the time when the kernel started it,
 hart_startedh: .words NHART            # low word and high
 hart_user:  .words NHART               # ticks it ran processes (ktrap adds them)
 hart_idle:  .words NHART               # ticks it waited for work (idle)
-hart_lock:  .words NHART               # ticks it waited for the kernel lock
-                                       # (klock_take adds them)
+hart_lock:  .words NHART               # ticks it waited for the kernel's locks
+                                       # (lfold adds them, kernel/lock.s)
 hart_ran:   .words NHART               # the time it last resumed a process, 0
                                        # while in the kernel (resume, ktrap)
 # The PCB_T word of each state, ST_LOADING (-13) to ST_RUNNING (2), offset
@@ -100,6 +103,14 @@ hart_dozed: .words NHART               # how far a look counted its idle
                                        # (info.tst, idle_end); idle counts it
                                        # at least so far
 booted:     .word 0                    # the real-time clock at boot, Unix seconds
+hart_lk:    .words NHART               # H[h]: the hart_ words of hart h but
+                                       # hart_left and hart_woke (kernel/lock.s)
+lock_held:  .words NHART               # the ranks of the locks it holds, summed
+lock_owed:  .words NHART               # ticks it waited for locks, not yet in
+                                       # hart_lock (lfold)
+con_n:      .words NHART               # trytes in its line, con_buf's
+con_save:   .words 9 * NHART           # kout's registers while it flushes
+con_buf:    .zero CON_LINE * NHART     # each hart's line, until a newline
 load_avg:   .words 3                   # load averages, LOAD_ONE a process (sched.tst)
 next_load:  .word 0                    # when the next sample is due, low word
 next_loadh: .word 0                    # and high
@@ -125,10 +136,11 @@ msg_panic:    .string "trylobite: panic, trap in the kernel, cause "
 msg_noinit:   .string "trylobite: cannot start init\n"
 msg_rpanic:   .string "trylobite: panic in the kernel's Rust\n"
 msg_tpanic:   .string "trylobite: panic in the kernel: "
-msg_locktwice: .string "trylobite: panic, a hart took the kernel lock it holds\n"
+msg_lockorder: .string "trylobite: panic, a hart took a lock out of order\n"
 msg_usertable: .string "trylobite: panic, a system call ran on a process's page table\n"
-msg_locknot:  .string "trylobite: panic, a hart gave the kernel lock it does not hold\n"
+msg_locknot:  .string "trylobite: panic, a hart gave a lock it does not hold\n"
 msg_hart:     .string "trylobite: hart "
+msg_none:     .string ""
 msg_left:     .string " left\n"
 
 # The kernel stacks: page P_KSTACK, through the direct map, cut in nine, hart

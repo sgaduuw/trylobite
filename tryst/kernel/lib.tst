@@ -18,6 +18,7 @@ mod info;
 mod ipc;
 mod jobs;
 mod kdata;
+mod lock;
 mod mem;
 mod names;
 mod pages;
@@ -60,6 +61,8 @@ pub fn page_init() {
 
 // A free page, not cleared, for the log (kernel/console.s, at boot).
 pub fn take_page() -> Word {
+    let some = pages::reserve(1);
+    debug_assert(some); // pages::init counted it in
     pages::take()
 }
 

@@ -14,6 +14,7 @@ use layout::E_NOCALL;
 use layout::E_PERM;
 use layout::IO_READ;
 use layout::IO_WRITE;
+use layout::LOCK_CLOCK;
 use layout::PCB_A0;
 use layout::PCB_A1;
 use layout::PCB_A2;
@@ -97,6 +98,7 @@ use layout::SYS_WRITE;
 use layout::SYS_YIELD;
 use layout::V_POWER;
 use layout::WAIT_EXITED;
+use lock;
 use names;
 use proc::Proc;
 use procinfo;
@@ -257,8 +259,10 @@ fn exit(p: Proc) {
 // microseconds for this hart, so the two are one moment: nothing else runs on
 // this hart between the loads.
 fn clock(p: Proc) -> Word {
+    lock::take(kdata::clock_lk(), LOCK_CLOCK); // the offset's two words at once
     let mut seconds = load(V_POWER + POWER_CLOCK) + kdata::clock_secs();
     let mut micros = load(V_POWER + POWER_CLOCK_US) + kdata::clock_us();
+    lock::give(kdata::clock_lk(), LOCK_CLOCK);
     if micros >= MICROS {
         micros -= MICROS;
         seconds += 1;
@@ -291,6 +295,7 @@ fn step_clock(p: Proc) -> Word {
     if us <= -MICROS || us >= MICROS || (s < 0 && us > 0) || (s > 0 && us < 0) {
         return E_INVAL;
     }
+    lock::take(kdata::clock_lk(), LOCK_CLOCK);
     let was = kdata::clock_secs();
     let mut secs = was + s;
     let mut micros = kdata::clock_us() + us;
@@ -304,6 +309,7 @@ fn step_clock(p: Proc) -> Word {
     // Boot moved with the clock, so uptime (SI_BOOTED) stays true.
     kdata::set_booted(kdata::booted() + secs - was);
     kdata::set_clock(secs, micros);
+    lock::give(kdata::clock_lk(), LOCK_CLOCK);
     0
 }
 

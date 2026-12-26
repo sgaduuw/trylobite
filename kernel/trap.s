@@ -33,9 +33,9 @@ ktrap:
         add   t2, t2, t5               # lock (tests/test_proc_times.py)
         sw    t0, 0(t2)
         call  klock_take
-        lw    t2, PCB_TLOCK(s0)        # the process waited for the lock for
-        add   t2, t2, t1               # t1 ticks (0 if not), of its kernel
-        sw    t2, PCB_TLOCK(s0)        # time, counted under the lock
+        call  htake                    # this hart's counters, under its H:
+        mv    t2, s0                   # what it waited for K is the
+        call  lfold                    # process's, of its kernel time
         la    t2, hart_left            # The stretch ends at the later of
         add   t2, t2, t5               # the trap and where a look under
         lw    t0, 0(t2)                # the lock counted it to (hart_seen,
@@ -59,6 +59,7 @@ ktrap:
         lw    t2, 0(t5)
         add   t2, t2, t0
         sw    t2, 0(t5)
+        call  hgive
         li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
                                        # tp is set above; t0 is free
         shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
@@ -135,6 +136,10 @@ resume:
         call  k$wake_one               # what is still ready gets a hart
                                        # (harts.tst): every way back to user
                                        # mode passes here, under the lock
+        call  kflush                   # what this pass printed, a line at most
+        call  htake
+        mv    t2, s0                   # what it waited for the finer locks,
+        call  lfold                    # to the process it runs (lfold)
         addi  t1, tp, HART_MAX         # this hart is in user mode from now
         shi   t1, t1, 1                # (hartinfo), and so is the process
         la    t2, hart_ran             # (ktrap counts it; proc reads it):
@@ -148,6 +153,7 @@ resume:
         li    t2, hart_seen - hart_ran
         add   t2, t1, t2
         sw    t0, 0(t2)
+        call  hgive
         lw    t0, PCB_PC(s0)
         csrw  stpc, t0
         li    t0, -1                   # PR = -1: tret returns to user mode
@@ -173,9 +179,9 @@ on_timer:
         call  slice_end                # the process's state is saved: a0
         csrw  stimecmp, a0             # and a1 are free, and interrupts
         csrw  stimecmph, a1            # are off (isa.md 8.4)
-        lw    t1, ticks
-        addi  t1, t1, 1
-        sw    t1, ticks
+        la    t1, ticks                # read without a lock (info, sched.s)
+        li    t0, 1
+        amoadd zero, t0, (t1)
         j     schedule                 # the current process stays ready
 
 # Devices and hot-plug events, on hart 0; the interrupted process carries

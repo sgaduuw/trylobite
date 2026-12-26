@@ -493,7 +493,18 @@ show coverage, and the suite runs with them on at 1 and 6 harts. No
 speedup is expected from these PRs; their cost is measured (section 9).
 
 - **B1. Leaves:** `PAGES`, `C`, `CLOCK`, `H[h]`, `ticks` by
-  `amoadd`.
+  `amoadd`. Landed 2026-12-27, with prerequisites 5 and 7 (one lock
+  routine, `ltake`/`lgive`, and every wait folded under the hart's `H`).
+  Three choices differ from the text above: `PAGES`' one hold is a
+  reservation (`pages::reserve` tests `free_count` and takes the count
+  in one hold, the takes follow), so the hold never spans spawn's other
+  work; `C` is held for a line, each hart gathering its own until a
+  newline (kernel/console.s), not across whatever composes a message;
+  and the order check is in builds with checks only (`KCHECKS`, which
+  `tools/kernel.py --checks` defines, since the assembler has no
+  conditional assembly), as Q-I said. Prerequisite 6, the hold probe's
+  per-hart table, stays with the probe (`diag-hold`). See
+  docs/decisions/2026-12-27-the-leaf-locks.md.
 - **B2. Address spaces:** page tables under `PAGES`, the release-ordered `map`.
 - **B3. The scheduler:** `SCHED`, the sleepers included; `pick`'s pop-then-lock;
   `wake_sleepers`' collect-then-act; `stuck` (5.4); `idle`'s list.

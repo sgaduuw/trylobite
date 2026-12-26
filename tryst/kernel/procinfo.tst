@@ -2,12 +2,14 @@
 // for the clock (sleep, alarm). The kernel keeps a name and a count of
 // user-mode ticks in each record for this; the tools format.
 
+use kdata;
 use layout::ALARM_NOTICE;
 use layout::ALARM_SIGNAL;
 use layout::E_FAULT;
 use layout::E_INVAL;
 use layout::E_NOPROC;
 use layout::HART_MAX;
+use layout::LOCK_H;
 use layout::PAGES_PER_PROCESS;
 use layout::PCB_A0;
 use layout::PCB_A1;
@@ -56,6 +58,7 @@ use layout::ST_SLEEP;
 use layout::ST_STOPPED;
 use layout::ST_ZOMBIE;
 use info::user_end;
+use lock;
 use mem::Span;
 use mem::page_left;
 use mem::record;
@@ -116,7 +119,13 @@ fn times(q: Proc, b: Span) {
     // hartinfo would end it (info.tst, user_end).
     let now = Time::now_low();
     let ran = q.get(PCB_RAN); // not 0 from resume until ktrap counts it
-    let open = if ran != 0 { user_end(q.get(PCB_HART) + HART_MAX, ran, now) - ran } else { 0 };
+    let mut open = 0;
+    if ran != 0 {
+        let k = q.get(PCB_HART) + HART_MAX;
+        lock::take(kdata::hart_lk(k), LOCK_H); // user_end writes its hart_seen
+        open = user_end(k, ran, now) - ran;
+        lock::give(kdata::hart_lk(k), LOCK_H);
+    }
     let cpu = q.get(PCB_CPU) + open;
     store(b.at(PI_TIME), now);
     store(b.at(PI_CPU), cpu);

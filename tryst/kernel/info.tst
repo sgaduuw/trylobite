@@ -17,6 +17,9 @@ use layout::HI_STARTEDH;
 use layout::HI_TIME;
 use layout::HI_TIMEH;
 use layout::HI_USER;
+use layout::LOCK_C;
+use layout::LOCK_CLOCK;
+use layout::LOCK_H;
 use layout::LOG_SIZE;
 use layout::NPROC;
 use layout::PCB_A1;
@@ -38,6 +41,7 @@ use layout::SI_TIME;
 use layout::SI_TIMEH;
 use layout::ST_EXITED;
 use layout::SYSINFO;
+use lock;
 use mem::page_left;
 use mem::record;
 use mem::user_at;
@@ -57,21 +61,24 @@ pub fn log(p: Proc) -> Word {
     if n < 0 {
         return E_INVAL;
     }
+    // Found before C, which is the last lock: user_at may grow a stack.
+    let buffer = if n > 0 { user_at(p, p.get(PCB_A1)) } else { 0 };
+    lock::take(kdata::con_lk(), LOCK_C); // the log, as kernel/console.s writes it
     let printed = kdata::log_pos(); // code points ever printed
     let oldest = builtin::max(printed - LOG_SIZE, 0);
     let next = builtin::min(builtin::max(p.get(PCB_A3), oldest), printed);
     let mut count = builtin::min(printed - next, n);
-    if count > 0 {
-        let buffer = user_at(p, p.get(PCB_A1));
-        if buffer == 0 {
-            return E_FAULT;
-        }
+    if count > 0 && buffer != 0 {
         count = builtin::min(count, page_left(p.get(PCB_A1)));
         // The log is a ring of LOG_SIZE trytes: at most two runs.
         let start = next % LOG_SIZE;
         let first = builtin::min(count, LOG_SIZE - start);
         copy(buffer, kdata::log_base() + start, first);
         copy(buffer + first, kdata::log_base(), count - first);
+    }
+    lock::give(kdata::con_lk(), LOCK_C);
+    if count > 0 && buffer == 0 {
+        return E_FAULT;
     }
     p.set(PCB_A1, next + count);
     count
@@ -93,7 +100,10 @@ pub fn info(p: Proc) -> Word {
     store(b.at(SI_NPROC), NPROC);
     store(b.at(SI_PROCS), slots_in_use());
     store(b.at(SI_HARTS), harts::harts_present());
-    store(b.at(SI_BOOTED), kdata::booted());
+    lock::take(kdata::clock_lk(), LOCK_CLOCK);
+    let booted = kdata::booted();
+    lock::give(kdata::clock_lk(), LOCK_CLOCK);
+    store(b.at(SI_BOOTED), booted);
     store(b.at(SI_LOAD1), kdata::load_avg(0));
     store(b.at(SI_LOAD5), kdata::load_avg(1));
     store(b.at(SI_LOAD15), kdata::load_avg(2));
@@ -134,6 +144,7 @@ pub fn hartinfo(p: Proc) -> Word {
         None => return E_FAULT,
     };
     let k = h + HART_MAX;
+    lock::take(kdata::hart_lk(k), LOCK_H); // its counters, at one moment
     let started = kdata::hart_started(k);
     store(b.at(HI_STARTED), started.low);
     store(b.at(HI_STARTEDH), started.high);
@@ -151,10 +162,11 @@ pub fn hartinfo(p: Proc) -> Word {
     // A wait for the lock counts once it ends: this hart holds the lock, so
     // only another may be waiting, and its stretch shows at its next call.
     store(b.at(HI_LOCK), kdata::hart_lock(k));
+    lock::give(kdata::hart_lk(k), LOCK_H);
     0
 }
 
-// Where a look at `now`, under the lock, ends hart k's stretch of user mode,
+// Where a look at `now`, under hart k's H, ends hart k's stretch of user mode,
 // begun at `ran` (not 0): when it trapped (hart_left), if that is after `ran`
 // and no later than `now`, else `now`, as it may still run. A word written
 // after the look's clock means the stretch was still open then. The look

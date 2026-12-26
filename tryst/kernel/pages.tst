@@ -5,6 +5,10 @@
 // centre word holds the next free page's number. Boot touches no page, so a
 // machine of any size starts at once and costs the emulator only the pages used.
 // Page 0 is the boot page and is never free, so 0 also means "none".
+//
+// PAGES guards the three words (kernel/lock.s). free_count counts the pages
+// nobody has reserved: a caller reserves all it will take in one hold, so no
+// other hart can take them between its check and its takes, then takes them.
 
 use console::putc;
 use console::putn;
@@ -13,6 +17,7 @@ use kdata;
 use layout::HALT_NOINIT;
 use layout::IMAGE_PAGES;
 use layout::LEAF_HALF;
+use layout::LOCK_PAGES;
 use layout::MEM_MAX;
 use layout::NHART;
 use layout::NPROC;
@@ -22,6 +27,7 @@ use layout::PCB_SIZE;
 use layout::POWER_RAM;
 use layout::P_PROG0;
 use layout::V_POWER;
+use lock;
 use mem::first;
 use mem::page_at;
 use word::copy;
@@ -63,8 +69,10 @@ pub fn init() {
         putn(need);
         no_start();
     }
+    lock();
     kdata::set_fresh_page(free);
     kdata::set_free_count(ram - free + 1);
+    unlock();
     // The tables, in pages of their own after the images (kernel/data.s): one run
     // of pages is one run of the direct map. Nothing has written them since
     // reset, which leaves RAM zero (detrytus docs/platform.md), so every slot
@@ -110,31 +118,52 @@ pub fn image(n: Word) -> Image {
     }
 }
 
-// A free page, not cleared: one given back if there is one, else the next never
-// used. For a page about to be overwritten whole; the caller checks free_count
-// first.
-pub fn take() -> Word {
-    debug_assert(kdata::free_count() > 0);
-    kdata::set_free_count(kdata::free_count() - 1);
-    let head = kdata::free_head();
-    if head != 0 {
-        kdata::set_free_head(load(page_at(head))); // unlink it
-        return head;
+fn lock() {
+    lock::take(kdata::pages_lk(), LOCK_PAGES);
+}
+
+fn unlock() {
+    lock::give(kdata::pages_lk(), LOCK_PAGES);
+}
+
+// Reserve `n` pages for the caller to take: true if that many are free, else
+// false, and none reserved.
+pub fn reserve(n: Word) -> bool {
+    lock();
+    let some = kdata::free_count() >= n;
+    if some {
+        kdata::set_free_count(kdata::free_count() - n);
     }
-    let page = kdata::fresh_page();
-    debug_assert(page <= kdata::ram_pages());
-    kdata::set_fresh_page(page + 1);
+    unlock();
+    some
+}
+
+// A page the caller reserved, not cleared: one given back if there is one, else
+// the next never used. For a page about to be overwritten whole.
+pub fn take() -> Word {
+    lock();
+    let head = kdata::free_head();
+    let page = if head != 0 {
+        kdata::set_free_head(load(page_at(head))); // unlink it
+        head
+    } else {
+        let page = kdata::fresh_page();
+        debug_assert(page <= kdata::ram_pages()); // more taken than reserved
+        kdata::set_fresh_page(page + 1);
+        page
+    };
+    unlock();
     page
 }
 
-// A zeroed free page; the caller checks free_count first.
+// A zeroed page the caller reserved, cleared outside the lock.
 pub fn alloc() -> Word {
     let page = take();
     clear(first(page), PAGE);
     page
 }
 
-// A free page holding what page `old` does; the caller checks free_count first.
+// A page the caller reserved, holding what page `old` does.
 pub fn copy_of(old: Word) -> Word {
     let page = take();
     copy(first(page), first(old), PAGE);
@@ -143,8 +172,10 @@ pub fn copy_of(old: Word) -> Word {
 
 // Give page `page` back.
 pub fn free(page: Word) {
+    lock();
     debug_assert(page > 0 && page < kdata::fresh_page());
     store(page_at(page), kdata::free_head()); // link it to the old head
     kdata::set_free_head(page);
     kdata::set_free_count(kdata::free_count() + 1);
+    unlock();
 }

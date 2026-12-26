@@ -15,6 +15,7 @@ hart_leave:
         la    a0, msg_left
         call  kputs
         call  k$wake_one
+        call  kflush
         call  klock_give
         li    t0, -1
         li    t1, V_HART

@@ -1,5 +1,6 @@
 """Boot, isolation, preemption, faults and messages."""
 
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -28,6 +29,10 @@ from tests.kernel import (
     start,
 )
 from tools import room
+
+# A build with checks: the Tryst's debug asserts and kernel/lock.s's order
+# check (FSD_CHECKS, as conftest builds the kernel).
+CHECKED = bool(os.environ.get("FSD_CHECKS"))
 
 
 def test_demo_boots_spawns_passes_messages_and_powers_off():
@@ -568,10 +573,10 @@ BOOT_PAGES = "        call  k$page_init              # the free pages (pages.tst
 @pytest.mark.parametrize(
     "extra, says",
     [
-        ("call  klock_take", "took the kernel lock it holds"),
+        ("call  klock_take", "took a lock out of order"),
         (
             "call  klock_give\n        call  klock_give",
-            "gave the kernel lock it does not hold",
+            "gave a lock it does not hold",
         ),
     ],
 )
@@ -584,3 +589,90 @@ def test_misusing_the_kernel_lock_panics(extra, says):
     assert r.exit_code == 99, r.console
     assert f"trylobite: panic, a hart {says}\n" in r.console, r.console
     assert "starting init" not in r.console, r.console
+
+
+def lock_calls(op: str, locks: list[tuple[str, str]]) -> str:
+    """Assembly that runs ltake or lgive on each (lock word, rank) in turn."""
+    return "".join(
+        f"        la    t0, {word}\n        li    t1, {rank}\n        call  {op}\n"
+        for word, rank in locks
+    )
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        (("con_lk", "LOCK_C"), ("pages_lk", "LOCK_PAGES")),  # C is the last
+        (("hart_lk", "LOCK_H"), ("hart_lk + 3", "LOCK_H")),  # one rank, twice
+        (("clock_lk", "LOCK_CLOCK"), ("clock_lk", "LOCK_CLOCK")),  # the same
+    ],
+)
+@pytest.mark.skipif(not CHECKED, reason="the order check is in builds with checks")
+def test_a_lock_taken_out_of_order_panics(first, second):
+    # Boot holds K, the first lock. A hart may take a lock only while it
+    # holds none of the same rank or a later one (kernel/lock.s): the
+    # design's only check against deadlock, so out of order is a panic,
+    # not a hart that may one day wait forever.
+    takes = lock_calls("ltake", [first, second])
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{takes}{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=2_000_000)
+    assert r.exit_code == 99, r.console
+    assert "trylobite: panic, a hart took a lock out of order\n" in r.console, r.console
+    assert "starting init" not in r.console, r.console
+
+
+def test_locks_taken_in_order_may_be_given_in_any():
+    # PAGES then C is in order; giving PAGES first must leave the hart
+    # holding C alone, and giving C nothing, or boot's own PAGES (pages.tst)
+    # would panic.
+    locks = [("pages_lk", "LOCK_PAGES"), ("con_lk", "LOCK_C")]
+    steps = lock_calls("ltake", locks) + lock_calls("lgive", locks)
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
+    assert r.exit_code == 0, r.console
+    assert "trylobite: starting init\n" in r.console, r.console
+
+
+@pytest.mark.parametrize("harts", [1], indirect=True)  # no other line between
+def test_a_line_without_a_newline_is_in_the_log_once_its_call_returns():
+    # Each hart gathers a line before C puts it on the console and in the
+    # log (kernel/console.s): a prompt has no newline, so the end of the
+    # call's pass has to put it out, or it waits for another line.
+    logs = f"""
+        li    a0, SYS_LOG
+        li    a1, 0
+        li    a2, 0
+        li    a3, 999999999          # past the end: a1 says where it is
+        sys
+        mv    s1, a1
+        la    a1, msg
+        li    a0, SYS_PUTS
+        sys
+        la    a1, buf
+        li    a2, 100
+        mv    a3, s1
+        li    a0, SYS_LOG
+        sys
+        {exit_with("a0")}
+msg:    .string "prompt"
+buf:    .zero 300
+    """
+    result = run(SPAWN_BOTH, logs)
+    assert result.code_of(1) == len("prompt"), result.console
+    assert "prompt" in result.console
+
+
+def test_a_line_longer_than_a_harts_line_prints_whole():
+    # A hart's line holds CON_LINE trytes; a longer one goes out as it
+    # fills, in order and nothing lost.
+    long = "x" * 3000
+    puts = f"""
+        la    a1, msg
+        li    a0, SYS_PUTS
+        sys
+        {exit_with("a0")}
+msg:    .string "{long}\\n"
+    """
+    result = run(SPAWN_BOTH, puts)
+    assert result.code_of(1) == 0, result.console
+    assert f"{long}\n" in result.console

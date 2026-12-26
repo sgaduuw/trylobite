@@ -1,75 +1,176 @@
-# The kernel lock. A hart takes it once a trap has saved the process's
-# registers and gives it back just before returning to a process, so only
-# one hart at a time runs kernel code: it guards the process table, the
-# page allocator, the console and the rest of kernel data. The kernel is
-# small and short-running, so one lock costs little.
+# The kernel's locks (#234). K, the kernel lock, is taken once a trap has
+# saved the process's registers and given back just before returning to a
+# process, so only one hart at a time runs kernel code; it still guards
+# the process table and the rest of kernel data. The finer locks are being
+# added under it, one subsystem at a time, each taken at every writer of
+# what it guards as if K were gone (docs/superpowers/specs/2026-12-26-
+# kernel-lock-split-design.md, phase B). So far the leaves: PAGES, H[h],
+# CLOCK and C (kernel/data.s says what each guards).
 #
-# The lock word says which hart holds it, its tables entry plus one (1 to
-# NHART), or 0 when free, so a hart that takes it twice, or gives it while
-# another holds it, panics rather than deadlocking or letting two run.
-# Each hart has its own kernel stack (kernel/data.s): none is shared.
+# A lock word says which hart holds it, its tables entry plus one (1 to
+# NHART), or 0 when free, so a hart that gives a lock another holds
+# panics rather than letting two run. In a build with checks (KCHECKS,
+# tools/kernel.py --checks, as the Tryst's debug asserts), each hart also
+# sums the ranks of the locks it holds in lock_held (LOCK_*, include/
+# layout.s), and taking one while it holds one of the same rank or a later
+# one panics: the order of section 6 of the design, its only check against
+# deadlock. A second take of a lock the hart holds is out of order too,
+# with checks or without. Each hart has its own kernel stack
+# (kernel/data.s): none is shared.
 
         .compress
-# klock_take: wait until this hart holds the lock. While another hart
-# holds it, this one sleeps in wrs on the reserved lock word instead of
-# spinning; the holder's store in klock_give breaks the reservation and
-# wakes it. A release between the lr and the wrs has broken the
-# reservation already, so wrs returns at once and no wake-up is lost.
+# ltake: wait until this hart holds the lock at t0, of rank t1 (LOCK_*).
+# While another hart holds it, this one sleeps in wrs on the reserved lock
+# word instead of spinning; the holder's store in lgive breaks the
+# reservation and wakes it. A release between the lr and the wrs has
+# broken the reservation already, so wrs returns at once and no wake-up is
+# lost.
 #
-# sie is cleared while waiting: a pending enabled interrupt ends a wrs,
+# sie is cleared while waiting, from the first time it finds the lock
+# held, and only then: a pending enabled interrupt ends a wrs,
 # and a hart entering on a timer trap has its timer pending until
-# on_timer, under the lock, moves stimecmp on. Interrupts are off in the
-# kernel anyway, so sie only decides what ends a wait.
+# on_timer moves stimecmp on. Interrupts are off in the kernel anyway, so
+# sie only decides what ends a wait.
 #
-# A take that finds the lock free reads no clock. One that has to wait adds
-# the ticks it waited to this hart's hart_lock (hartinfo's HI_LOCK), once
-# it holds the lock, so the word is only written under it, and leaves them
-# in t1 for ktrap to add to the process it waited for (PCB_TLOCK): 0 if it
-# did not wait, as the sc that took the lock left it. tp must be the
-# hart's number, as it is at every call. Clobbers t0..t4.
-klock_take:
-        li    t1, 0                    # csrw from zero would only read
-        csrrw t2, sie, t1
-        la    t0, klock
-        li    t3, 0                    # t3: when it began to wait, 0 if not
+# A take that finds the lock free reads no clock. One that has to wait
+# adds the ticks it waited to this hart's lock_owed, which lfold moves to
+# hart_lock (hartinfo's HI_LOCK) and the thread's PCB_TLOCK, and leaves
+# them in t1: 0 if it did not wait, as the sc that took it left it. tp
+# must be the hart's number, as it is at every call. Clobbers t0..t4.
+ltake:
+        li    t3, KCHECKS
+        beqz  t3, 5f
+        addi  t4, tp, HART_MAX
+        shi   t4, t4, 1                # t4: its entry in the hart tables
+        la    t2, lock_held
+        add   t2, t2, t4
+        lw    t3, 0(t2)
+        bge   t3, t1, lock_order       # it holds this rank or a later one
+        add   t3, t3, t1
+        sw    t3, 0(t2)                # only this hart reads it
+5:      li    t3, 0                    # t3: when it began to wait, 0 if not
         addi  t4, tp, HART_MAX + 1     # t4: this hart, as the word says it
 1:      lr    t1, (t0)
         beqz  t1, 2f
-        beq   t1, t4, lock_twice       # ours already: waiting would never end
+        beq   t1, t4, lock_order       # ours already: waiting would never end
         bnez  t3, 3f
-        csrr  t3, time                 # the first time it finds it held
+        li    t1, 0                    # the first time it finds it held:
+        csrrw t2, sie, t1              # (csrw from zero would only read)
+        csrr  t3, time
 3:      wrs   zero                     # held: sleep until it is written
         j     1b
 2:      sc.aq t1, t4, (t0)             # 0: ours
         bnez  t1, 1b
-        csrw  sie, t2
         beqz  t3, 4f
+        csrw  sie, t2
         csrr  t1, time
         sub   t1, t1, t3               # the ticks it waited
         addi  t4, tp, HART_MAX
         shi   t4, t4, 1
-        la    t2, hart_lock
+        la    t2, lock_owed
         add   t2, t2, t4
         lw    t4, 0(t2)
         add   t4, t4, t1
         sw    t4, 0(t2)
 4:      ret
 
-# klock_give: let the lock go; this hart must hold it. Clobbers t0, t1.
-klock_give:
-        lw    t0, klock
-        addi  t1, tp, HART_MAX + 1
-        bne   t0, t1, lock_not_ours
-        la    t0, klock
+# lgive: let the lock at t0, of rank t1, go; this hart must hold it.
+# Clobbers t0..t2.
+lgive:
+        lw    t2, 0(t0)
+        sub   t2, t2, tp
+        addi  t2, t2, -HART_MAX - 1
+        bnez  t2, lock_not_ours
         amoswap.rl zero, zero, (t0)
-        ret
+        li    t2, KCHECKS
+        beqz  t2, 1f
+        addi  t0, tp, HART_MAX
+        shi   t0, t0, 1
+        la    t2, lock_held
+        add   t0, t0, t2
+        lw    t2, 0(t0)
+        sub   t2, t2, t1
+        sw    t2, 0(t0)
+1:      ret
 
-# kunlock, krelock: klock_give and klock_take for the kernel's Tryst, around
-# a copy made without the lock (ipc.tst, copy_call). krelock gives the ticks
-# it waited in a0. kunlock waits copy_hold steps after it gives the lock, 0
-# but in tests, so that another hart may act in the copy's window.
-# Neither takes a frame: ra waits in t5, which klock_give and klock_take
-# leave alone (and their panics never return).
+# klock_take, klock_give: K. htake, hgive: this hart's own H. As ltake
+# and lgive.
+klock_take:
+        la    t0, klock
+        li    t1, LOCK_K
+        j     ltake
+klock_give:
+        la    t0, klock
+        li    t1, LOCK_K
+        j     lgive
+htake:
+        addi  t0, tp, HART_MAX
+        shi   t0, t0, 1
+        la    t1, hart_lk
+        add   t0, t0, t1
+        li    t1, LOCK_H
+        j     ltake
+hgive:
+        addi  t0, tp, HART_MAX
+        shi   t0, t0, 1
+        la    t1, hart_lk
+        add   t0, t0, t1
+        li    t1, LOCK_H
+        j     lgive
+
+# lfold: move the ticks this hart waited for locks (lock_owed) to its
+# hart_lock and, with t2 a thread's record and not 0, to the thread's
+# PCB_TLOCK. Under this hart's H. ktrap folds into the thread that
+# trapped, resume into the one it runs, idle into none.
+# ponytail: a call that blocks leaves what it waited after ktrap's fold to
+# the next thread this hart resumes. Under K the finer locks never wait,
+# so nothing is misplaced yet; once phase C drops K, fold where it blocks.
+# Clobbers t0, t1, t3, t4.
+lfold:
+        addi  t0, tp, HART_MAX
+        shi   t0, t0, 1
+        la    t1, lock_owed
+        add   t1, t1, t0
+        lw    t3, 0(t1)
+        beqz  t3, 1f
+        sw    zero, 0(t1)
+        la    t1, hart_lock
+        add   t1, t1, t0
+        lw    t4, 0(t1)
+        add   t4, t4, t3
+        sw    t4, 0(t1)
+        beqz  t2, 1f
+        lw    t4, PCB_TLOCK(t2)
+        add   t4, t4, t3
+        sw    t4, PCB_TLOCK(t2)
+1:      ret
+
+# For the kernel's Tryst (tryst/kernel/lock.tst): ltake_a and lgive_a are
+# ltake and lgive with the lock in a0 and its rank in a1; lheld is 1 if
+# this hart holds the lock at a0, else 0. None takes a frame: ra waits in
+# t5, which ltake and lgive leave alone (and their panics never return).
+ltake_a:
+        mv    t0, a0
+        mv    t1, a1
+        j     ltake
+lgive_a:
+        mv    t0, a0
+        mv    t1, a1
+        j     lgive
+lheld:
+        lw    t0, 0(a0)
+        sub   t0, t0, tp
+        addi  t0, t0, -HART_MAX - 1
+        li    a0, 1
+        beqz  t0, 1f
+        li    a0, 0
+1:      ret
+
+# kunlock, krelock(thread): K given and taken again, for the kernel's
+# Tryst, around a copy made without it (ipc.tst, copy_call); krelock folds
+# what it waited into the thread's PCB_TLOCK. kunlock waits copy_hold steps
+# after it gives K, 0 but in tests, so that another hart may act in the
+# copy's window.
 kunlock:
         mv    t5, ra
         call  klock_give
@@ -83,18 +184,22 @@ kunlock:
 krelock:
         mv    t5, ra
         call  klock_take
-        mv    a0, t1
+        call  htake
+        mv    t2, a0
+        call  lfold
+        call  hgive
         mv    ra, t5
         ret
 
-# A take of the lock this hart holds, or a give of one it does not: a
-# kernel bug, so say which and power off, as a panic does (kernel/rt.s).
-lock_twice:
-        la    a0, msg_locktwice
+# A take out of order, or a give of a lock it does not hold: a kernel bug,
+# so say which and power off, as a panic does (kernel/rt.s). Straight to
+# the console: the hart may hold C, which a line's flush would take.
+lock_order:
+        la    a0, msg_lockorder
         j     1f
 lock_not_ours:
         la    a0, msg_locknot
-1:      call  kputs
+1:      call  kputs_raw
         li    a0, 99
         j     halt
         .nocompress

@@ -1019,8 +1019,11 @@ def notice_steps(rounds: int) -> int:
 # Steps a round of notice_steps may take. Measured 2026-12-25: 3,713
 # with receive walking PCB_CLOSED, PCB_SIGNALS and PCB_NOTES (81 words
 # each) once more after the notice to find none left, 2,255 with
-# PCB_NFLAGS saying none is. The bound sits about halfway.
-STEPS_PER_NOTICE = 3_000
+# PCB_NFLAGS saying none is. Measured 2026-12-27: 2,490 on main, 3,005
+# with the leaf locks (#234, B1), each pass taking its hart's H twice;
+# the walk would add about the 1,458 again (not measured with them). The
+# bound sits about halfway.
+STEPS_PER_NOTICE = 3_700
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)

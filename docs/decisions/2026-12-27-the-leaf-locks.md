@@ -1,0 +1,64 @@
+# 2026-12-27 · The leaf locks (#234)
+
+The first step of phase B of splitting the kernel lock
+(docs/superpowers/specs/2026-12-26-kernel-lock-split-design.md, B1):
+the leaves, the locks taken last, added while the kernel lock `K` still
+holds. `PAGES` guards the free pages, `CLOCK` the time of day's offset
+and the boot time, `C` the console and the log, and each hart's `H` its
+time counters; `ticks` is counted with `amoadd`. Each is taken at every
+writer of what it guards, as if `K` were gone, and a build with checks
+asserts in each guarded word's setter that its writer holds the lock.
+`K` still makes the kernel correct: nothing here runs in parallel yet.
+
+**One lock routine.** `ltake` and `lgive` (kernel/lock.s) take a lock's
+address and rank; `K` is the first rank, the leaves the last
+(`LOCK_*`, include/layout.s). Each rank is a power of 9, and in a build
+with checks each hart sums the ranks it holds, so the order check of
+the design's section 6 is one compare: a take while the sum is at or
+above the lock's rank is out of order, and panics. Two trits a rank
+keep the sum of every earlier rank below the next. A take of a lock the
+hart already holds panics in every build, on the slow path only, where
+it finds the word held. Every wait goes into a per-hart total that the
+hart moves to `hart_lock` and the thread's `PCB_TLOCK` under its own
+`H`: in `ktrap`, in `resume` and after `idle`, and in `krelock` for the
+copy that gave `K`.
+
+**Why the order check is in checked builds only.** MEASURED, laptop,
+detrytus a193b20, 2026-12-27: built always in, `make benchmark` took
+4.65% more steps than main (81,964,721 against 78,321,909); behind the
+`KCHECKS` constant it takes 3.69% (81,215,345). The assembler has no
+conditional assembly, so `tools/kernel.py --checks` defines `KCHECKS`
+with the Tryst's debug asserts, and the check costs two steps a take
+and a give when it is off. The decision record of 2026-12-26 on copies
+kept its hold point in every build so that the tested window is the
+shipped one; the order check is different, since what it guards (that
+no path takes locks out of order) is a property of the code, and the
+checked suite runs every path it tests.
+
+**`PAGES` as a reservation.** The design asked for `free_count` to be
+tested and the pages taken in one `PAGES` hold. `pages::reserve(n)`
+tests and takes the count in one hold; each page is then taken in a
+hold of its own, cleared or copied outside it. Spawn reserves all it
+needs before it claims a slot, so its hold never spans the slot's other
+work, which will take locks earlier in the order once B4 lands.
+
+**`C` a line at a time.** Each hart gathers what the kernel prints in a
+line of its own and puts it on the console and in the log under `C` at
+a newline, when `CON_LINE` trytes fill it, and before the hart leaves
+the kernel (`resume`, `idle`, `hart_leave`). Taking `C` around each
+message would have meant some 90 call sites, and `C` held across code
+that composes a message, which may take earlier locks once `K` goes.
+`conout` prints its chunk under `C` after the hart's own line, so the
+console keeps `console.tst`'s promise that driver output and kernel
+lines do not land in each other. A panic prints straight to the
+console with no lock (`kputs_raw`), since the hart may hold `C`.
+
+**What it costs.** MEASURED, laptop, detrytus a193b20, 2026-12-27. At
+one hart `make benchmark` takes 3.69% more steps than main, the price
+of the hart's `H` taken twice each pass (in `ktrap` and in `resume`)
+and the line's flush; a notice round of tests/test_ipc.py takes 3,005
+steps against main's 2,490. The design expected a step cost at one hart
+and throughput flat at three and six, and said more than a few percent
+at one hart would bound phase C's gain.
+
+httpbench on coruscant: see #234 (filled in below once measured).

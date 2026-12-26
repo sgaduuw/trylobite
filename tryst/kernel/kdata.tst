@@ -3,8 +3,30 @@
 // called with.
 
 use globals;
+use lock;
 use word::Time;
 use word::load_tryte;
+
+// The locks' addresses (kernel/lock.s): PAGES, CLOCK, C, and hart k's H.
+pub fn pages_lk() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::pages_lk) as Word }
+}
+
+pub fn clock_lk() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::clock_lk) as Word }
+}
+
+pub fn con_lk() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::con_lk) as Word }
+}
+
+pub fn hart_lk(k: Word) -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::hart_lk[k]) as Word }
+}
 
 // The run queue's address: a ring of NPROC words, nrun of them process
 // numbers from run_head on.
@@ -237,6 +259,7 @@ pub fn free_count() -> Word {
 }
 
 pub fn set_free_count(w: Word) {
+    debug_assert(lock::held(pages_lk()));
     // SAFETY: as free_count's.
     unsafe {
         globals::free_count = w;
@@ -250,6 +273,7 @@ pub fn free_head() -> Word {
 }
 
 pub fn set_free_head(w: Word) {
+    debug_assert(lock::held(pages_lk()));
     // SAFETY: as free_head's.
     unsafe {
         globals::free_head = w;
@@ -263,6 +287,7 @@ pub fn fresh_page() -> Word {
 }
 
 pub fn set_fresh_page(w: Word) {
+    debug_assert(lock::held(pages_lk()));
     // SAFETY: as fresh_page's.
     unsafe {
         globals::fresh_page = w;
@@ -301,6 +326,7 @@ pub fn clock_us() -> Word {
 
 pub fn set_clock(secs: Word, us: Word) {
     debug_assert(us >= 0 && us < 1000000);
+    debug_assert(lock::held(clock_lk()));
     // SAFETY: as clock_secs's.
     unsafe {
         globals::clock_secs = secs;
@@ -315,6 +341,7 @@ pub fn booted() -> Word {
 }
 
 pub fn set_booted(w: Word) {
+    debug_assert(lock::held(clock_lk()));
     // SAFETY: as booted's.
     unsafe {
         globals::booted = w;
@@ -365,6 +392,7 @@ pub fn hart_started(k: Word) -> Time {
 
 // The hart starts at `now`: what it did with its time counts from there.
 pub fn start_times(k: Word, now: Time) {
+    debug_assert(lock::held(hart_lk(k)));
     // SAFETY: the hart is stopped, so nothing else writes these.
     unsafe {
         globals::hart_started[k] = now.low;
@@ -391,7 +419,7 @@ pub fn hart_idle(k: Word) -> Word {
     unsafe { globals::hart_idle[k] }
 }
 
-// Ticks the hart waited for the kernel lock (klock_take adds them).
+// Ticks the hart waited for the kernel's locks (lfold adds them).
 pub fn hart_lock(k: Word) -> Word {
     // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
     unsafe { globals::hart_lock[k] }
@@ -434,6 +462,7 @@ pub fn hart_seen(k: Word) -> Word {
 }
 
 pub fn set_hart_seen(k: Word, w: Word) {
+    debug_assert(lock::held(hart_lk(k)));
     // SAFETY: as hart_seen's.
     unsafe {
         globals::hart_seen[k] = w;
@@ -446,6 +475,7 @@ pub fn hart_dozed(k: Word) -> Word {
 }
 
 pub fn set_hart_dozed(k: Word, w: Word) {
+    debug_assert(lock::held(hart_lk(k)));
     // SAFETY: as hart_dozed's.
     unsafe {
         globals::hart_dozed[k] = w;

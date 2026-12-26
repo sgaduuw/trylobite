@@ -68,7 +68,6 @@ use layout::PCB_RANG;
 use layout::PCB_SERVES;
 use layout::PCB_SIGNALS;
 use layout::PCB_SIGNOTE;
-use layout::PCB_TLOCK;
 use layout::PCB_TURN;
 use layout::ST_CALL;
 use layout::ST_EXITED;
@@ -480,9 +479,9 @@ pub fn copyout(p: Proc) -> Word {
 pub const COPY_UNLOCKED: Word = 570;
 
 // kernel/lock.s: give the kernel lock, and take it again, counting the ticks
-// waited into hart_lock and giving them.
+// waited into hart_lock and the thread's PCB_TLOCK.
 extern fn kunlock();
-extern fn krelock() -> Word;
+extern fn krelock(thread: Proc);
 
 // copy_mem for server `p`, which holds client `c`'s call: a long copy is made
 // with the kernel lock given. Both ranges are checked whole under the lock
@@ -502,8 +501,7 @@ fn copy_call(p: Proc, c: Proc, src: Proc, at: Word, dst: Proc, to: Word, n: Word
     c.set(PCB_PINNED, 1);
     unsafe { kunlock() };
     chunks(src, at, dst, to, n, true);
-    let waited = unsafe { krelock() };
-    p.set(PCB_TLOCK, p.get(PCB_TLOCK) + waited); // as ktrap counts its own
+    unsafe { krelock(p) }; // p's wait, as ktrap counts its own
     c.set(PCB_PINNED, 0);
     if c.get(PCB_KILLED) != 0 && c.state() == ST_REPLY {
         c.ready(); // its process ended while pinned: thread::end left it
