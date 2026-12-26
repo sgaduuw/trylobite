@@ -1659,7 +1659,9 @@
         .equ  PCB_TLOCK,  PCB_TOTHER + 3  # of PCB_TRUN, the ticks it waited for
                                           # the kernel lock: ktrap adds each wait
                                           # once it holds the lock (lock.s)
-        .equ  PCB_SIZE,   PCB_TLOCK + 3
+        .equ  PCB_PINNED, PCB_TLOCK + 3   # 1 while its server copies to or from
+                                          # it without the kernel lock (ipc.tst)
+        .equ  PCB_SIZE,   PCB_PINNED + 3
         .assert (PCB_RUID - CR_RUID == PCB_EGID - CR_EGID) * (PCB_RUID - CR_RUID == PCB_GROUPS - CR_GROUPS), "getcred copies the record's ids in CR_ order"
         .assert PCB_SIZE % 3 == 0, "PCB_SIZE is not whole words"
         .assert (PCB_NOTES + 1) % 3 == 0, "receive reads PCB_NOTES a word at a time"
