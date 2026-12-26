@@ -2,7 +2,7 @@
 # the kernel prints is kept in a page of its own (log_base), the last
 # LOG_SIZE of them, for SYS_LOG (info.tst) to read back, as Unix's dmesg
 # reads the kernel's message buffer. Each helper clobbers only a0, a1
-# and t0..t5, kflush a2 too, as its comment says.
+# and t0..t5, kflush and kdrain a2 too, as their comments say.
 #
 # Each hart gathers what it prints in a line of its own (con_buf, a word
 # a code point), and puts
@@ -143,10 +143,19 @@ kputs_raw:
 # kconout: put the a1 (> 0) trytes at a0 on the console, and not in the
 # log: a driver's output (console.tst, conout), under C. This hart's line
 # is empty here: each pass ends with a flush, and conout prints nothing
-# of its own first. Four steps a tryte, as the server's own loop took.
-# Clobbers a0, a1, t0..t5.
+# of its own first; a build with checks panics if it is not, as the line
+# would come out after the chunk. Four steps a tryte, as the server's own
+# loop took. Clobbers a0, a1, t0..t5.
 kconout:
-        mv    t5, ra
+        li    t0, KCHECKS
+        beqz  t0, 1f
+        addi  t0, tp, HART_MAX
+        shi   t0, t0, 1
+        la    t1, con_n
+        add   t0, t0, t1
+        lw    t0, 0(t0)
+        bnez  t0, con_not_empty
+1:      mv    t5, ra
         la    t0, con_lk
         li    t1, LOCK_C
         call  ltake

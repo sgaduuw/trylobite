@@ -192,7 +192,8 @@ krelock:
         mv    ra, t5
         ret
 
-# A take out of order, or a give of a lock it does not hold: a kernel bug,
+# A take out of order, a give of a lock it does not hold, or a driver's
+# output with a kernel line pending (kconout): a kernel bug,
 # so say which and power off, as a panic does (kernel/rt.s). Straight to
 # the console: the hart may hold C, which a line's flush would take.
 lock_order:
@@ -200,6 +201,9 @@ lock_order:
         j     1f
 lock_not_ours:
         la    a0, msg_locknot
+        j     1f
+con_not_empty:                         # kernel/console.s, kconout
+        la    a0, msg_conline
 1:      call  kputs_raw
         li    a0, 99
         j     halt

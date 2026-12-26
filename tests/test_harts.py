@@ -230,14 +230,15 @@ msg:    .string "A\\n"
 def test_harts_waiting_for_the_kernel_lock_sleep():
     # Two children keep two harts busy, so their traps meet at the lock.
     # Waiting in wrs, a hart runs a handful of instructions per wait;
-    # spinning on the lock word, it runs some every step it waits. Spinning
-    # cost over 100000 instructions here; sleeping costs under 20000.
+    # spinning on the lock word, it runs some every step it waits. Counted
+    # over all of ltake, so every take's fast path too (MEASURED, detrytus
+    # a193b20, 2026-12-27): spinning cost 50,935, sleeping 1,529.
     image = build(SPAWN_BOTH, SPIN_THEN_HART, SPIN_THEN_HART)
     done = detrytus(
         "run", "--ram-pages", str(RAM_PAGES), "--harts", "3", "--trace", str(image.path)
     )
     assert done.returncode == 0, done.stderr[-300:]
-    start, end = image.labels["ltake"], image.labels["lgive"]  # its wait loop
+    start, end = image.labels["ltake"], image.labels["lgive"]  # all of ltake
     pcs = re.findall(r"^\[\s*-?\d+\s+(-?\d+) r", done.stderr, re.M)
     in_lock = sum(1 for pc in pcs if start <= int(pc) < end)
     assert 0 < in_lock < 30_000, in_lock
