@@ -66,14 +66,17 @@ kputs_upto:
 
 # kputn: print a0 in decimal.
 kputn:
-        addi  sp, sp, -3
-        sw    ra, 0(sp)
+        addi  sp, sp, -21              # ra, and 18 trytes for the digits above
+        sw    ra, 0(sp)                # it on this hart's stack: a word is
+                                       # centred on its address, so the frame
+                                       # is sp - 1 to sp + 19, the digits
+                                       # sp + 2 up to it
         mv    t3, a0
         bgez  t3, 1f
         li    t0, '-'
         call  kout
         neg   t3, a0
-1:      la    t4, numbuf_end
+1:      addi  t4, sp, 20
         li    t1, 10
 2:      rem   t2, t3, t1
         addi  t2, t2, '0'
@@ -81,13 +84,13 @@ kputn:
         st    t2, 0(t4)
         div   t3, t3, t1
         bnez  t3, 2b
-        la    t1, numbuf_end
+        addi  t1, sp, 20
 3:      lt    t0, 0(t4)
         call  kout
         addi  t4, t4, 1
         bne   t4, t1, 3b
         lw    ra, 0(sp)
-        addi  sp, sp, 3
+        addi  sp, sp, 21
         ret
 
 # log_init: give the log its page. Hart 0 calls it at boot, after

@@ -36,6 +36,15 @@ TABLE_WORDS = re.compile(r"\s*\.word\s+(.*)$")
 # given back, and a return to the frame pointer.
 SP_KNOWN = re.compile(r"\s*(?:addi\s+sp, sp, -?\d+|mv\s+sp, s\d+)\s*(?:#|$)")
 SP_MOVED = re.compile(r"\s*(?!s[wht]\b|b)[\w.]+\s+sp,")
+# This hart's kernel stack (kernel/data.s), these three lines in a row, no
+# label between them: hart 0's top, and tp times 2187 added to it.
+NEW_STACK = (
+    re.compile(r"li\s+sp, kstack_mid$"),
+    re.compile(r"shi\s+t0, tp, 7$"),
+    re.compile(r"add\s+sp, sp, t0$"),
+)
+# Any label, a numbered one too, which a branch can reach mid-sequence.
+ANY_LABEL = re.compile(r"^\s*[\w.$]+\s*:")
 # The instructions after which the next label is not fallen into.
 LEAVES = re.compile(r"\s*(?:ret|j|jr|tail|sret)\b")
 # A conditional branch (not band, bor and the other binary ops), its operands.
@@ -220,11 +229,15 @@ def read_assembly(texts: list[str]) -> tuple[dict[str, set[str]], dict[str, str]
     """What each function of hand-written assembly, each label one, goes to
     by a call, a jump, a branch or falling into the next label; and, for those
     that move the stack pointer in a way the walk does not count, how. A new
-    stack (`la sp`) is no frame: only a panic takes one."""
+    stack is no frame: `la sp`, or `li sp, kstack_mid` moved to this hart's
+    by `shi t0, tp, 7` and `add sp, sp, t0` (kernel/data.s), which every
+    entry to the kernel takes and only a panic among the callees."""
     goes: dict[str, set[str]] = {}
     odd: dict[str, str] = {}
-    current, last = "", "j"
+    current, last, run = "", "j", 0  # run: lines of NEW_STACK seen in a row
     for line in "\n".join(texts).splitlines():
+        if ANY_LABEL.match(line):
+            run = 0
         if m := LABEL.match(line):
             if not LEAVES.match(last):
                 goes[current].add(m[1])
@@ -234,8 +247,19 @@ def read_assembly(texts: list[str]) -> tuple[dict[str, set[str]], dict[str, str]
         if current and code and code[0] != ".":  # .align, .nocompress
             goes[current] |= goes_to(code)
             last = code
-            if SP_MOVED.match(code) and not re.match(f"{SP_KNOWN.pattern}|la ", code):
+            if NEW_STACK[run].match(code):
+                run += 1
+            else:  # a li starts it again
+                run = 1 if NEW_STACK[0].match(code) else 0
+            # Its first and last lines move sp: the li, and the add only
+            # after the other two.
+            in_new_stack = run in (1, 3)
+            if SP_MOVED.match(code) and not (
+                re.match(f"{SP_KNOWN.pattern}|la ", code) or in_new_stack
+            ):
                 odd[current] = code
+            if run == 3:
+                run = 0
     return goes, odd
 
 

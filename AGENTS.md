@@ -147,8 +147,9 @@ pipe.
   library state threads share sits behind a `sync::RawLock` (the heap,
   standard I/O).
 - **One kernel lock.** Every path from trap entry to `resume` runs
-  holding it (`kernel/lock.s`), and so may touch any kernel data,
-  including the one kernel stack. Code before `klock_take` touches only
+  holding it (`kernel/lock.s`), and so may touch any kernel data. Each
+  hart has its own kernel stack (`kernel/data.s`, page `P_KSTACK`), and
+  the lock word says which hart holds it. Code before `klock_take` touches only
   the trapping process's own record, and of the counts only the time it
   stopped: ktrap's `hart_left` and, after a `wfi`, idle's `hart_woke`.
   The counts themselves are written under the lock. A reader takes such

@@ -21,6 +21,7 @@ from tests.kernel import (
     build,
     detrytus,
     exit_with,
+    kernel_with,
     run,
     run_image,
     send_to_2,
@@ -489,13 +490,13 @@ def test_kernel_code_that_outgrows_its_pages_says_so():
 
 
 def test_kernel_data_that_outgrows_its_page_says_so():
-    # The kernel's data may grow to KSTACK_ROOM below the stack's top: a
+    # The kernel's data may grow to the end of its page (kdata_top): a
     # pad of exactly what is left builds, one tryte more fails naming the
     # process table, and so does a pad of a page, which would otherwise
     # land on the kernel's code and say only "assembled twice".
     image = build(DONE)
     k = image.symbols
-    free = k["kstack_top"] - k["KSTACK_ROOM"] - image.labels["kdata_end"]
+    free = k["kdata_top"] - image.labels["kdata_end"]
     assert free >= 0
     build(DONE, kernel=str(kernel_padded(free, "kdata_end")))
     for pad in (free + 1, k["PAGE"]):
@@ -510,7 +511,7 @@ def test_make_kernel_reports_the_room_the_asserts_allow():
     image = build(DONE)
     k = image.symbols
     free = k["FW_BOOT"] - 1 - k["KOFF"] - image.labels["kcode_end"]
-    data = k["kstack_top"] - k["KSTACK_ROOM"] - image.labels["kdata_end"]
+    data = k["kdata_top"] - image.labels["kdata_end"]
     report = room.room(image.path.read_bytes())
     assert report.endswith(f" {free:,} spare; data: {data:,} spare")
     full = build(DONE, kernel=str(kernel_padded(free)))
@@ -559,3 +560,27 @@ def test_the_kernel_runs_with_its_code_at_the_top_of_its_pages():
     result = run_image(top)
     assert result.exit_code == 0, result.console
     assert sorted(p for p, _ in result.exits()) == [0, 1, 2]
+
+
+BOOT_PAGES = "        call  k$page_init              # the free pages (pages.tst)"
+
+
+@pytest.mark.parametrize(
+    "extra, says",
+    [
+        ("call  klock_take", "took the kernel lock it holds"),
+        (
+            "call  klock_give\n        call  klock_give",
+            "gave the kernel lock it does not hold",
+        ),
+    ],
+)
+def test_misusing_the_kernel_lock_panics(extra, says):
+    # The lock word says which hart holds it (kernel/lock.s), so boot taking
+    # it a second time, or giving it when it is free, is a panic that says
+    # which, not a hart sleeping forever or two harts in the kernel.
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"        {extra}\n{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=2_000_000)
+    assert r.exit_code == 99, r.console
+    assert f"trylobite: panic, a hart {says}\n" in r.console, r.console
+    assert "starting init" not in r.console, r.console

@@ -15,7 +15,7 @@
 # as a program file, detrytus' boot ROM when it boots from a disk.
 # Positive pages are RAM; negative ones devices.
 
-        .equ  P_KDATA,    1               # kernel data and stack
+        .equ  P_KDATA,    1               # kernel data
         .equ  P_KCODE,    2               # kernel code, NKCODE pages from here
         .equ  NKCODE,     6               # (include/kernel.s checks it fits)
         .equ  FW_ROOM,    243             # the firmware (firmware/boot.s): the
@@ -27,7 +27,8 @@
         .equ  P_BOOTROOT, P_KCODE + NKCODE   # the boot address space's root table
         .equ  P_BOOTMID,  P_BOOTROOT + 1  # ... and its mid table
         .equ  P_KLEAF,    P_BOOTROOT + 2  # the kernel's leaf table, shared by all
-        .equ  P_PROG0,    P_BOOTROOT + 3  # program images, as loaded: NPROG of
+        .equ  P_KSTACK,   P_BOOTROOT + 3  # the kernel stacks, one a hart (kernel/data.s)
+        .equ  P_PROG0,    P_KSTACK + 1    # program images, as loaded: NPROG of
                                           # them, as the build declares, one after
                                           # another from here, a page each unless
                                           # one says it takes more (IMAGE_PAGES).

@@ -62,7 +62,7 @@ pointer (detrytus docs/rust.md, Pointers):
 | Region | Virtual pages | Contents |
 |--------|---------------|----------|
 | direct map | mid entries −16 to −1, pages −108,256 to −3,281 | physical memory up to `MEM_MAX`, kernel only: kernel virtual = physical + `DMAP` (−16·3¹⁷) |
-| kernel | −22 to −16, −9 to −4 | kernel data and stack (−22), kernel code (−21 to −16, `NKCODE` pages); the block device, the interrupt controller, the hart controller (its slots, and this hart's own), power off, console; page 0 unmapped |
+| kernel | −22 to −16, −9 to −4 | kernel data (−22), kernel code (−21 to −16, `NKCODE` pages); the block device, the interrupt controller, the hart controller (its slots, and this hart's own), power off, console; page 0 unmapped |
 | process | mid entry +1: pages 3,281 to 9,841, `V_USER` (page 6,561) in the middle | its block windows and device registers at the bottom (from `V_BLOCK`); its code, data and stack from `V_USER`, then the pages above its own that a large program's image takes, then its heap |
 
 The first two regions are shared by every address space. A new process
@@ -128,10 +128,11 @@ not build.
 | Physical page | Contents |
 |---------------|----------|
 | 0 | the boot page: a jump to the firmware, or detrytus' boot ROM when the kernel boots from a disk |
-| 1 | kernel data and stack |
+| 1 | kernel data |
 | 2 to 7 | kernel code (`NKCODE` pages from `P_KCODE`); the firmware in the last `FW_ROOM` trytes of page 7, from `FW_BOOT` |
 | 8, 9, 10 | the boot address space; the kernel's shared leaf table |
-| 11 and on | program images 0 to `NPROG` − 1, at most 27 (`NPROG_MAX`; the demo has 3, the shell build 10), one after another, a page each unless an image's `IMAGE_PAGES` word says more |
+| 11 | the kernel stacks (`P_KSTACK`): nine of 2,187 trytes, one for each hart, reached through the direct map |
+| 12 and on | program images 0 to `NPROG` − 1, at most 27 (`NPROG_MAX`; the demo has 3, the shell build 10), one after another, a page each unless an image's `IMAGE_PAGES` word says more |
 | after the last image .. the machine's last | free pages, handed out by the allocator |
 
 No kernel structure grows with memory. Free pages are those never yet

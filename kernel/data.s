@@ -1,11 +1,11 @@
-# Kernel data, from the bottom of its page; the stack grows down from the top.
+# Kernel data, from the bottom of its page. The stacks have a page of their own.
 
         .section kdata, P_KDATA * PAGE - 9840, P_KDATA * PAGE - 9840 - KOFF
         # First: an .assert is checked where it stands, kdata_end (after
         # the Rust part's data, include/kernel.s) being known from the first
         # pass, so data that has outgrown its page says so here, ahead of
         # the "assembled twice" its last trytes would give on the code's.
-        .assert kdata_end + KSTACK_ROOM <= kstack_top, "kernel data runs into the kernel stack: shrink the process table (NPROC)"
+        .assert kdata_end <= kdata_top, "kernel data has outgrown its page: shrink the process table (NPROC)"
 
 # The small globals come first and the process table after them, so that
 # gp, 363 trytes above the first, reaches all of them and the table's start
@@ -27,7 +27,8 @@ next_wakeh: .word 0                    # low word and high (TIMEH_TICKS)
 clock_secs: .word 0                    # the time of day's offset from the real-time
 clock_us:   .word 0                    # clock: seconds, then 0..999,999 µs (SYS_STEPCLOCK)
 
-klock:  .word 0                        # the kernel lock: 1 while a hart holds it
+klock:  .word 0                        # the kernel lock: 0 while free, else the
+                                       # hart holding it, from 1 (kernel/lock.s)
 idle_harts: .words NHART               # 1: the hart waits for work, by index
 nidle:  .word 0                        # how many idle_harts entries are 1
 leaving: .words NHART                  # 1: the platform asked the hart to go
@@ -108,11 +109,8 @@ down_ath:   .word 0                    # and high
 
 names:  .words NSRV * SRV / 3          # server names (tryst/kernel/names.tst)
 
-
-numbuf: .zero 16
-numbuf_end:
-
-        .equ  kstack_top, P_KDATA * PAGE + 9843 - KOFF   # top of the data page
+        .equ  kdata_top, P_KDATA * PAGE + 9842 - KOFF   # the next page's first tryte:
+                                       # data may reach the one below it
 
 kversion:     .string "0.1.0"         # pyproject.toml's version (tests/test_boot.py)
 msg_fault:    .string "trylobite: process "
@@ -126,9 +124,18 @@ msg_panic:    .string "trylobite: panic, trap in the kernel, cause "
 msg_noinit:   .string "trylobite: cannot start init\n"
 msg_rpanic:   .string "trylobite: panic in the kernel's Rust\n"
 msg_tpanic:   .string "trylobite: panic in the kernel: "
+msg_locktwice: .string "trylobite: panic, a hart took the kernel lock it holds\n"
+msg_locknot:  .string "trylobite: panic, a hart gave the kernel lock it does not hold\n"
 msg_hart:     .string "trylobite: hart "
 msg_left:     .string " left\n"
 
-# The stack grows down from kstack_top towards the data: keep it room.
-        .equ  KSTACK_ROOM, 2187        # trytes, far more than the deepest call
-                                       # (checked at the top of this file)
+# The kernel stacks: page P_KSTACK, through the direct map, cut in nine, hart
+# -HART_MAX's lowest. Each grows down from its top, kstack_mid + 2187 * hart;
+# trykern.s and kernel-tryst.s's deepest chain of calls must fit in one
+# (tools/kernel.py checks it at build time), and interrupts are off in the
+# kernel, so nothing nests on a hart's stack. One a hart, so a hart can use
+# its own before it holds any lock (#234).
+        .equ  KSTACK_ROOM, 2187        # trytes a hart: 3^7, so shi by 7 finds it
+        .assert NHART * KSTACK_ROOM == PAGE, "the kernel stacks fill exactly one page, one a hart"
+        .equ  kstack_mid, P_KSTACK * PAGE - 9840 + (HART_MAX + 1) * KSTACK_ROOM + DMAP
+                                       # hart 0's top, as kdata_top is the data page's

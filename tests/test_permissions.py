@@ -593,11 +593,13 @@ def test_an_empty_name_is_no_member(shell):
 
 
 def ps_among(shell, uid: int) -> tuple[str, int]:
-    """ps with the jobs of user uid there is memory for, of 12, two
-    processes each, and 100 users added,
-    numbered from 2000: the console, and the steps ps took."""
+    """ps with nine jobs of user uid, two processes each, and 100 users
+    added, numbered from 2000: the console, and the steps ps took. Nine
+    leave ps the memory it needs: ten did until the kernel's stacks took a
+    page (kernel/data.s), and with ten the machine's 243 pages leave ps
+    out of memory."""
     passwd = "".join(f"user{i}:x:{2000 + i}:7::/:/bin/sh\n" for i in range(100))
-    jobs = f"asuser {uid} 7 sleep 9s &\n" * 12 + "sleep 4s\n"
+    jobs = f"asuser {uid} 7 sleep 9s &\n" * 9 + "sleep 4s\n"
     runs = [
         run_image(
             shell,

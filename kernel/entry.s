@@ -14,7 +14,9 @@ kentry:
         li    t0, 0                    # csrw from zero would only read
         csrw  sscratch, t0             # zero while in the kernel (see ktrap)
         call  klock_take               # the other harts wait until init runs
-        la    sp, kstack_top
+        li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
+        shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
+        add   sp, sp, t0
         call  k$page_init              # the free pages (pages.tst)
         call  log_init                 # the log keeps the boot report too
         call  k$boot_report            # what it found, before init runs
@@ -33,7 +35,9 @@ ksecondary:
         li    t0, 0
         csrw  sscratch, t0
         call  klock_take
-        la    sp, kstack_top
+        li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
+        shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
+        add   sp, sp, t0
         call  timer_on
         j     pick
 

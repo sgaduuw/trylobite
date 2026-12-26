@@ -4,8 +4,10 @@
 # page allocator, the console and the rest of kernel data. The kernel is
 # small and short-running, so one lock costs little.
 #
-# The kernel stack is kernel data too: the harts share one, used only by
-# the hart holding the lock. Nothing touches it before klock_take.
+# The lock word says which hart holds it, its tables entry plus one (1 to
+# NHART), or 0 when free, so a hart that takes it twice, or gives it while
+# another holds it, panics rather than deadlocking or letting two run.
+# Each hart has its own kernel stack (kernel/data.s): none is shared.
 
         .compress
 # klock_take: wait until this hart holds the lock. While another hart
@@ -30,14 +32,15 @@ klock_take:
         csrrw t2, sie, t1
         la    t0, klock
         li    t3, 0                    # t3: when it began to wait, 0 if not
+        addi  t4, tp, HART_MAX + 1     # t4: this hart, as the word says it
 1:      lr    t1, (t0)
         beqz  t1, 2f
+        beq   t1, t4, lock_twice       # ours already: waiting would never end
         bnez  t3, 3f
         csrr  t3, time                 # the first time it finds it held
 3:      wrs   zero                     # held: sleep until it is written
         j     1b
-2:      li    t1, 1
-        sc.aq t1, t1, (t0)             # 0: ours
+2:      sc.aq t1, t4, (t0)             # 0: ours
         bnez  t1, 1b
         csrw  sie, t2
         beqz  t3, 4f
@@ -52,9 +55,23 @@ klock_take:
         sw    t4, 0(t2)
 4:      ret
 
-# klock_give: let the lock go. Clobbers t0.
+# klock_give: let the lock go; this hart must hold it. Clobbers t0, t1.
 klock_give:
+        lw    t0, klock
+        addi  t1, tp, HART_MAX + 1
+        bne   t0, t1, lock_not_ours
         la    t0, klock
         amoswap.rl zero, zero, (t0)
         ret
+
+# A take of the lock this hart holds, or a give of one it does not: a
+# kernel bug, so say which and power off, as a panic does (kernel/rt.s).
+lock_twice:
+        la    a0, msg_locktwice
+        j     1f
+lock_not_ours:
+        la    a0, msg_locknot
+1:      call  kputs
+        li    a0, 99
+        j     halt
         .nocompress

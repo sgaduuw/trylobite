@@ -6,7 +6,9 @@
 
 # abort(): a panic in Rust is a kernel panic.
 abort:  la    gp, kgp
-        la    sp, kstack_top
+        li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
+        shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
+        add   sp, sp, t0
         la    a0, msg_rpanic
         call  kputs
         li    a0, 99
@@ -17,7 +19,9 @@ abort:  la    gp, kgp
 # what failed.
 k$tryst_panic:
         la    gp, kgp
-        la    sp, kstack_top
+        li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
+        shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
+        add   sp, sp, t0
         mv    s0, a0
         mv    s1, a1
         la    a0, msg_tpanic
