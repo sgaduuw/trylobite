@@ -2612,21 +2612,24 @@ def test_a_client_killed_while_its_server_copies_ends_after_the_copy():
     # for the client to be held (ST_REPLY), lets the server reach its copy,
     # and kills it. The kill comes back at once; the client, pinned, stays
     # ST_REPLY while the copy goes on into its pages (thread::end leaves it),
-    # and ends, killed, once the copy has unpinned it. The server prints
+    # and ends, killed, once the copy has unpinned it: the server keeps the
+    # call and sleeps, so only the unpin can let it go. The server prints
     # copyout's result and the clock either side of it; init, the kill's
-    # result, the clock and the client's state just after it, and how the
-    # client ended, once both have.
-    server = LONG_SERVER.replace(
-        """        li    a0, SYS_COPYOUT
+    # result, the clock and the client's state just after it, and, once it
+    # has ended the server too, how the client ended.
+    server = (
+        LONG_SERVER.replace(
+            """        li    a0, SYS_COPYOUT
         mv    a1, s1""",
-        """        csrr  s4, time
+            """        csrr  s4, time
         li    a0, SYS_COPYOUT
         mv    a1, s1""",
-    ).replace(
-        """        sys
+        )
+        .replace(
+            """        sys
         call  sputn
 """,
-        """        sys
+            """        sys
         csrr  s5, time
         call  sputn
         mv    a0, s4
@@ -2634,8 +2637,24 @@ def test_a_client_killed_while_its_server_copies_ends_after_the_copy():
         mv    a0, s5
         call  sputn
 """,
+        )
+        .replace(
+            """        li    a0, SYS_REPLY
+        mv    a1, s1
+        li    a2, 0                    # the call's result
+        sys
+""",
+            """        li    a0, SYS_SEND             # it has printed
+        li    a1, 0
+        li    a2, 1
+        sys
+8:      li    a0, SYS_RECEIVE          # it keeps the call
+        sys
+        j     8b
+""",
+        )
     )
-    assert server.count("csrr") == 2
+    assert server.count("csrr") == 2 and "SYS_REPLY" not in server
     init = f"""
         .gp   USER_GP
         {spawn(1, "s1")}
@@ -2670,6 +2689,13 @@ def test_a_client_killed_while_its_server_copies_ends_after_the_copy():
         call  putn
         {wait_for("s2")}
         mv    s3, a0
+        li    a0, SYS_RECV             # the server has printed
+        sys
+        li    a0, SYS_KILL
+        mv    a1, s1
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys
         {wait_for("s1")}
         mv    a0, s3
         call  putn
