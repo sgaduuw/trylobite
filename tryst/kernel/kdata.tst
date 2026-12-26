@@ -376,6 +376,8 @@ pub fn start_times(k: Word, now: Time) {
         globals::hart_waits[k] = 0;
         globals::hart_woke[k] = 0;
         globals::hart_left[k] = 0;
+        globals::hart_seen[k] = 0;
+        globals::hart_dozed[k] = 0;
     }
 }
 
@@ -423,6 +425,33 @@ pub fn hart_woke(k: Word) -> Word {
 pub fn hart_left(k: Word) -> Word {
     // SAFETY: a word of the NHART in kernel/data.s.
     unsafe { globals::hart_left[k] }
+}
+
+// How far a look under the lock counted the hart's stretch of user mode, and
+// of idle (info.tst, user_end and idle_end): ktrap and idle count each at
+// least so far. Under the kernel lock, as resume, idle and the looks are.
+pub fn hart_seen(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { globals::hart_seen[k] }
+}
+
+pub fn set_hart_seen(k: Word, w: Word) {
+    // SAFETY: as hart_seen's.
+    unsafe {
+        globals::hart_seen[k] = w;
+    }
+}
+
+pub fn hart_dozed(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { globals::hart_dozed[k] }
+}
+
+pub fn set_hart_dozed(k: Word, w: Word) {
+    // SAFETY: as hart_dozed's.
+    unsafe {
+        globals::hart_dozed[k] = w;
+    }
 }
 
 // The address of the kernel's version, a 0-ended string.

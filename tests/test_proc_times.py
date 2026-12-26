@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from tests.kernel import ROOT, run
+from tests.kernel import ROOT, build, kernel_with, run, run_image
 from tests.test_files import PUTN, L, said
 
 # The words proc gives about time, in the order init prints them.
@@ -205,9 +205,12 @@ def test_what_runs_without_the_lock_writes_only_when_it_stopped():
     # between its words and fall by a whole stretch (the review of d029d13).
     trap = lock_free("trap.s", "ktrap:")
     woke = lock_free("sched.s", "        wfi\n")
-    assert "PCB_LEFT(s0)" in trap and "hart_left" in trap, trap
+    assert "hart_left" in trap, trap
     assert "hart_woke" not in woke and "0(t6)" in woke, woke  # t6: hart_woke
-    counted = r"\b(PCB_CPU|PCB_RAN|hart_ran|hart_user|hart_idle|hart_waits)\b"
+    counted = (
+        r"\b(PCB_CPU|PCB_RAN|hart_ran|hart_user|hart_idle|hart_waits"
+        r"|hart_seen|hart_dozed)\b"
+    )
     assert not re.search(counted, trap + woke), (trap, woke)
 
 
@@ -356,7 +359,7 @@ def test_a_hart_running_a_process_counts_the_stretch_it_is_in(harts):
 # A server whose client calls it without a pause traps into receive over
 # and over, and often waits there for the lock that init's proc holds. A
 # look in that wait must count its stretch of user mode up to the trap
-# (PCB_LEFT), as the next look does once the stretch is counted: up to
+# (its hart's hart_left), as the next look does once the stretch is counted: up to
 # now, the next look would show less. Init looks at it LOOKS times and
 # prints how many looks had PI_SYS negative, how many PI_CPU fell, the
 # last PI_CPU, how many found it running, and the two process numbers.
@@ -518,14 +521,14 @@ def test_a_harts_times_never_go_back(harts, word):
 
 
 # Past +H27 the clock's low word is negative, so a stretch's end left over
-# from before it began (a fresh record's PCB_LEFT 0, a hart's hart_left
-# from before a long idle) would read as after it, unless resume sets it
+# from before it began (a hart's hart_left from before a long idle,
+# or 0 from its start) would read as after it, unless resume sets it
 # (the review of b4264d8).
 WRAP_LOOKS = 300
 FAR = 10_000_000  # more ticks than the whole run spends running anything
 # Init sleeps until the clock is 3^27 - 3 x 10^12 ticks (high word 1, low
 # word -3 x 10^12): every hart waits, so the machine skips there at once.
-# Then it starts a spinner, whose record claim zeroed (PCB_LEFT 0), and
+# Then it starts a spinner, on a hart whose hart_left is old, and
 # looks at it and at one hart after another (0, 1, -1) LOOKS times. It
 # prints how many looks had PI_SYS < 0, PI_CPU > FAR, HI_USER > FAR, and
 # PI_CPU > 0 with the spinner ST_RUNNING (the looks the test is about:
@@ -609,27 +612,79 @@ def test_a_stretch_begun_past_the_low_words_wrap_counts_from_its_start(harts):
     assert (negative, cpu_far, user_far) == (0, 0, 0), result.console
 
 
-def reader(path: str, fn: str) -> str:
-    """The body of `fn` in tryst/kernel/`path`."""
+# On a machine the readers may hold the lock in the moment between a hart's
+# clock read and its store of what it read, too short to meet here; a pause
+# put there is how a test meets it. Nothing else changes, so a look that
+# falls is the readers' doing (the review of 015ac14).
+PAUSE = "        li    t1, {n}\n9:      addi  t1, t1, -1\n        bnez  t1, 9b\n"
+# ktrap's is paused twice: after its clock read, and between its store and
+# its lock take, where a second look finds the trap's time, earlier than
+# where a first look counted the stretch to.
+KTRAP = (
+    "        csrr  t0, time                 # its stretch of user mode ends now:\n"
+    "        la    t2, hart_left            # the one word written before the\n"
+    "        add   t2, t2, t5               # lock (tests/test_proc_times.py)\n"
+    "        sw    t0, 0(t2)\n"
+)
+WOKE = "        csrr  t5, time                 # it has work from now: re-taking the\n"
+
+
+def slowed(name: str, line: str, n: int) -> str:
+    pause = PAUSE.format(n=n)
+    first, rest = line.split("\n", 1)
+    new = first + "\n" + pause + rest + (pause if rest else "")
+    return str(kernel_with(name, line, new))
+
+
+def slow_run(init: str, kernel: str, harts: int):
+    image = build(init, SERVER, CLIENT, files=True, kernel=kernel)
+    return run_image(image, harts=harts, max_steps=400_000_000)
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_look_never_goes_back_when_ktrap_is_slow_to_store(harts):
+    result = slow_run(LOOK_AT_SERVER, slowed("trap.s", KTRAP, 300), harts)
+    negative, fell, _, running = said(result)[:4]
+    assert running > LOOKS // 10, result.console  # it met the client's calls
+    assert (negative, fell) == (0, 0), result.console
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+@pytest.mark.parametrize(
+    ("word", "name", "line", "n"),
+    [("USER", "trap.s", KTRAP, 300), ("IDLE", "sched.s", WOKE, 3000)],
+    ids=["USER", "IDLE"],
+)
+def test_a_harts_look_never_goes_back_when_its_store_is_slow(
+    harts, word, name, line, n
+):
+    result = slow_run(look_at_harts(word), slowed(name, line, n), harts)
+    fell, total = said(result)[:2]
+    assert total > 0, result.console
+    assert fell == 0, result.console
+
+
+def code(path: str, fn: str) -> str:
+    """The body of `fn` in tryst/kernel/`path`, its comments left out."""
     text = (ROOT / "tryst" / "kernel" / path).read_text()
     begin = text.index(f"fn {fn}(")
-    return text[begin : text.index("\n}\n", begin)]
+    body = text[begin : text.index("\n}\n", begin)]
+    return re.sub(r"//.*", "", body)
 
 
-def test_readers_read_the_clock_first_and_take_no_end_after_it():
-    # A word a hart writes without the lock (hart_left, PCB_LEFT,
-    # hart_woke) can change while a reader holds it. Loaded before the
-    # clock, a trap or wake between the two leaves the reader counting an
-    # ended stretch up to now, and the next reading shows less; loaded
-    # after it and trusted, it counts past HI_TIME. So the clock first,
-    # and the word an end only if no later (review of 412b886: the window
-    # is a few steps, too short to meet in the emulator).
-    info = reader("info.tst", "hartinfo")
-    clock = info.index("Time::now()")
-    for word in ("kdata::hart_left(k)", "kdata::hart_woke(k)"):
-        assert clock < info.index(word), word
-    assert re.search(r"now\.low - left >= 0", info), info
-    assert re.search(r"now\.low - woke >= 0", info), info
-    times = reader("procinfo.tst", "times")
-    assert times.index("Time::now_low()") < times.index("q.get(PCB_LEFT)"), times
-    assert re.search(r"now - left >= 0", times), times
+def test_a_look_takes_no_end_after_its_own_clock():
+    # A hart's csrr after a look's clock and its store before the look's
+    # load would give an end past HI_TIME or PI_TIME. That moment is a few
+    # steps of the look's own, and no pause in kernel/*.s widens it, so
+    # this is read from the source: each end is checked against the clock,
+    # and both looks read the clock before they end a stretch. So is a
+    # look's taking no less than an earlier look's end: a second look
+    # between ktrap's store and its lock take needs it, and the pauses
+    # above did not bring one there (the review of 015ac14 and after).
+    user, idle = code("info.tst", "user_end"), code("info.tst", "idle_end")
+    assert "now - left >= 0" in user and "later(ended, kdata::hart_seen(k))" in user
+    assert "now - woke >= 0" in idle and "later(ended, kdata::hart_dozed(k))" in idle
+    look = code("info.tst", "hartinfo")
+    assert look.index("Time::now()") < look.index("user_end(") < look.index("idle_end(")
+    times = code("procinfo.tst", "times")
+    assert times.index("Time::now_low()") < times.index("user_end("), times

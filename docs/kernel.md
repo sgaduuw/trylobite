@@ -326,11 +326,14 @@ mode or idle still under way counts up to `HI_TIME`, a lock wait only
 once it ends. Each hart writes only its own counters, under the kernel
 lock as `hartinfo` and `proc` read them; before a trapped or woken hart
 holds the lock it only leaves the time it stopped (`hart_left`,
-`PCB_LEFT`, `hart_woke`), and a reading counts the stretch up to that.
-So no reading shows less than an earlier one, but for the moment between
-the hart reading the clock and storing it, and a tool that subtracts two
-readings gets each hart's shares of the time between them; an absent
-hart is `E_NOHART`.
+`hart_woke`). A reading counts an open stretch up to that time, or up to
+its own clock if the time is later or not yet there, and leaves where it
+counted to (`hart_seen`, `hart_dozed`); the hart then counts the stretch
+at least that far. So no reading passes its own `HI_TIME` or shows less
+than an earlier one, and a tool that subtracts two readings gets each
+hart's shares of the time between them; an absent hart is `E_NOHART`.
+A process's stretch under way is its hart's, so `proc` ends it the same
+way.
 
 **The time of day.** `clock` reads the machine's real-time clock
 (detrytus platform.md, The real-time clock): Unix seconds and

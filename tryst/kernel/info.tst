@@ -138,36 +138,50 @@ pub fn hartinfo(p: Proc) -> Word {
     store(b.at(HI_STARTED), started.low);
     store(b.at(HI_STARTEDH), started.high);
     // Counted so far, and the stretch it is in now, if any: a hart adds a
-    // stretch of user mode or of waiting only once it ends. The clock
-    // first, then the words a hart writes without the lock (hart_left,
-    // hart_woke), each taken as the stretch's end only if it is no later
-    // than the clock: one written after it means the stretch was still
-    // open then. So a reading neither passes HI_TIME nor shows less than
-    // an earlier one (tests/test_proc_times.py).
+    // stretch of user mode or of waiting only once it ends.
     let now = Time::now();
     store(b.at(HI_TIME), now.low);
     store(b.at(HI_TIMEH), now.high);
-    // A hart in user mode: up to now, or to when it trapped, if it has
-    // since and waits for the lock to count it (kernel/trap.s).
     let ran = kdata::hart_ran(k);
-    let left = kdata::hart_left(k);
-    let ended = if left - ran > 0 && now.low - left >= 0 { left } else { now.low };
-    store(b.at(HI_USER), kdata::hart_user(k) + since(ran, ended));
-    // An idle hart that woke and now waits for the lock (this hart holds
-    // it) was idle only until its wfi ended: the rest is HI_LOCK's, once
-    // it has the lock.
-    let woke = kdata::hart_woke(k);
-    let until = if woke != 0 && now.low - woke >= 0 { woke } else { now.low };
-    store(b.at(HI_IDLE), kdata::hart_idle(k) + since(kdata::hart_waits(k), until));
+    let user = if ran != 0 { user_end(k, ran, now.low) - ran } else { 0 };
+    store(b.at(HI_USER), kdata::hart_user(k) + user);
+    let waits = kdata::hart_waits(k);
+    let idle = if waits != 0 { idle_end(k, now.low) - waits } else { 0 };
+    store(b.at(HI_IDLE), kdata::hart_idle(k) + idle);
     // A wait for the lock counts once it ends: this hart holds the lock, so
     // only another may be waiting, and its stretch shows at its next call.
     store(b.at(HI_LOCK), kdata::hart_lock(k));
     0
 }
 
-// The ticks from low word `then` to `now`, or 0 if `then` is 0, no time. A
-// stretch may straddle +H27, where the low word wraps, and the subtraction
-// wraps with it.
-fn since(then: Word, now: Word) -> Word {
-    if then == 0 { 0 } else { builtin::max(now - then, 0) }
+// Where a look at `now`, under the lock, ends hart k's stretch of user mode,
+// begun at `ran` (not 0): when it trapped (hart_left), if that is after `ran`
+// and no later than `now`, else `now`, as it may still run. A word written
+// after the look's clock means the stretch was still open then. The look
+// leaves its end in hart_seen and takes no less than the one there, and
+// ktrap counts the stretch at least so far: so no look shows more than its
+// own clock or less than an earlier look (kernel/trap.s, tests/
+// test_proc_times.py). A process's stretch is its hart's while it runs.
+pub fn user_end(k: Word, ran: Word, now: Word) -> Word {
+    let left = kdata::hart_left(k);
+    let ended = if left - ran > 0 && now - left >= 0 { left } else { now };
+    let end = later(ended, kdata::hart_seen(k));
+    kdata::set_hart_seen(k, end);
+    end
+}
+
+// The same for hart k's idle under way: when its wfi ended (hart_woke), if
+// it has and that is no later than `now`, else `now`; kernel/sched.s's idle
+// counts it at least as far as hart_dozed.
+fn idle_end(k: Word, now: Word) -> Word {
+    let woke = kdata::hart_woke(k);
+    let ended = if woke != 0 && now - woke >= 0 { woke } else { now };
+    let end = later(ended, kdata::hart_dozed(k));
+    kdata::set_hart_dozed(k, end);
+    end
+}
+
+// The later of two of the clock's low words, right across the wrap.
+fn later(a: Word, b: Word) -> Word {
+    if b - a > 0 { b } else { a }
 }

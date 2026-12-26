@@ -24,16 +24,23 @@ ktrap:
         lw    tp, PCB_HART(s0)         # tp: this hart's number (see resume)
         addi  t5, tp, HART_MAX         # t5: its entry in the hart tables
         shi   t5, t5, 1                # (klock_take leaves t5 alone)
-        csrr  t0, time                 # its stretch of user mode ends now.
-        sw    t0, PCB_LEFT(s0)         # The only words written before the
-        la    t2, hart_left            # lock: proc and hartinfo, which read
-        add   t2, t2, t5               # under it, count a stretch whose end
-        sw    t0, 0(t2)                # is after its start up to its end
-        call  klock_take               # (tests/test_proc_times.py)
-        lw    t0, PCB_LEFT(s0)         # the ticks it ran since resume, to
-        lw    t2, PCB_RAN(s0)          # the process and the hart, at once
-        sub   t0, t0, t2               # under the lock
-        sw    zero, PCB_RAN(s0)
+        csrr  t0, time                 # its stretch of user mode ends now:
+        la    t2, hart_left            # the one word written before the
+        add   t2, t2, t5               # lock (tests/test_proc_times.py)
+        sw    t0, 0(t2)
+        call  klock_take
+        la    t2, hart_left            # The stretch ends at the later of
+        add   t2, t2, t5               # the trap and where a look under
+        lw    t0, 0(t2)                # the lock counted it to (hart_seen,
+        la    t2, hart_seen            # info.tst's user_end): a look in the
+        add   t2, t2, t5               # moment between the csrr and the
+        lw    t1, 0(t2)                # store above counted it up to its
+        sub   t3, t1, t0               # own clock, and no later look may
+        blez  t3, 5f                   # show less
+        mv    t0, t1
+5:      lw    t2, PCB_RAN(s0)          # the ticks it ran since resume, to
+        sub   t0, t0, t2               # the process and the hart, at once
+        sw    zero, PCB_RAN(s0)        # under the lock
         lw    t2, PCB_CPU(s0)
         add   t2, t2, t0
         sw    t2, PCB_CPU(s0)
@@ -122,12 +129,14 @@ resume:
         la    t2, hart_ran             # (ktrap counts it; proc reads it):
         add   t1, t1, t2               # here, not before retry, which runs
         csrr  t0, time                 # its call again in the kernel and
-        sw    t0, 0(t1)                # may block it there. PCB_LEFT and
-        sw    t0, PCB_RAN(s0)          # hart_left start where it does: open
-        sw    t0, PCB_LEFT(s0)         # until ktrap leaves a later time. A
+        sw    t0, 0(t1)                # may block it there. hart_left and
+        sw    t0, PCB_RAN(s0)          # hart_seen start where it does: a
         li    t2, hart_left - hart_ran # time left over would read as after
-        add   t1, t1, t2               # it once the low word wrapped
-        sw    t0, 0(t1)                # (tests/test_proc_times.py)
+        add   t2, t1, t2               # it once the low word wrapped
+        sw    t0, 0(t2)                # (tests/test_proc_times.py)
+        li    t2, hart_seen - hart_ran
+        add   t2, t1, t2
+        sw    t0, 0(t2)
         lw    t0, PCB_PC(s0)
         csrw  stpc, t0
         li    t0, -1                   # PR = -1: tret returns to user mode

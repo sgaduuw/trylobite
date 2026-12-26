@@ -85,11 +85,18 @@ state_word: .word PCB_TOTHER           # ST_LOADING
             .word PCB_TRUN             # ST_RUNNING
 hart_left:  .words NHART               # when it last trapped from user mode
                                        # (ktrap; hart_ran at resume, later once
-                                       # the stretch ended)
+                                       # the stretch ended): of the process's
+                                       # stretch too, while hart_ran is not 0
+hart_seen:  .words NHART               # how far a look counted that stretch
+                                       # (info.tst, user_end); ktrap counts it
+                                       # at least so far
 hart_waits: .words NHART               # the time it began to wait for work, 0
                                        # while not idle (kernel/sched.s)
 hart_woke:  .words NHART               # the time its wfi ended, 0 until then:
                                        # its idle ends there (hartinfo)
+hart_dozed: .words NHART               # how far a look counted its idle
+                                       # (info.tst, idle_end); idle counts it
+                                       # at least so far
 booted:     .word 0                    # the real-time clock at boot, Unix seconds
 load_avg:   .words 3                   # load averages, LOAD_ONE a process (sched.tst)
 next_load:  .word 0                    # when the next sample is due, low word

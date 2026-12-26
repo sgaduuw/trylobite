@@ -7,13 +7,14 @@ use layout::ALARM_SIGNAL;
 use layout::E_FAULT;
 use layout::E_INVAL;
 use layout::E_NOPROC;
+use layout::HART_MAX;
 use layout::PAGES_PER_PROCESS;
 use layout::PCB_A0;
 use layout::PCB_A1;
 use layout::PCB_A2;
 use layout::PCB_A3;
 use layout::PCB_CPU;
-use layout::PCB_LEFT;
+use layout::PCB_HART;
 use layout::PCB_MAPPED;
 use layout::PCB_NAME;
 use layout::PCB_PARENT;
@@ -52,6 +53,7 @@ use layout::ST_EXITED;
 use layout::ST_SLEEP;
 use layout::ST_STOPPED;
 use layout::ST_ZOMBIE;
+use info::user_end;
 use mem::Span;
 use mem::page_left;
 use mem::record;
@@ -108,16 +110,12 @@ pub fn info(p: Proc) -> Word {
 // info may show for a halted process: that is where enter will add it.
 fn times(q: Proc, b: Span) {
     // ktrap counts a stretch of user mode under the lock, as this reads, so
-    // PCB_CPU and PCB_RAN agree. A stretch under way counts up to now, or to
-    // PCB_LEFT if that is after it began: it has trapped and waits for the
-    // lock (kernel/trap.s). The clock first, and PCB_LEFT the end only if it
-    // is no later: one written after it means the stretch was open then, so
-    // PI_CPU neither passes PI_TIME nor falls below an earlier reading.
+    // PCB_CPU and PCB_RAN agree. One under way is its hart's, and ends where
+    // hartinfo would end it (info.tst, user_end).
     let now = Time::now_low();
     let ran = q.get(PCB_RAN); // not 0 from resume until ktrap counts it
-    let left = q.get(PCB_LEFT);
-    let ended = if left - ran > 0 && now - left >= 0 { left } else { now };
-    let cpu = q.get(PCB_CPU) + if ran != 0 { ended - ran } else { 0 };
+    let open = if ran != 0 { user_end(q.get(PCB_HART) + HART_MAX, ran, now) - ran } else { 0 };
+    let cpu = q.get(PCB_CPU) + open;
     store(b.at(PI_TIME), now);
     store(b.at(PI_CPU), cpu);
     store(b.at(PI_SYS), so_far(q, PCB_TRUN, now) - cpu);
