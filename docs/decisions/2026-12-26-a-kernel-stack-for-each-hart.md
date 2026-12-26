@@ -37,6 +37,15 @@ holds it, is a panic that says which, rather than a hart asleep forever
 or two harts in the kernel. It costs a compare at each take and give, in
 every build: the kernel's assembly has no debug switch.
 
+**What it costs.** At one hart, `make benchmark` takes 0.22% more steps
+(77,538,700 on main, 77,707,191 here): the holder checks and the two
+instructions more at each entry. httpbench on coruscant (2026-12-26, seed
+340, 7 rounds) shows no change at 1, 3 or 6 harts beyond the passes'
+spread, about 1%. A first pass had the branch 2% low at 3 harts; three
+more, alternating with main and with a build without the give's check,
+put it in the host's noise, which the control build of each pass moved
+with.
+
 **Left for later steps:** the lock routine taking a lock's address, lock
 ranks and the order check, and counting each lock's waits come with the
 second lock (B1), when there is an order to check; the hold probe's
