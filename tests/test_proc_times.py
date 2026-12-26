@@ -752,3 +752,130 @@ def test_a_look_takes_no_end_after_its_own_clock():
     assert look.index("Time::now()") < look.index("user_end(") < look.index("idle_end(")
     times = code("procinfo.tst", "times")
     assert times.index("Time::now_low()") < times.index("user_end("), times
+
+
+# Init and its two children call at once, as HARTS_BUSY's do; then init
+# prints PI_LOCK and PI_SYS of itself and each child, and HI_LOCK of
+# harts 0, 1 and -1, those present.
+LOCKS_BUSY = f"""
+        .gp   USER_GP
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        li    s1, {SPIN // 10}
+1:      li    a0, SYS_GETPID
+        sys
+        addi  s1, s1, -1
+        bnez  s1, 1b
+        li    s1, 0                    # processes 0, 1 and 2
+2:      li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, pinfo
+        sys
+        lw    a0, pinfo + PI_LOCK
+        call  putn
+        lw    a0, pinfo + PI_SYS
+        call  putn
+        addi  s1, s1, 1
+        li    t0, 3
+        bne   s1, t0, 2b
+        li    s2, 0                    # harts 0, 1, -1
+3:      li    a0, SYS_HARTINFO
+        mv    a1, s2
+        la    a2, hinfo
+        sys
+        bnez  a0, 5f                   # E_NOHART: no more
+        lw    a0, hinfo + HI_LOCK
+        call  putn
+        li    t0, 1
+        beq   s2, t0, 4f
+        li    t0, -1
+        beq   s2, t0, 5f
+        li    s2, 1
+        j     3b
+4:      li    s2, -1
+        j     3b
+5:      li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+        .align 1
+pinfo:  .words PROCINFO / 3
+hinfo:  .words HARTINFO / 3
+{PUTN}
+"""
+
+
+def test_each_process_counts_its_own_waits_for_the_lock(harts):
+    result = run(LOCKS_BUSY, CALLS_FOREVER, CALLS_FOREVER, harts=harts)
+    n = said(result)
+    procs = [tuple(n[i : i + 2]) for i in range(0, 6, 2)]  # (lock, sys)
+    harts_lock = n[6:]
+    assert len(harts_lock) == harts, result.console
+    # A wait for the lock is kernel time: part of PI_SYS, never more.
+    for lock, sys_ in procs:
+        assert 0 <= lock <= sys_, procs
+    if harts == 1:
+        assert all(lock == 0 for lock, _ in procs), procs  # nobody to wait for
+    else:
+        # Three callers on three harts each wait for the others' calls.
+        assert all(lock > 0 for lock, _ in procs), procs
+    # The processes' waits are some of the harts': a hart also waits for
+    # the lock with no process (idle, a hart starting).
+    assert sum(lock for lock, _ in procs) <= sum(harts_lock), (procs, harts_lock)
+
+
+# Init looks at a client that calls a server for ever LOOKS times: it
+# prints how many looks had PI_LOCK fall, how many had it above PI_SYS,
+# and the last PI_LOCK.
+LOOK_AT_LOCK = f"""
+        .gp   USER_GP
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        li    a0, SYS_SPAWN            # the client
+        li    a1, 2
+        sys
+        mv    s1, a0
+        li    s2, {LOOKS}
+        li    s3, 0                    # the last PI_LOCK
+        li    s4, 0                    # looks where it fell
+        li    s5, 0                    # looks with it above PI_SYS
+1:      li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_LOCK
+        bge   t0, s3, 2f
+        addi  s4, s4, 1
+2:      mv    s3, t0
+        lw    t1, pinfo + PI_SYS
+        bge   t1, t0, 3f
+        addi  s5, s5, 1
+3:      addi  s2, s2, -1
+        bnez  s2, 1b
+        mv    a0, s4
+        call  putn
+        mv    a0, s5
+        call  putn
+        mv    a0, s3
+        call  putn
+        li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+        .align 1
+pinfo:  .words PROCINFO / 3
+{PUTN}
+"""
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_process_lock_waits_never_go_back_or_past_its_kernel_time(harts):
+    result = run(
+        LOOK_AT_LOCK, SERVER, CLIENT, harts=harts, files=True, max_steps=400_000_000
+    )
+    fell, above, last = said(result)[:3]
+    assert last > 0, result.console  # it did wait, so the looks saw waits end
+    assert (fell, above) == (0, 0), result.console

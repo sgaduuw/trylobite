@@ -21,7 +21,9 @@
 #
 # A take that finds the lock free reads no clock. One that has to wait adds
 # the ticks it waited to this hart's hart_lock (hartinfo's HI_LOCK), once
-# it holds the lock, so the word is only written under it. tp must be the
+# it holds the lock, so the word is only written under it, and leaves them
+# in t1 for ktrap to add to the process it waited for (PCB_TLOCK): 0 if it
+# did not wait, as the sc that took the lock left it. tp must be the
 # hart's number, as it is at every call. Clobbers t0..t4.
 klock_take:
         li    t1, 0                    # csrw from zero would only read

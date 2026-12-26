@@ -29,6 +29,9 @@ ktrap:
         add   t2, t2, t5               # lock (tests/test_proc_times.py)
         sw    t0, 0(t2)
         call  klock_take
+        lw    t2, PCB_TLOCK(s0)        # the process waited for the lock for
+        add   t2, t2, t1               # t1 ticks (0 if not), of its kernel
+        sw    t2, PCB_TLOCK(s0)        # time, counted under the lock
         la    t2, hart_left            # The stretch ends at the later of
         add   t2, t2, t5               # the trap and where a look under
         lw    t0, 0(t2)                # the lock counted it to (hart_seen,

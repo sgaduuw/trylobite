@@ -26,6 +26,7 @@ use layout::PCB_SIGMASK;
 use layout::PCB_SINCE;
 use layout::PCB_TCALL;
 use layout::PCB_TFUTEX;
+use layout::PCB_TLOCK;
 use layout::PCB_TIDLE;
 use layout::PCB_TOTHER;
 use layout::PCB_TREADY;
@@ -34,6 +35,7 @@ use layout::PI_CALL;
 use layout::PI_CPU;
 use layout::PI_FUTEX;
 use layout::PI_IDLE;
+use layout::PI_LOCK;
 use layout::PI_NAME;
 use layout::PI_OTHER;
 use layout::PI_PAGES;
@@ -124,6 +126,9 @@ fn times(q: Proc, b: Span) {
     store(b.at(PI_CALL), so_far(q, PCB_TCALL, now));
     store(b.at(PI_FUTEX), so_far(q, PCB_TFUTEX, now));
     store(b.at(PI_OTHER), so_far(q, PCB_TOTHER, now));
+    // A wait ktrap is in now is not here yet: it counts as kernel time
+    // until it ends, so neither word can show less than it did.
+    store(b.at(PI_LOCK), q.get(PCB_TLOCK));
 }
 
 // q's PCB_T word `w`, with the stretch it is in now if that is w's state.

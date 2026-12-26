@@ -429,7 +429,15 @@ exactly. The kernel counts them as it changes a slot's state: every
 change goes through one function (`Proc::enter`, proc.tst), which adds
 the ticks since the last to the word of the state it leaves. Each word
 goes past the largest word, +H27, after some 44 days at a microsecond a
-tick, as `PI_CPU` does. A process's name is the
+tick, as `PI_CPU` does. `PI_LOCK` is the part of `PI_SYS` the slot
+waited for the kernel lock. A slot waits for it only as it enters the
+kernel from user mode, and `ktrap` adds each wait once it holds the
+lock (`klock_take` leaves the ticks it waited in `t1`), so a wait under
+way counts as kernel time until it ends and neither word ever shows less
+than it did; kernel work is `PI_SYS` less `PI_LOCK`, which one reading
+may show high by a wait not yet ended. The harts' `HI_LOCK` together are
+at least the slots' `PI_LOCK` together: a hart also waits with no slot,
+after its `wfi` and as it starts. A process's name is the
 last part of the first argument `spawnw` gave it (`/bin/ps` is `ps`), or
 for a program of the kernel image what it gave `name` as it started:
 `init`, `consd`, `diskd`, `fsd`, `piped`, `netd`, `ipd`. Init starts
@@ -461,7 +469,8 @@ $ ps
 `ps -o COLUMN,...` names the columns instead, in its order, each headed
 by its name in capitals: `pid`, `ppid`, `user`, `state`, `pages`,
 `time` and `name` are those above, and `sys`, `ready`, `idle`, `call`,
-`futex` and `other` are the `PI_` state times. With `time` they are a
+`futex` and `other` are the `PI_` state times, and `lock` is
+`PI_LOCK`, a part of `sys`. With `time` the first six are a
 process's every tick, so between two runs each process that lived
 through both gains the same number of ticks, and the columns say where
 they went (three harts, a `spin &` running; a thread is a row of its
