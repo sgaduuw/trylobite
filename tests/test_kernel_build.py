@@ -30,8 +30,7 @@ def test_a_panic_in_the_kernels_tryst_halts_and_says_why(tmp_path):
             ROOT / name, image / name, ignore=shutil.ignore_patterns("target")
         )
     shutil.copy(ROOT / "shell.s", image / "shell.s")
-    layout = {"layout": kernel.LAYOUT}
-    section = build.section(kernel.TRYST, "k$", layout, root=source)
+    section = kernel.tryst_section(root=source)
     (image / "kernel" / "kernel-tryst.s").write_text(section)
     done = assemble(image)
     assert done.returncode == 0, done.stderr

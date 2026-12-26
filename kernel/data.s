@@ -110,7 +110,8 @@ lock_owed:  .words NHART               # ticks it waited for locks, not yet in
                                        # hart_lock (lfold)
 con_n:      .words NHART               # trytes in its line, con_buf's
 con_save:   .words 9 * NHART           # kout's registers while it flushes
-con_buf:    .zero CON_LINE * NHART     # each hart's line, until a newline
+con_buf:    .words CON_LINE * NHART    # each hart's line, until a newline: code
+                                       # points, which a tryte may not hold
 load_avg:   .words 3                   # load averages, LOAD_ONE a process (sched.tst)
 next_load:  .word 0                    # when the next sample is due, low word
 next_loadh: .word 0                    # and high

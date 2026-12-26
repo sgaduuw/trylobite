@@ -4,7 +4,8 @@
 # reads the kernel's message buffer. Each helper clobbers only a0 and
 # t0..t5.
 #
-# Each hart gathers what it prints in a line of its own (con_buf), and puts
+# Each hart gathers what it prints in a line of its own (con_buf, a word
+# a code point), and puts
 # the line on the console and in the log under C when it ends: at a
 # newline, when CON_LINE trytes fill it, and where the kernel is about to
 # leave this hart's pass through it (kflush: resume, idle, hart_leave). So
@@ -25,11 +26,12 @@ kout:
         lw    t2, 0(t3)
         addi  t2, t2, 1
         sw    t2, 0(t3)
-        shi   t5, t5, 5                # its line, CON_LINE a hart
-        la    t3, con_buf - 1
+        shi   t5, t5, 5                # its line, CON_LINE words a hart:
+        add   t5, t5, t2               # word count - 1 of it
+        shi   t5, t5, 1
+        la    t3, con_buf - 3
         add   t5, t5, t3
-        add   t5, t5, t2
-        st    t0, 0(t5)
+        sw    t0, 0(t5)
         li    t3, '\n'
         beq   t0, t3, 1f
         li    t3, CON_LINE
@@ -88,12 +90,13 @@ kdrain:
         add   t2, t2, t3
         lw    t1, 0(t2)
         sw    zero, 0(t2)
-        shi   t4, t4, 5
+        shi   t4, t4, 6                # CON_LINE words a hart
         la    t3, con_buf
-        add   t4, t4, t3               # t4: its first tryte
+        add   t4, t4, t3               # t4: its first word
+        shi   t1, t1, 1
         add   t1, t1, t4               # t1: just past its last
 1:      bge   t4, t1, 3f
-        lt    t0, 0(t4)
+        lw    t0, 0(t4)
         li    t2, V_CONSOLE
         sw    t0, 0(t2)
         lw    t2, log_base
@@ -104,8 +107,8 @@ kdrain:
         li    a2, LOG_SIZE
         rem   t3, t3, a2               # log_pos is never negative
         add   t2, t2, t3
-        st    t0, 0(t2)
-2:      addi  t4, t4, 1
+        st    t0, 0(t2)                # the log keeps a tryte, as it did
+2:      addi  t4, t4, 3
         j     1b
 3:      ret
 
@@ -119,15 +122,16 @@ kputs_raw:
         add   t2, t2, t1
         lw    t1, 0(t2)
         sw    zero, 0(t2)
-        shi   t0, t0, 5
+        shi   t0, t0, 6
         la    t2, con_buf
         add   t0, t0, t2
+        shi   t1, t1, 1
         add   t1, t1, t0
         li    t2, V_CONSOLE
 1:      bge   t0, t1, 2f
-        lt    t3, 0(t0)
+        lw    t3, 0(t0)
         sw    t3, 0(t2)
-        addi  t0, t0, 1
+        addi  t0, t0, 3
         j     1b
 2:      lt    t0, 0(a0)
         beqz  t0, 3f

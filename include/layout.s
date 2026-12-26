@@ -194,7 +194,7 @@
         .equ  LOCK_H, 387420489           # 9^9: a hart's time counters
         .equ  LOCK_CLOCK, 3486784401      # 9^10: the time of day's offset
         .equ  LOCK_C, 31381059609         # 9^11: the console and the log
-        .equ  CON_LINE, 243               # each hart's line (kernel/console.s)
+        .equ  CON_LINE, 243               # code points in each hart's line (kernel/console.s)
         .equ  HC_STATE, -12               # -1 absent, 0 stopped, +1 running
         .equ  HC_START_PC, -9
         .equ  HC_START_ARG, -6
