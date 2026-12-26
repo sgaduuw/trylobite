@@ -654,10 +654,14 @@
         .equ  PI_OTHER,  48               # and in any other state (sleep,
                                           # wait, stopped, loading). With PI_CPU
                                           # they are every tick since it began,
-                                          # the state it is in up to PI_TIME
-        .equ  PROCINFO,  51               # trytes proc fills, from PI_STATE - 1
+                                          # the state it is in up to PI_TIME.
+        .equ  PI_LOCK,   51               # Of PI_SYS, the ticks it waited for
+                                          # the kernel lock, each wait once it
+                                          # ended: not one more share of its
+                                          # time, a part of one
+        .equ  PROCINFO,  54               # trytes proc fills, from PI_STATE - 1
         .assert PI_NAME + PROC_NAME <= PI_SIGMASK - 1, "the name runs into PI_SIGMASK"
-        .assert PROCINFO == PI_OTHER + 2 - (PI_STATE - 1), "PROCINFO ends at PI_OTHER"
+        .assert PROCINFO == PI_LOCK + 2 - (PI_STATE - 1), "PROCINFO ends at PI_LOCK"
         .equ  SYS_NAME,  37               # name(string): name the caller after the
                                           # string at a1 (its last part after a /,
                                           # PROC_NAME_MAX code points of it): 0,
@@ -1651,7 +1655,10 @@
         .equ  PCB_TCALL,  PCB_TIDLE + 3   # its call waiting: ST_CALL and ST_REPLY
         .equ  PCB_TFUTEX, PCB_TCALL + 3   # ST_FUTEX and ST_JOIN
         .equ  PCB_TOTHER, PCB_TFUTEX + 3  # every other state
-        .equ  PCB_SIZE,   PCB_TOTHER + 3
+        .equ  PCB_TLOCK,  PCB_TOTHER + 3  # of PCB_TRUN, the ticks it waited for
+                                          # the kernel lock: ktrap adds each wait
+                                          # once it holds the lock (lock.s)
+        .equ  PCB_SIZE,   PCB_TLOCK + 3
         .assert (PCB_RUID - CR_RUID == PCB_EGID - CR_EGID) * (PCB_RUID - CR_RUID == PCB_GROUPS - CR_GROUPS), "getcred copies the record's ids in CR_ order"
         .assert PCB_SIZE % 3 == 0, "PCB_SIZE is not whole words"
         .assert (PCB_NOTES + 1) % 3 == 0, "receive reads PCB_NOTES a word at a time"
