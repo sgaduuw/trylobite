@@ -6,6 +6,7 @@ const CSR_TIME: Word = -8747;
 const CSR_TIMEH: Word = -8744;
 
 extern fn memset(at: Word, c: Word, n: Word) -> Word;
+extern fn kstore_rel(at: Word, w: Word);
 
 // The word at `at`, a word-aligned address in the kernel's own memory.
 pub fn load(at: Word) -> Word {
@@ -20,6 +21,13 @@ pub fn store(at: Word, w: Word) {
     unsafe {
         *(at as *mut Word) = w;
     }
+}
+
+// Store `w` at `at` once every store before it is seen: what a reader that
+// takes no lock finds there, it finds made.
+pub fn store_release(at: Word, w: Word) {
+    // SAFETY: kernel/rt.s's, of a word as load's.
+    unsafe { kstore_rel(at, w) }
 }
 
 // The tryte at `at`, in the kernel's data.

@@ -118,11 +118,12 @@ pub fn image(n: Word) -> Image {
     }
 }
 
-fn lock() {
+// PAGES, for space.tst too: it guards every user page table.
+pub fn lock() {
     lock::take(kdata::pages_lk(), LOCK_PAGES);
 }
 
-fn unlock() {
+pub fn unlock() {
     lock::give(kdata::pages_lk(), LOCK_PAGES);
 }
 

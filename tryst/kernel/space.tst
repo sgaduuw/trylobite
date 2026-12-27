@@ -1,5 +1,15 @@
 // Address spaces: a process's page tables, and the pages it gets as it goes: its
 // stack, block windows and heap (docs/kernel.md, Memory). mem.tst reads them.
+//
+// PAGES guards the tables and PCB_STACK, PCB_HEAP and PCB_MAPPED (design 3.2).
+// A leaf entry goes only from 0 to a page while the process lives, so a reader
+// that takes no lock (mem.tst, lookup) and finds one non-zero has found it for
+// good; put stores it in release order, after the page it maps was cleared, and
+// the reader's use of it as an address is ordered after its load (detrytus
+// isa.md 5.5, rule 7). The other fields are set once, by make, before anything
+// else can see the process. Pages are cleared outside PAGES: threads of one
+// process growing the same part at once each clear a page, and the one whose
+// entry lands second gives its page back.
 
 use layout::BRK_QUERY;
 use layout::CAUSE_DIV_ZERO;
@@ -14,6 +24,7 @@ use layout::E_NOMEM;
 use layout::E_PERM;
 use layout::KLEAF_PTR;
 use layout::LEAF_HALF;
+use layout::LOCK_PAGES;
 use layout::NWIN;
 use layout::PAGE;
 use layout::PCB_A1;
@@ -33,6 +44,8 @@ use layout::USER_FLAGS;
 use layout::USER_LOW;
 use layout::USER_TOP;
 use layout::V_USER;
+use lock;
+use kdata;
 use mem::page_at;
 use mem::user_at;
 use pages;
@@ -41,6 +54,7 @@ use signal;
 use wait;
 use word::load;
 use word::store;
+use word::store_release;
 
 // Physical page `page` as a page table entry holds it, with `flags`, and the
 // page an entry of a process's own holds.
@@ -59,10 +73,47 @@ fn leaf(own: Proc, e: Word) -> Word {
     page_at(own.get(PCB_LEAFPG)) + 3 * e
 }
 
-// Map `page` at leaf entry `e` of process `own`.
+// Store `entry` at leaf entry `e` of process `own`, under PAGES, unless one is
+// there already: true if it was stored.
+fn put(own: Proc, e: Word, entry: Word) -> bool {
+    debug_assert(lock::held(kdata::pages_lk()));
+    let at = leaf(own, e);
+    if load(at) != 0 {
+        return false; // another thread's, first
+    }
+    store_release(at, entry);
+    true
+}
+
+// Map `page`, which the caller took, at leaf entry `e` of process `own`, or give
+// it back if another of its threads mapped one there first.
 fn map(own: Proc, e: Word, page: Word) {
-    store(leaf(own, e), entry_of(page, USER_FLAGS));
-    own.set(PCB_MAPPED, own.get(PCB_MAPPED) + 1);
+    pages::lock();
+    let mapped = put(own, e, entry_of(page, USER_FLAGS));
+    if mapped {
+        own.set(PCB_MAPPED, own.get(PCB_MAPPED) + 1);
+    }
+    pages::unlock();
+    if !mapped {
+        pages::free(page);
+    }
+}
+
+// Map a device's registers, `entry`, at leaf entry `e` of driver `own`, which
+// has none there (devices.tst, drive).
+pub fn map_device(own: Proc, e: Word, entry: Word) {
+    pages::lock();
+    let mapped = put(own, e, entry);
+    pages::unlock();
+    debug_assert(mapped);
+}
+
+// Raise field `f` of process `own` to `n`, under PAGES: another of its threads
+// may have raised it further. Every entry below `n` is mapped.
+fn raise(own: Proc, f: Word, n: Word) {
+    pages::lock();
+    own.set(f, builtin::max(own.get(f), n));
+    pages::unlock();
 }
 
 // The tables of new process `s`, and its image's pages, `above` of them past its
@@ -143,7 +194,7 @@ pub fn stack_to(own: Proc, need: Word) {
     for k in own.get(PCB_STACK) + 1..need + 1 {
         map(own, -k, pages::alloc());
     }
-    own.set(PCB_STACK, need);
+    raise(own, PCB_STACK, need);
 }
 
 // Thread `p` faulted at `a`: true if it goes on. A load or store into a page of
@@ -213,7 +264,7 @@ pub fn brk(p: Proc) -> Word {
     for k in have..need {
         map(own, base + k, pages::alloc());
     }
-    own.set(PCB_HEAP, need);
+    raise(own, PCB_HEAP, need);
     start + need * PAGE
 }
 
