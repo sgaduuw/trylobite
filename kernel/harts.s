@@ -7,7 +7,14 @@
 # it ran is back in the table, so hand that to a waiting hart, let the
 # lock go and stop. Does not return.
 hart_leave:
-        sw    zero, 0(t0)
+        mv    s1, t0                   # it does not return: s1 is free
+        la    t0, sched_lk             # leaving is SCHED's (sched.tst)
+        li    t1, LOCK_SCHED
+        call  ltake
+        sw    zero, 0(s1)
+        la    t0, sched_lk
+        li    t1, LOCK_SCHED
+        call  lgive
         la    a0, msg_hart
         call  kputs
         mv    a0, tp

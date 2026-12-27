@@ -1,4 +1,4 @@
-# Round-robin scheduling, under the kernel lock.
+# Round-robin scheduling, under the kernel lock and SCHED (sched.tst).
 
 # schedule: s0, preempted or yielding, can run again after those ready
 # (sched.tst), and this hart picks. Who comes here says so: one that slept
@@ -43,7 +43,8 @@ pick:
         j     halt
 
 # idle: offer this hart for work (wake_one rings its doorbell), let the
-# lock go and wait. The doorbell stays rung while a word waits in this
+# lock go and wait. It comes holding the SCHED that k$pick found the queue
+# empty in, and puts itself on the list in that hold (design 5.1). The doorbell stays rung while a word waits in this
 # hart's mailbox, so a wake-up sent between giving the lock and the wfi
 # is not lost. Only the doorbell is enabled meanwhile: a pending timer
 # would end every wait at once.
@@ -69,6 +70,9 @@ idle:
         csrw  stimecmph, t1
         addi  t0, t0, IE_TIMER
 2:      csrw  sie, t0
+        la    t0, sched_lk             # pick's hold ends with the insert
+        li    t1, LOCK_SCHED           # and the timer's time
+        call  lgive
         call  kflush                   # what this pass printed
         addi  t5, tp, HART_MAX         # t5: its entry in the tables of
         shi   t5, t5, 1                # what harts do with their time
@@ -111,13 +115,18 @@ idle:
         add   t2, t2, t0
         sw    t2, 0(t1)
         call  hclose
+        la    t0, sched_lk             # off the list, under SCHED, before
+        li    t1, LOCK_SCHED           # the hot-plug and device work (5.4)
+        call  ltake
         lw    t0, 0(s1)                # in case nobody woke it on purpose
         beqz  t0, 4f
         sw    zero, 0(s1)
         lw    t0, nidle
         addi  t0, t0, -1
         sw    t0, nidle
-4:
+4:      la    t0, sched_lk
+        li    t1, LOCK_SCHED
+        call  lgive
         li    t0, V_HART
 1:      lw    t1, HC_RECEIVE(t0)       # empty the mailbox: no wake-up can
         bgez  t1, 1b                   # arrive now, with the entry cleared

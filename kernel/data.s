@@ -30,6 +30,9 @@ clock_us:   .word 0                    # clock: seconds, then 0..999,999 µs (SY
 copy_hold: .word 0                     # kernel/lock.s, kunlock: 0 but in tests
 klock:  .word 0                        # the kernel lock, K: 0 while free, else the
                                        # hart holding it, from 1 (kernel/lock.s)
+sched_lk:   .word 0                    # SCHED: the run queue, the sleepers' list,
+                                       # sleepers and next_wake, the load averages,
+                                       # idle_harts, nidle and leaving
 pages_lk:   .word 0                    # PAGES: free_head, free_count, fresh_page
 clock_lk:   .word 0                    # CLOCK: clock_secs, clock_us, booted
 con_lk:     .word 0                    # C: the console, log_pos and the log page

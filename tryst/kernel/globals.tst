@@ -35,6 +35,7 @@ pub extern static seen_at: Word;
 pub extern static log_base: Word;
 pub extern static log_pos: Word;
 pub extern static booted: Word;
+pub extern static sched_lk: Word;
 pub extern static pages_lk: Word;
 pub extern static clock_lk: Word;
 pub extern static con_lk: Word;

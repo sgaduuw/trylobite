@@ -337,6 +337,15 @@ needs `PROC` (`down::idle`, `sched.tst`), which ranks before `SCHED`:
 the hart gives `SCHED`, takes `PROC` then `SCHED`, and decides again
 before it acts.
 
+A hart that leaves needs one more ring (REASONED, found planning B3). Hart
+A answers "wait" because hart B is awake. B is awake only to leave
+(`ask_to_leave` rang it): it runs nothing and the queue stays empty.
+`hart_leave` rings only while something is queued, so A is never rung, and
+a machine that should power off idles instead. `hart_leave` must ring an
+idle hart whatever the queue holds, so that hart decides again. It lands
+with the rule, in C2: under `K`, `stuck`'s table walk stands in for the
+rule, since a hart awake on another runs a record `ST_RUNNING`.
+
 ### 5.5 Time counters (3.4.6)
 
 **Changed in B1, 2026-12-27.** `H[h]` began as a lock and is now a
@@ -590,6 +599,12 @@ speedup is expected from these PRs; their cost is measured (section 9).
   docs/decisions/2026-12-27-page-tables-under-pages.md.
 - **B3. The scheduler:** `SCHED`, the sleepers included; `pick`'s pop-then-lock;
   `wake_sleepers`' collect-then-act; `stuck` (5.4); `idle`'s list.
+  Landed 2026-12-27. `pick` returns holding `SCHED` when the queue is empty,
+  and `idle` gives it after its insert. `wake_sleepers` collects one due
+  sleeper at a time and scans again after acting, so it needs no room for
+  what it collects. `wake_one` keeps its unlocked first look. `stuck` runs in
+  the hold but keeps its table walk: the idle-list rule moves to C2. See
+  docs/decisions/2026-12-27-the-scheduler-lock.md.
 - **B4. Records:** `P[x]` at all 43 state changes and every field of
   3.3 it owns, `try`-or-restart in `receive`, burial's gone mark.
 - **B5. Descriptors, futexes, names, devices:** `D[x]`, `F[x]`,
@@ -616,7 +631,9 @@ so each speedup and each new concurrency is measured and tested alone:
 
 - **C1.** `call`, `receive`, `reply`, `read`, `write`, `iocall`, the
   copies' locked parts.
-- **C2.** The timer, `pick`, `requeue`, `idle`.
+- **C2.** The timer, `pick`, `requeue`, `idle`. With them, `stuck`'s
+  idle-list rule (5.4) and `hart_leave`'s ring, and `resume`'s read of
+  `next_wake` high, low, high (3.1), which `K` makes needless until then.
 - **C3.** futex, `send`, `recv`, `notify`, device interrupts.
 - **C4.** Everything else, and `K` itself deleted: `ktrap` and `resume`
   take no global lock, the other harts wait for init on a boot word
