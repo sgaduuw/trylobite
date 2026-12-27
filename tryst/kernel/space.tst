@@ -202,10 +202,10 @@ pub fn stack_to(own: Proc, have: Word, need: Word) {
     raise(own, PCB_STACK, need);
 }
 
-// Thread `p` faulted at `a`: true if it goes on. A load or store into a page of
-// the stack's reach it does not have yet maps the pages down to there, and a
-// division by zero the thread catches runs its SIGFPE handler. Anything else ends
-// the process.
+// Thread `p` faulted at `a`: true if it goes on. A load or store fault on a page
+// it has is spurious and goes on; one into a page of the stack's reach it does
+// not have yet maps the pages down to there; and a division by zero the thread
+// catches runs its SIGFPE handler. Anything else ends the process.
 pub fn fault(p: Proc, cause: Word, a: Word) -> bool {
     if cause == CAUSE_DIV_ZERO {
         return signal::fault(p);
@@ -214,8 +214,33 @@ pub fn fault(p: Proc, cause: Word, a: Word) -> bool {
         return false;
     }
     let own = p.space();
+    if mapped(own, a) {
+        return true; // spurious: the access walks again
+    }
     let need = stack_pages(a);
     need > own.get(PCB_STACK) && grow_stack(own, need)
+}
+
+// Whether user address `a` of process `own` has a leaf entry. A page fault on
+// one is spurious: a thread, this one or another, made it valid after this
+// hart's walk missed it, which a walk may do finitely often (detrytus isa.md
+// 9.7, since 0.19). Every user leaf entry lets user code load and store
+// (USER_FLAGS, devices.tst's FLAGS), so no load or store fault on one is real.
+// A fetch fault is not retried: code fetched from a page mapped since needs
+// fence.i anyway, and no program runs any.
+fn mapped(own: Proc, a: Word) -> bool {
+    let e = leaf_of(a);
+    e != NO_LEAF && load(leaf(own, e)) != 0
+}
+
+// No leaf entry: what leaf_of answers outside USER_LOW..USER_TOP.
+pub const NO_LEAF: Word = LEAF_HALF + 1;
+
+// The leaf entry of user address `a`, or NO_LEAF: the one decode for mapped and
+// mem::lookup, which each decide what an entry they find is worth.
+pub fn leaf_of(a: Word) -> Word {
+    let above = a - USER_LOW;
+    if above < 0 || above >= USER_TOP - USER_LOW { NO_LEAF } else { above / PAGE - LEAF_HALF }
 }
 
 // Window `w`'s page in process `own`, 0 for none, or no such window: `w` is any

@@ -74,7 +74,9 @@ arguments, just under `V_USER`, down through the lower half of its
 page and on into the pages below, which the kernel maps as the stack
 reaches them: a page fault there (`space::fault`), or a kernel copy into
 it, maps every page from the lowest it has down to that one
-(`PCB_STACK`). The stack may grow down to `STACK_LEAF`, one unmapped
+(`PCB_STACK`). A load or store fault on a page the process has is a
+walk that missed a new entry (detrytus isa.md 9.7) and simply goes on.
+The stack may grow down to `STACK_LEAF`, one unmapped
 page above the block windows and device pages, some 3,260 pages; a
 page past that, or no RAM for it, ends the process with the fault, as
 before. A program
