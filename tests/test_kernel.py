@@ -664,8 +664,27 @@ def test_a_counters_window_misused_panics(steps):
     )
 
 
+@pytest.mark.parametrize("name", ["ltake", "lgive", "hopen", "hclose", "lfold"])
+def test_a_checked_routines_name_is_the_entry_its_build_wants(name):
+    # kernel/checks.s: with checks a call reaches the entry that checks,
+    # without them the one past the checks, which is what makes them free
+    # there. A swapped choice would be correct, only slower, so nothing
+    # else would see it (the review of 9321de8).
+    image = build(DONE)
+    entry = f"{name}_c" if CHECKED else f"{name}_f"
+    assert image.symbols[name] == image.labels[entry], name
+
+
 # The largest word less one: closed (low trit 0), two windows from the wrap.
 NEAR_WRAP = (3**27 - 1) // 2 - 1
+SEED_NEAR_WRAP = asm(
+    f"li    t0, {NEAR_WRAP}",
+    "addi  t2, tp, HART_MAX",
+    "shi   t2, t2, 1",
+    "la    t1, hart_seq",
+    "add   t1, t1, t2",
+    "sw    t0, 0(t1)",
+)
 
 
 @pytest.mark.skipif(not CHECKED, reason="the window checks are in builds with checks")
@@ -673,14 +692,7 @@ def test_a_counters_window_count_survives_the_words_wrap():
     # Every window changes the count, so it wraps in time: the class that
     # says closed or open has to be the same on both sides of the wrap, or
     # a reader waits forever on a closed window (the review of a98b1a4).
-    steps = asm(
-        f"li    t0, {NEAR_WRAP}",
-        "addi  t2, tp, HART_MAX",
-        "shi   t2, t2, 1",
-        "la    t1, hart_seq",
-        "add   t1, t1, t2",
-        "sw    t0, 0(t1)",
-    )
+    steps = SEED_NEAR_WRAP
     kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
     r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
     assert r.exit_code == 0, r.console
@@ -690,15 +702,7 @@ def test_a_counters_window_count_survives_the_words_wrap():
 def test_a_reader_passes_a_closed_count_past_the_words_wrap():
     # A window from NEAR_WRAP wraps the count to 1 - M, closed and negative:
     # a reader that tested a sign, not the low trit, would spin forever.
-    seed = asm(
-        f"li    t0, {NEAR_WRAP}",
-        "addi  t2, tp, HART_MAX",
-        "shi   t2, t2, 1",
-        "la    t1, hart_seq",
-        "add   t1, t1, t2",
-        "sw    t0, 0(t1)",
-    )
-    steps = seed + ENTRY + asm("call  hopen", "call  hclose") + READ_OWN
+    steps = SEED_NEAR_WRAP + ENTRY + asm("call  hopen", "call  hclose") + READ_OWN
     kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
     r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
     assert r.exit_code == 0, r.console

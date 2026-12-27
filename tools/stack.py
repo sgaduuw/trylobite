@@ -46,7 +46,10 @@ NEW_STACK = (
 # Any label, a numbered one too, which a branch can reach mid-sequence.
 ANY_LABEL = re.compile(r"^\s*[\w.$]+\s*:")
 # The instructions after which the next label is not fallen into.
-LEAVES = re.compile(r"\s*(?:ret|j|jr|tail|sret)\b")
+LEAVES = re.compile(r"\s*(?:ret|j|jr|tail|sret)\b|\s*jalr\s+zero,")
+# A name for a value: kernel/checks.s names each checked routine by one of
+# its two entries, so a call by the name goes to the labels the value names.
+EQU = re.compile(r"\s*\.(?:equ|set)\s+([\w$.]+)\s*,(.*)")
 # A conditional branch (not band, bor and the other binary ops), its operands.
 BRANCH = re.compile(r"\s*(?:c\.)?b(?:eq|ne|lt|ge|le|gt)z?(?:\.\w+)?\s+(.*)$")
 # The three-way branch a match on a Trit writes: its last two are labels.
@@ -236,6 +239,9 @@ def read_assembly(texts: list[str]) -> tuple[dict[str, set[str]], dict[str, str]
     odd: dict[str, str] = {}
     current, last, run = "", "j", 0  # run: lines of NEW_STACK seen in a row
     for line in "\n".join(texts).splitlines():
+        if m := EQU.match(line.split("#")[0]):
+            goes.setdefault(m[1], set()).update(NAME.findall(m[2]))
+            continue
         if ANY_LABEL.match(line):
             run = 0
         if m := LABEL.match(line):
@@ -273,6 +279,7 @@ def check_assembly(text: str, asm: Iterable[Path], compiled: set[str]) -> None:
     texts = [p.read_text() for p in asm]
     goes, odd = read_assembly(texts)
     frames = {f: n for t in texts for f, n in functions(t)[0].items()}
+    frames |= {f: 0 for f in goes.keys() - frames.keys()}  # an .equ's name
     calls = {f: to & {*goes, *compiled} for f, to in goes.items()}
     calls |= {f: set() for f in compiled}
     called = set().union(*(goes_to(line.split("#")[0]) for line in text.splitlines()))

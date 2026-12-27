@@ -171,9 +171,7 @@ fn spawn(par: Option[Proc], image: Word, above: Word, args: Args) -> Word {
     }
     claim(s, s);
     space::make(s, image, above);
-    if stack > 0 {
-        space::stack_to(s, stack);
-    }
+    space::stack_to(s, stack); // claim cleared PCB_STACK: none at 0
     s.set(PCB_FILE, if image == 0 { 1 } else { 0 }); // a program file may not drive a device
     s.set(PCB_PARENT, NO_PARENT);
     if let Some(par) = par {

@@ -34,7 +34,8 @@ with the Tryst's debug asserts. A branch on it still cost two steps a
 take and a give, so each checked routine on a trap's path has two
 entries, one that checks and falls into one that does the work, and
 `kernel/checks.s` makes the routine's name an `.equ` of one or the
-other: off, the checks cost nothing. The decision record of 2026-12-26 on copies
+other: off, those five routines' checks cost no step (`seq_begin` and
+`kconout`, off a trap's path, still branch on `KCHECKS`). The decision record of 2026-12-26 on copies
 kept its hold point in every build so that the tested window is the
 shipped one; the order check is different, since what it guards (that
 no path takes locks out of order) is a property of the code, and the

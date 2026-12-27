@@ -112,7 +112,8 @@ klock_give:
 # word's wrap (a sign or a parity would not: the review of a98b1a4).
 #
 # hopen, hclose: this hart's window, around its writes, t5 its entry in
-# the hart tables, which its callers compute once (ktrap, resume). None
+# the hart tables, which each caller computes once for its window (ktrap,
+# resume, idle, krelock). None
 # nests, and none calls a reader. The open count is ordered before the
 # window's reads and writes (fence w, rw: ktrap's and idle's reads of a
 # floor must not take a value from before it, design section 5.5), and
@@ -268,7 +269,8 @@ lheld:
 
 # kunlock, krelock(thread): K given and taken again, for the kernel's
 # Tryst, around a copy made without it (ipc.tst, copy_call); krelock folds
-# what it waited into the thread's PCB_TLOCK. kunlock waits copy_hold steps
+# what it waited into the thread's PCB_TLOCK, or with 0 into none, as a
+# starting hart takes K (ksecondary). kunlock waits copy_hold steps
 # after it gives K, 0 but in tests, so that another hart may act in the
 # copy's window.
 kunlock:
