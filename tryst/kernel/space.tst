@@ -137,8 +137,8 @@ pub fn grow_stack(own: Proc, need: Word) -> bool {
     true
 }
 
-// Map process `own`'s stack down to `need` pages, more than it has, from pages
-// the caller reserved.
+// Map process `own`'s stack down to `need` pages, at least what it has, from
+// pages the caller reserved.
 pub fn stack_to(own: Proc, need: Word) {
     for k in own.get(PCB_STACK) + 1..need + 1 {
         map(own, -k, pages::alloc());

@@ -671,6 +671,7 @@ def test_a_checked_routines_name_is_the_entry_its_build_wants(name):
     # there. A swapped choice would be correct, only slower, so nothing
     # else would see it (the review of 9321de8).
     image = build(DONE)
+    assert image.labels[f"{name}_c"] != image.labels[f"{name}_f"], name  # it checks
     entry = f"{name}_c" if CHECKED else f"{name}_f"
     assert image.symbols[name] == image.labels[entry], name
 

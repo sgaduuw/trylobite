@@ -340,3 +340,12 @@ def test_a_frame_behind_an_equ_name_is_refused(entry, tmp_path, monkeypatch):
     monkeypatch.setattr(kernel, "ASSEMBLY", [*kernel.ASSEMBLY, asm])
     with pytest.raises(BuildError, match="leaf_f moves the stack pointer"):
         kernel.check_stack(rust("rk_top", 3, "call  leaf_a"))
+
+
+def test_a_jump_through_a_register_to_zero_falls_into_nothing():
+    # As kclose returns through t3 (kernel/lock.s): the label after it is
+    # no part of it (the review of 8e7baa5).
+    goes, _ = stack.read_assembly(
+        ["a:\n        mv    t3, ra\n        jalr  zero, 0(t3)\nb:\n        ret\n"]
+    )
+    assert "b" not in goes["a"]

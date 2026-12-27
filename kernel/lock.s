@@ -112,16 +112,16 @@ klock_give:
 # word's wrap (a sign or a parity would not: the review of a98b1a4).
 #
 # hopen, hclose: this hart's window, around its writes, t5 its entry in
-# the hart tables, which each caller computes once for its window (ktrap,
-# resume, idle, krelock). None
-# nests, and none calls a reader. The open count is ordered before the
-# window's reads and writes (fence w, rw: ktrap's and idle's reads of a
-# floor must not take a value from before it, design section 5.5), and
-# the writes before the closed count. kopen(k) and kclose(k) are the same
-# for hart k's window, for the kernel's Tryst (harts::start, for a hart
-# it starts, which is stopped), with the device fences of isa.md 5.6
-# around the hart's HC_STATE read and HC_CONTROL start. Clobbers t0, t1
-# (kopen and kclose t5, kclose t3).
+# the hart tables, which each caller computes once for its window
+# (ktrap, resume, idle, krelock). None nests, and none calls a reader.
+# The open count is ordered before the window's reads and writes (fence
+# w, rw: ktrap's and idle's reads of a floor must not take a value from
+# before it, design section 5.5), and the writes before the closed
+# count. kopen(k) and kclose(k) are the same for hart k's window, for
+# the kernel's Tryst (harts::start, for a hart it starts, which is
+# stopped), with the device fences of isa.md 5.6 around the hart's
+# HC_STATE read and HC_CONTROL start. Clobbers t0, t1 (kopen and kclose
+# t5, kclose t3).
 kopen:
         fence i, rw                    # after the read that found it stopped
         shi   t5, a0, 1
