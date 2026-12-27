@@ -119,9 +119,9 @@ klock_give:
 # before the closed count. kopen(k) and kclose(k) are the same for hart
 # k's window, for the kernel's Tryst (harts::start, for a hart it starts,
 # which is stopped), with the device fences of isa.md 5.6 around the
-# hart's HC_STATE read and HC_CONTROL start. Clobbers t0..t2.
+# hart's HC_STATE read and HC_CONTROL start. Clobbers t0..t2 (kclose, t3).
 kopen:
-        fence i, r                     # after the read that found it stopped
+        fence i, rw                    # after the read that found it stopped
         shi   t0, a0, 1
         la    t1, hart_seq
         add   t0, t0, t1
@@ -141,16 +141,20 @@ hopen:
         fence w, rw
         ret
 kclose:
+        mv    t3, ra                   # the tail clobbers t0..t2 only
         shi   t0, a0, 1
         la    t1, hart_seq
         add   t0, t0, t1
-        j     1f
+        call  hclose_at
+        fence w, o                     # before the HC_CONTROL that starts it
+        jalr  zero, 0(t3)
 hclose:
         addi  t0, tp, HART_MAX
         shi   t0, t0, 1
         la    t1, hart_seq
         add   t0, t0, t1
-1:      fence w, w
+hclose_at:
+        fence w, w
         lw    t1, 0(t0)
         li    t2, KCHECKS
         beqz  t2, 2f
@@ -159,8 +163,7 @@ hclose:
         bnez  t2, seq_open             # not open
 2:      addi  t1, t1, 2
         sw    t1, 0(t0)
-        fence w, o                     # before an HC_CONTROL (harts::start,
-        ret                            # hart_leave)
+        ret
 
 # For the kernel's Tryst (tryst/kernel/lock.tst), a reader of hart k's
 # words (its entry in the hart tables, k = hart + HART_MAX):

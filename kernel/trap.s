@@ -117,8 +117,7 @@ resume:
         addi  t2, t2, 1                # the ASID
         fence.vm zero, t2
         fence.i                        # its text may be new (#278)
-1:      sw    tp, PCB_HART(s0)         # for ktrap, which cannot read hartid
-        lw    t0, PCB_SLICE(s0)        # its slice ends when pick said, not
+1:      lw    t0, PCB_SLICE(s0)        # its slice ends when pick said, not
                                        # a slice after each call it makes,
         lw    t2, PCB_SLICEH(s0)       # but no later than the earliest
         lw    t1, sleepers             # sleeper's time, which only a pick
@@ -139,8 +138,11 @@ resume:
                                        # mode passes here, under the lock
         call  kflush                   # what this pass printed, a line at most
         call  hopen
-        sw    tp, PCB_HART(s0)         # again, after the open count: a look
-                                       # that sees it sees the window (proc)
+        sw    tp, PCB_HART(s0)         # for ktrap, which cannot read hartid;
+        fence w, w                     # only here, after the open count and
+                                       # before the data: a look that sees
+                                       # the data sees the hart, and one that
+                                       # sees this hart sees its window (proc)
         mv    t2, s0                   # what it waited for the finer locks,
         call  lfold                    # to the process it runs (lfold)
         addi  t1, tp, HART_MAX         # this hart is in user mode from now

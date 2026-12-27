@@ -361,7 +361,7 @@ and a reader's raise after it would be missed by the hart while passing
 the reader's check. The windows are in `ktrap`, `resume`, `idle`,
 `ksecondary` and `krelock`; none nests, and none calls a reader.
 `harts::start` opens the window of a hart it starts, which is stopped,
-so it is still the only writer, with `fence i, r` after the `HC_STATE`
+so it is still the only writer, with `fence i, rw` after the `HC_STATE`
 read that found it stopped and `fence w, o` after the close, before the
 `HC_CONTROL` that starts it; `hart_leave` puts `fence w, o` before its
 stop (isa.md 5.6).
@@ -370,10 +370,14 @@ stop (isa.md 5.6).
 open), `fence r, r`, read, `fence r, r`, and read it again: a change
 means a window overlapped, and the read starts again, with a fresh
 clock. `proc` reads the thread's `PCB_HART` first and checks it again
-between two `fence r, r` before the second count: `resume` stores
-`PCB_HART` before its window (so a look that sees a move's data sees
-the move) and again inside it, after the open count (so a look that
-sees a thread moved away and back sees the new window's count). Under
+between two `fence r, r` before the second count. `resume` stores
+`PCB_HART` only inside its window, after the open count and followed by
+`fence w, w` before the data: so a look that sees a move's data sees the
+move, and one that sees a thread moved away and back sees the new
+window's count. A store outside the window would reopen the hole (the
+review of 17e2a91 found one before the window: a thread moved A, B, A
+could pass a look with torn words). A count per thread would validate
+the thread itself; worth it only if more of its words join the window. Under
 `K` no reader meets an open window: both run under it.
 
 **The floors.** A reader ends a stretch still under way (user mode,
@@ -402,9 +406,10 @@ validation and raised a floor of an earlier stretch raises it, at worst,
 to a time inside the new one, which the same bound covers. An end may
 pass a reader's own clock where another reader raised a floor from a
 later one, so a look reports `later(now, end)` as its time (`HI_TIME`,
-`PI_TIME`) rather than clamping the end: a clamp would make monotonicity
-depend on the order of two harts' clock reads, which the ISA does not
-give.
+`PI_TIME`) rather than clamping the end. Monotonicity across looks on
+different harts still assumes that clock reads follow memory order
+roughly in real time, which the ISA does not state (a `csrr` is no
+memory operation); every design here needs it, as `K` does today.
 
 The checked build asserts that a window opens closed and closes open,
 and that a reader on hart `h` never finds its own count open.

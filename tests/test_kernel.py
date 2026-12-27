@@ -683,6 +683,24 @@ def test_a_counters_window_count_survives_the_words_wrap():
     assert "trylobite: starting init\n" in r.console, r.console
 
 
+def test_a_reader_passes_a_closed_count_past_the_words_wrap():
+    # A window from NEAR_WRAP wraps the count to 1 - M, closed and negative:
+    # a reader that tested a sign, not the low trit, would spin forever.
+    seed = asm(
+        f"li    t0, {NEAR_WRAP}",
+        "addi  t2, tp, HART_MAX",
+        "shi   t2, t2, 1",
+        "la    t1, hart_seq",
+        "add   t1, t1, t2",
+        "sw    t0, 0(t1)",
+    )
+    steps = seed + asm("call  hopen", "call  hclose") + READ_OWN
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
+    assert r.exit_code == 0, r.console
+    assert "trylobite: starting init\n" in r.console, r.console
+
+
 def test_a_counters_window_opened_and_closed_lets_a_reader_through():
     # Boot's own hart opens and closes its window, then reads its count, as
     # hartinfo would from another hart: closed, the read does not wait.

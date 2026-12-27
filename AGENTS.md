@@ -156,8 +156,8 @@ pipe.
   window of its sequence count (`hopen`, `hclose`: H[h] is no lock), and
   read between two looks at the count (`lock::read_begin`,
   `read_same`). A reader takes such a time as an end only if it is no
-  later than its own clock; one it finds still open it ends at its clock,
-  raising the floor (`hart_seen`, `hart_dozed`, `lock::raise`) before it
+  later than its own clock; one it finds still open it ends at the later
+  of its clock and the floor, raising the floor (`hart_seen`, `hart_dozed`, `lock::raise`) before it
   looks again, and ktrap and idle read the floor only inside their
   window, whose open fence orders their store first, and count to at
   least it (tests/test_proc_times.py; design section 5.5).
