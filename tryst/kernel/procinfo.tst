@@ -136,7 +136,7 @@ fn times(q: Proc, b: Span) {
         cpu = q.get(PCB_CPU) + open;
         waited = q.get(PCB_TLOCK);
         // The hart again, between two fences (read_same's): resume stores
-        // it inside its window too, so a look that sees it moved back to
+        // it only inside its window, so a look that sees it moved back to
         // this hart sees that window's count (the review of a98b1a4).
         let same = lock::read_same(k, s);
         let here = q.get(PCB_HART) + HART_MAX == k;

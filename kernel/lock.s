@@ -223,9 +223,17 @@ floor_raise:
 # ponytail: a call that blocks leaves what it waited after ktrap's fold to
 # the next thread this hart resumes. Under K the finer locks never wait,
 # so nothing is misplaced yet; once phase C drops K, fold where it blocks.
-# Clobbers t0, t1, t3, t4.
+# A build with checks panics on a fold into a thread whose PCB_HART is not
+# this hart: proc validates the thread's words against that hart's count
+# (design section 5.5), so a fold elsewhere would pass it torn. Not met
+# today; it guards the move above. Clobbers t0, t1, t3, t4.
 lfold:
-        addi  t0, tp, HART_MAX
+        li    t0, KCHECKS
+        beqz  t0, 3f
+        beqz  t2, 3f
+        lw    t0, PCB_HART(t2)
+        bne   t0, tp, seq_open         # not this hart's thread
+3:      addi  t0, tp, HART_MAX
         shi   t0, t0, 1
         la    t1, lock_owed
         add   t1, t1, t0

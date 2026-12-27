@@ -198,8 +198,8 @@ pub fn hartinfo(p: Proc) -> Word {
 // is after `ran` and no later than `now`, and never before the floor
 // hart_seen, which ktrap counts the stretch at least as far as. A word
 // written after the look's clock means the stretch was still open then.
-// One the look finds still open it ends at `now`: it raises the floor to
-// `now` first and then looks again, as ktrap stores hart_left before it
+// One the look finds still open it ends at the later of `now` and the
+// floor: it raises the floor to `now` first and then looks again, as ktrap stores hart_left before it
 // reads the floor, so either ktrap sees the floor or this sees the trap
 // (design section 5.5). So no look shows less than an earlier look (kernel/
 // trap.s, tests/test_proc_times.py). A process's stretch is its hart's

@@ -62,11 +62,13 @@ with `lr` and `sc` and looks again; the hart stores `hart_left` (or
 The design's section 5.5 has the argument, with the fixes an
 adversarial review of its first draft found: the wrap, the open fence,
 a raise only when the stretch looks open, a look's time no earlier than
-its ends, `PCB_HART` stored again inside the window, and device fences
-around a hart's start and stop. Only the wrap has a test that fails
-without its fix (`test_a_counters_window_count_survives_the_words_wrap`);
-nothing in the emulator's rounds mode can show the fences matter, so
-they are REASONED, and reviewed as such.
+its ends, `PCB_HART` stored only inside the window, and device fences
+around a hart's start and stop. Only the wrap has tests that fail
+without its fix (the writer's and the reader's side, tests/
+test_kernel.py); nothing in the emulator's rounds mode can show the
+fences matter, so they are REASONED, and reviewed as such. A build with
+checks panics if `lfold` folds into a thread not on its hart, the one
+way the window's words could go torn past `proc`'s check once `K` goes.
 
 **`C` a line at a time.** Each hart gathers what the kernel prints in a
 line of its own and puts it on the console and in the log under `C` at

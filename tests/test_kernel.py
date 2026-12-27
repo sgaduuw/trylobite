@@ -613,7 +613,9 @@ def test_a_lock_taken_out_of_order_panics(first, second):
     # holds none of the same rank or a later one (kernel/lock.s): the
     # design's only check against deadlock, so out of order is a panic,
     # not a hart that may one day wait forever.
-    takes = lock_calls("ltake", [first, second])
+    # Both given back at once: a take that got through would leave boot to
+    # run on, not to panic later where it takes one of them again.
+    takes = lock_calls("ltake", [first, second]) + lock_calls("lgive", [second, first])
     kernel = kernel_with("entry.s", BOOT_PAGES, f"{takes}{BOOT_PAGES}")
     r = run_image(build(DONE, kernel=str(kernel)), max_steps=2_000_000)
     assert r.exit_code == 99, r.console
