@@ -707,20 +707,26 @@ def test_ps_may_be_held_together_lowest_first(steps):
 @pytest.mark.parametrize(
     "steps",
     [
-        p_calls("ptake", ["clock_lk", "pages_lk"]),
-        p_calls("ptake", FIVE),
+        p_calls("ptake", ["clock_lk", "pages_lk"])
+        + p_calls("pgive", ["pages_lk", "clock_lk"]),
+        p_calls("ptake", FIVE) + p_calls("pgive", FIVE),
         lock_calls("ltake", [("sched_lk", "LOCK_SCHED")])
-        + p_calls("ptake", ["pages_lk"]),
-        p_calls("ptake", FIVE[:4]) + p_try("con_lk", "1"),
+        + p_calls("ptake", ["pages_lk"])
+        + p_calls("pgive", ["pages_lk"])
+        + lock_calls("lgive", [("sched_lk", "LOCK_SCHED")]),
+        p_calls("ptake", FIVE[:4]) + p_try("con_lk", "1") + p_calls("pgive", FIVE),
         # A try counts as taken: after it, a take must go above it.
         p_calls("ptake", ["sched_lk"])
         + p_try("clock_lk", "1")
-        + p_calls("ptake", ["pages_lk"]),
+        + p_calls("ptake", ["pages_lk"])
+        + p_calls("pgive", ["pages_lk", "clock_lk", "sched_lk"]),
     ],
     ids=["falling", "five", "after-a-later-rank", "five-by-try", "below-a-try"],
 )
 @pytest.mark.skipif(not CHECKED, reason="the order check is in builds with checks")
 def test_a_p_taken_out_of_order_panics(steps):
+    # Each gives back what it took, so a take that got through leaves boot
+    # to run on, not to panic later where it takes the same word itself.
     r = boots_with(steps, max_steps=2_000_000)
     assert r.exit_code == 99, r.console
     assert "trylobite: panic, a hart took a lock out of order\n" in r.console, r.console
