@@ -112,6 +112,7 @@ pub fn map_device(own: Proc, e: Word, entry: Word) {
 // may have raised it further. Every entry below `n` is mapped.
 fn raise(own: Proc, f: Word, n: Word) {
     pages::lock();
+    debug_assert(lock::held(kdata::pages_lk()));
     own.set(f, builtin::max(own.get(f), n));
     pages::unlock();
 }
