@@ -5,8 +5,8 @@
 # added under it, one subsystem at a time, each taken at every writer of
 # what it guards as if K were gone (docs/superpowers/specs/2026-12-26-
 # kernel-lock-split-design.md, phase B). So far SCHED and the leaves,
-# PAGES, CLOCK and C (kernel/data.s says what each guards); H[h] is a
-# sequence count, below.
+# PAGES, CLOCK and C (kernel/data.s says what each guards), and P's
+# routine, which nothing takes yet; H[h] is a sequence count, below.
 #
 # A lock word says which hart holds it, its tables entry plus one (1 to
 # NHART), or 0 when free, so a hart that gives a lock another holds
