@@ -57,17 +57,17 @@ whole stack grow runs between a grow's reserve and its map, and no
 more pages may go than without it.
 
 **What it costs.** MEASURED, laptop, detrytus a193b20, 2026-12-27:
-`make benchmark` takes 79,874,180 steps against main's 79,855,824
-(0.02% more). The writers are off a trap's path, so httpbench was not
-run.
+`make benchmark` takes 79,874,252 steps at ab3f7ca against main's
+79,855,824 (0.02% more). The writers are off a trap's path, so
+httpbench was not run.
 
 **Not done here: page walks.** A hart's page walks are guaranteed to
 see a store only after it runs `fence.vm` (isa.md 5.5 and 9.7), and
 the kernel runs one only for a reused slot (`resume`). So a walk may
 miss a newly mapped entry, on another hart or on the one that mapped
 it, and fault; `space::fault` then ends the process unless the address
-is in the stack's reach and still unmapped. `K` never covered this: it
-orders nothing for a walk. It predates B2 and is left to its own
+is in the stack's reach and past `PCB_STACK`. `K` never covered this:
+it orders nothing for a walk. It predates B2 and is left to its own
 change. The plan is for detrytus to guarantee that walks see an entry
 made valid within bounded time, as a base rule, and for `space::fault`
 to retry an access whose entry is valid by then.

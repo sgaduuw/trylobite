@@ -36,6 +36,27 @@ GROWS_AFTER_ANOTHER = """k$space.grow_stack$4:
         call  k$space.stack_to
 """
 
+# brk, after its own pages are mapped and before its raise: another
+# thread's brk maps the next page and raises the heap past this one's need.
+# s1 is the process, s2 the heap's first leaf entry, s6 the pages it needs.
+RAISES = """k$space.brk$10:
+        li    a1, 132
+"""
+RAISES_AFTER_ANOTHER = """k$space.brk$10:
+        li    a0, 1
+        call  k$pages.reserve
+        call  k$pages.alloc
+        mv    a2, a0
+        add   a1, s2, s6
+        mv    a0, s1
+        call  k$space.map
+        addi  a2, s6, 1
+        li    a1, PCB_HEAP
+        mv    a0, s1
+        call  k$space.raise
+        li    a1, 132
+"""
+
 FREE = """
         li    a0, SYS_INFO
         la    a1, info
@@ -93,3 +114,21 @@ def test_a_stack_another_thread_grew_meanwhile_loses_no_reserved_page():
     as_built = code(STACK_DOWN, None)
     assert as_built > 0  # the store grew the stack
     assert code(STACK_DOWN, (GROWS, GROWS_AFTER_ANOTHER)) == as_built
+
+
+# One page asked for: exits with the pages the answered break says.
+ONE_PAGE = f"""
+        li    a0, SYS_BRK
+        li    a1, V_USER + 9842 + 1
+        sys
+        li    t0, V_USER + 9842
+        sub   a0, a0, t0
+        li    t0, PAGE
+        div   a1, a0, t0
+        {exit_with("a1")}
+"""
+
+
+def test_brk_answers_the_break_another_thread_raised():
+    assert code(ONE_PAGE, None) == 1
+    assert code(ONE_PAGE, (RAISES, RAISES_AFTER_ANOTHER)) == 2
