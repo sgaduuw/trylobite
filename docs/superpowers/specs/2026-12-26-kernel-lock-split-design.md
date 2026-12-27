@@ -56,7 +56,7 @@ The locks (REASONED; what each guards is section 3):
 | `P[x]` | a word in each record | the record's state machine and everything about its own waits, calls and notices |
 | `SCHED` | one word | the run queue, the idle harts, the sleepers' list, `next_wake` and the load averages (Q-K) |
 | `PAGES` | one word | the free pages, every user page table and the page fields of each record (every writer of a table entry also takes or frees pages; split per space if the probe shows it busy) |
-| `H[h]` | a word per hart | hart `h`'s time counters, and the running thread's run-time words |
+| `H[h]` | a sequence count per hart, not a lock (5.5) | hart `h`'s time counters, and the running thread's run-time words |
 | `CLOCK` | one word | the time-of-day offset |
 | `C` | one word | the console and the log |
 
@@ -105,10 +105,10 @@ value that is a moment old. Each such reader says why.
 | `load_avg[]`, `next_load`, `next_loadh` | `sample_load` | `info` | `SCHED`; `info` racy |
 | `down`, `down_at`, `down_ath` | `down.tst` | `stuck`, `wake_sleepers`, `spawn`, `wait::leave` | `PROC` |
 | `names` | `register`, `names::ended` | `lookup` | `NAMES` |
-| `hart_started[]`, `hart_startedh[]` | `harts::start` | `hartinfo` | `H[h]` |
-| `hart_user`, `hart_idle`, `hart_lock`, `hart_ran`, `hart_waits` | the hart itself | `hartinfo` | `H[h]`, taken by the hart itself (never contended but by `hartinfo`) |
-| `hart_left`, `hart_woke` | the hart, before any lock | `ktrap`, `idle`, `hartinfo` | none, as today: the pre-lock handshake (AGENTS.md) carries over with `H[h]` in place of `K` |
-| `hart_seen`, `hart_dozed` | `hartinfo` | `ktrap`, `idle` | `H[h]` |
+| `hart_started[]`, `hart_startedh[]` | `harts::start`, while the hart is stopped | `hartinfo` | inside `H[h]`'s window, opened by the starting hart (5.5) |
+| `hart_user`, `hart_idle`, `hart_lock`, `hart_ran`, `hart_waits` | the hart itself | `hartinfo` | inside the hart's own `H[h]` window; readers retry (5.5) |
+| `hart_left`, `hart_woke` | the hart, before any lock | `ktrap`, `idle`, `hartinfo` | none: the pre-lock handshake, ordered against the floors by `fence w, r` (5.5) |
+| `hart_seen`, `hart_dozed` | readers raise them (atomic `later`); the hart resets them in its window | `ktrap`, `idle` | the floors' handshake (5.5) |
 | `state_word[]` | never | `Proc::enter` | none: constant |
 | the kernel stack | every path | | per hart (stage A1) |
 
@@ -170,7 +170,7 @@ holds that record's lock too (section 6).
 | Every word, at `claim` | `spawn::claim` clears the whole record (`spawn.tst`) | `PROC` and `P[slot]`; the clear skips `PCB_LOCK`, `PCB_DLOCK` and `PCB_FLOCK`, which a racing walker may hold or wait on, and sets the state through `enter` |
 | `PCB_SPACE` | `claim` | `PROC` and `P[x]`; stable for the life of a tenant, so read without a lock by anyone holding the record alive |
 | `PCB_HART`, `PCB_SLICE`, `PCB_SLICEH` | own hart | none: own |
-| `PCB_CPU`, `PCB_RAN`, `PCB_TLOCK` | own hart in `ktrap`, `resume` | `H[h]` of the running hart (`proc` takes `P[x]` then that `H`) |
+| `PCB_CPU`, `PCB_RAN`, `PCB_TLOCK` | own hart in `ktrap`, `resume`, `krelock` | inside the running hart's `H[h]` window; `proc` reads them in a sequence read of that hart and checks `PCB_HART` is still it (5.5) |
 
 ### 3.4 Invariants `K` holds today, beyond mutual exclusion
 
@@ -246,8 +246,8 @@ TRACED, each with what it needs.
 5. **Lock waits are counted for every lock.** `klock_take` adds its wait
    to `hart_lock` and leaves it for `ktrap` to add to `PCB_TLOCK`. Every
    take of every lock counts into a per-hart running total that the hart
-   folds into `hart_lock` and the running thread's `PCB_TLOCK` under its
-   own `H[h]`. PI_LOCK and HI_LOCK are the sum of every lock's waits
+   folds into `hart_lock` and the running thread's `PCB_TLOCK` inside its
+   own `H[h]` window (5.5). PI_LOCK and HI_LOCK are the sum of every lock's waits
    (Q-C); the hold probe breaks them down by lock.
 6. **The hold probe** (`diag-hold`) updates one table with plain stores
    in `klock_give`: it needs a table per hart (summed when printed) and a
@@ -339,9 +339,54 @@ before it acts.
 
 ### 5.5 Time counters (3.4.6)
 
-`H[h]` replaces `K` in the handshake: the hart takes its own `H[h]`
-where it took `K`, and `hartinfo` and `proc` take the `H` they read.
+**Changed in B1, 2026-12-27.** `H[h]` began as a lock and is now a
+sequence count. As a lock it was taken and given twice on every pass
+through the kernel by its own hart. That was about 80 instructions of
+about 113 B1 added to a getpid trap, and K's holds grew 17 to 21%
+(MEASURED, laptop, detrytus a193b20, the hold probe on main and B1),
+for a lock no one but a rare reader ever contends.
 
+**Writers.** Only hart `h` writes its counters (`hart_user`,
+`hart_idle`, `hart_lock`, `hart_ran`, `hart_waits`) and the running
+thread's run-time words (`PCB_CPU`, `PCB_RAN`, `PCB_TLOCK`). It does so
+in a window: it adds 1 to `hart_seq[h]` (odd), `fence w, w`, writes,
+`fence w, w`, adds 1 again (even). The windows are in `ktrap`,
+`resume`, `idle`, `ksecondary` and `krelock`; none nests, and none calls
+a reader. `harts::start` opens the window of a hart it starts, which is
+stopped, so it is still the only writer.
+
+**Readers** (`hartinfo`, `proc`) read `hart_seq[h]` (retrying while
+odd), `fence r, r`, read, `fence r, r`, and read it again: a change
+means a window overlapped, and the read starts again. `proc` reads the
+thread's `PCB_HART` first and checks it again at the end, so a thread
+that moved to another hart in between is read again there (the move's
+close on the old hart and the new hart's `PCB_HART` store both come
+before the new hart's writes, by the `fence w, w`).
+
+**The floors.** A reader ends a stretch still under way (user mode,
+idle) at its own `now`, and no later look may show less. Today it
+stores that end in `hart_seen` or `hart_dozed` and the hart ends its
+stretch no earlier. With no lock between them this is a store-then-load
+handshake on each side:
+
+- the reader raises the floor to `later(floor, now)` with an `lr`/`sc`
+  loop (readers may race each other), `fence w, r`, then reads
+  `hart_left` (or `hart_woke`) to see whether the stretch has ended;
+- the hart stores `hart_left` (or `hart_woke`) before any lock, as
+  today, `fence w, r`, then reads the floor where it ends the stretch.
+
+Either the hart sees the raised floor or the reader sees the stretch
+ended; the two cannot both miss. The cost is a bound, not an error: a
+reader that raised the floor just as the hart trapped makes the hart
+count up to the reader's `now` as user (or idle) time, at most the
+reader's own few instructions. The hart resets the floor inside its
+window when a stretch begins (`resume`, `idle`), so a reader whose read
+failed validation and raised a floor of an earlier stretch raises it,
+at worst, to a time inside the new one, which the same bound covers.
+
+The checked build asserts that a window opens on an even count and
+closes on an odd one, and that a reader on hart `h` never finds its
+own count odd.
 ### 5.6 Burial (3.4.8)
 
 `bury` runs under `PROC`. It first marks the record gone under `P[p]`
@@ -400,7 +445,7 @@ later in the list, except as noted.
 6. `P[x]`, lowest number first when a path needs several
 7. `SCHED`
 8. `PAGES`
-9. `H[h]`
+9. (`H[h]`, a sequence count since B1: no lock, 5.5)
 10. `CLOCK`
 11. `C`
 
@@ -449,7 +494,7 @@ REASONED. Hot paths first.
 | `send` / `recv` | `P[p]`, `P[q]` lowest first, `SCHED` |
 | `notify`, `rouse` | `P[q]`, `SCHED` |
 | `sleep`, `alarm` | `P[p]`, `SCHED` |
-| timer, `requeue`, `pick`, `idle` | `P[p]` (requeue), `SCHED`; `pick` as above; `H[h]` for the counters |
+| timer, `requeue`, `pick`, `idle` | `P[p]` (requeue), `SCHED`; `pick` as above; the hart's own `H[h]` window for the counters |
 | device interrupts (hart 0) | `DEV` (and the pool under it), `P[driver]`, `SCHED` |
 | `random` | `DEV` |
 | `brk`, `window`, faults that grow the stack | `PAGES` |
@@ -460,9 +505,9 @@ REASONED. Hot paths first.
 | signals (`post`, `sigaction`, `sigmask`, `sigreturn`, `take`) | `PROC`, each thread's `P`, and its server's `P` for `mark_held` (lowest first) |
 | `wait`, `waitpid`, `join`, thread start and exit | `PROC`, `P` of each record changed |
 | jobs, creds, `stepclock` | `PROC`; `CLOCK` for the clock |
-| `proc`, `hartinfo`, `info` | `P[x]` then `H`; `H[h]`; leaf counters racily or under their leaf locks |
+| `proc`, `hartinfo`, `info` | `P[x]`, then a sequence read of the running hart's `H`; a sequence read of `H[h]`; leaf counters racily or under their leaf locks |
 | console output, `log` | `C` |
-| hot-plug (hart 0) | `SCHED`, `H[h]` |
+| hot-plug (hart 0) | `SCHED`; the started hart's `H[h]` window |
 | `stuck` | `SCHED` (5.4); acts with nothing held |
 
 ## 7. How it lands
@@ -494,7 +539,8 @@ speedup is expected from these PRs; their cost is measured (section 9).
 
 - **B1. Leaves:** `PAGES`, `C`, `CLOCK`, `H[h]`, `ticks` by
   `amoadd`. Landed 2026-12-27, with prerequisites 5 and 7 (one lock
-  routine, `ltake`/`lgive`, and every wait folded under the hart's `H`).
+  routine, `ltake`/`lgive`, and every wait folded in the hart's `H`
+  window). `H[h]` itself became a sequence count (5.5).
   Three choices differ from the text above: `PAGES`' one hold is a
   reservation (`pages::reserve` tests `free_count` and takes the count
   in one hold, the takes follow), so the hold never spans spawn's other
