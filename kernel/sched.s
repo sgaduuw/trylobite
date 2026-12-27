@@ -95,10 +95,10 @@ idle:
         sw    s2, 0(t6)                # lock counts as waiting for it (HI_LOCK),
         call  klock_take               # and hartinfo ends its idle here, or
         la    t0, sched_lk             # where a look counted it to. Off the
-        li    t1, LOCK_SCHED           # list under SCHED before anything
-        call  ltake                    # else (5.4), and before lfold, as its
-        lw    t0, 0(s1)                # wait is no process's either: nobody
-        beqz  t0, 4f                   # may have woken it on purpose
+        li    t1, LOCK_SCHED           # list under SCHED right after K (5.4),
+        call  ltake                    # and before lfold: its wait is no
+        lw    t0, 0(s1)                # process's either
+        beqz  t0, 4f                   # (still on it: nobody rang it)
         sw    zero, 0(s1)
         lw    t0, nidle
         addi  t0, t0, -1

@@ -490,7 +490,8 @@ which:
 
 - **Collect, then act.** `wake_sleepers` collects a due sleeper
   under `SCHED`, one at a time in its own hold (since B3; `pick` and
-  `requeue` call it before their own holds, `requeue` with `P[p]` given), gives it, and runs `down::step(true)` (`sched.tst`) only
+  `requeue` call it before their own holds, `requeue` with `P[p]`
+  given), gives it, and runs `down::step(true)` (`sched.tst`) only
   after, under `PROC`; then takes each `P[q]` and tests again; an alarm
   that sends SIGALRM does so with nothing held (`post` takes `PROC`
   first; `post` has a second form for callers already holding `PROC`,
