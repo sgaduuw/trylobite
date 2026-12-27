@@ -568,11 +568,13 @@ Calls that
 wait together are taken round robin by slot: the first process calling
 after the one taken last, wrapping from the table's last slot to its
 first, so none waits longer than a lap of the others (tests/test_ipc.py
-pins the order). To find it, the kernel keeps for each server the
-lowest and highest slots that may be calling it (`PCB_CALL_LO`,
-`PCB_CALL_HI`) and walks those alone, the same lap; should it find
-nobody there while one calls, it walks the whole table, so a mistake in
-them costs time, never a call. A process
+pins the order). To find it, each server's record holds its calling
+set (`PCB_CALLING`), a tryte for each slot, 1 while that process waits
+to be taken, so the walk reads the server's own record, never its
+callers'. The kernel also keeps the lowest and highest slots that may
+be calling it (`PCB_CALL_LO`, `PCB_CALL_HI`) and walks the set between
+those alone, the same lap; should it find nobody there while one calls,
+it walks the whole set, so a mistake in them costs time, never a call. A process
 that has called `receive` is told of every process that ends, before
 any later call, so it can forget what it kept for one; a parent is told
 of its own children ending even before it first calls `receive`, which
@@ -636,8 +638,8 @@ from a process that is stopped or held (Job control): taken, the call
 could be handed what comes for whoever runs next, such as console input
 typed after Ctrl-Z. The call waits, whole, and when the process goes on
 the kernel wakes the server to take it. Until then the caller is counted
-among the server's callers; a `receive` with nothing else to take walks
-the calling slots, and sleeps without the walk of the whole table when
+in the server's calling set; a `receive` with nothing else to take walks
+the calling slots, and sleeps without the walk of the whole set when
 every caller counted is one it found there stopped or held.
 
 ## Names

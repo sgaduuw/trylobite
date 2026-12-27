@@ -134,12 +134,13 @@ New words: `PCB_LOCK` (`P`), and in a process's own record
 `PCB_PINNED` (section 5.3), `PCB_GONE` (5.6, Q-D), and `PCB_CALLING`,
 the server's calling set: `NPROC` trytes, set by `call` and cleared by
 `take`, and by `Proc::ready` from `ST_CALL` (a failed call), under
-`P[server]`, which replaces `PCB_CALL_LO` and
-`PCB_CALL_HI` (Q-E). About 84 words more a record (81 for the set, five lock and flag words,
-less the two it replaces), 243 records, four pages more of tables
-(MEASURED by the reviewer's arithmetic: 84 x 243 words is 3.1 pages) (REASONED; `pages::init`'s `TABLES` grows
-with `PCB_SIZE`, and the smallest RAM the tests boot with must be
-checked against it).
+`P[server]` (Q-E). `PCB_CALL_LO` and `PCB_CALL_HI` stay, as bounds on
+where `receive` walks the set: a server's only caller often sits a lap
+from its last one, and a walk of all 243 trytes for it would cost some
+500 steps a call (REASONED from the loop) where B4b measured 7 fewer
+than main. About 83 words more a record (81 for the set, the lock
+words), 243 records, four pages more of tables; B4b's set alone is 3
+(243 x 243 trytes), and the suite's smallest RAM boots with it.
 
 **The one rule for state:** `PCB_STATE` is written only by a hart
 holding `P[x]`, through `Proc::enter`, which asserts it in debug
@@ -615,7 +616,9 @@ speedup is expected from these PRs; their cost is measured (section 9).
   `ptry` (kernel/lock.s), checked builds holding a hart to four `P`s in
   rising address order; and `SCHED` one Tryst call from `ltake`, which
   measured 64 steps a call less on `receive_steps` and 0.56% on
-  `make benchmark`. B4b: the calling set (Q-E). B4c: `P[x]` itself,
+  `make benchmark`. B4b (landed 2026-12-27): the calling set (Q-E),
+  walked between the kept bounds; plain builds a few steps faster a
+  call, checked ones some 100 slower for the set's asserts. B4c: `P[x]` itself,
   with `PCB_LOCK`.
 - **B5. Descriptors, futexes, names, devices:** `D[x]`, `F[x]`,
   `NAMES`, `DEV`; the `amoadd` handle counts.

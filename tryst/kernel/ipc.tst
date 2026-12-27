@@ -21,9 +21,9 @@
 // held (halted): the call stays queued, whole, and the server is woken when the
 // process goes on (signal::unpark). A stopped job must not have a call
 // taken that hands it what comes for whoever runs next, such as console input
-// typed after Ctrl-Z. While such a caller waits, PCB_CALLERS counts it, and a
-// receive with nothing else to take walks its calling slots, finds every caller
-// counted halted there, and sleeps without the lap of the whole table.
+// typed after Ctrl-Z. While such a caller waits, it stays in the server's calling
+// set, and a receive with nothing else to take walks the set's slots, finds
+// every caller counted halted there, and sleeps without the lap of the set.
 
 use desc;
 use layout::E_FAULT;
@@ -151,19 +151,9 @@ pub fn call(p: Proc) -> bool {
     }
     p.set(PCB_PEER, pid);
     p.enter(ST_CALL);
-    // The slots receive walks for q's callers: this one alone if nobody else
-    // calls q, else widened to take this one in. Here is the only place a process
-    // starts to call, so every caller is in them while PCB_CALLERS counts any.
-    let me = p.pid();
-    let n = q.get(PCB_CALLERS);
-    debug_assert(n >= 0);
-    if n == 0 || me < q.get(PCB_CALL_LO) {
-        q.set(PCB_CALL_LO, me);
-    }
-    if n == 0 || me > q.get(PCB_CALL_HI) {
-        q.set(PCB_CALL_HI, me);
-    }
-    q.set(PCB_CALLERS, n + 1); // Proc::ready takes it off
+    // Here is the only place a process starts to call; take and Proc::ready,
+    // the ways out, unmark it.
+    q.mark_calling(p.pid());
     q.retry_if(ST_RECEIVE);
     true
 }
@@ -184,31 +174,29 @@ pub fn receive(p: Proc) -> bool {
         p.enter(ST_RECEIVE);
         return true;
     }
-    // The next caller after the one it took last, that one's turn last, among the
-    // slots call keeps every caller in: no slot outside them calls, so it is the
-    // caller a lap of the whole table would find. One is there, as PCB_CALLERS
-    // counts.
-    let me = p.pid();
-    let after = Proc::of(p.get(PCB_TURN)).next().addr();
-    // Clamped to the table's slots before they become addresses: call only ever
-    // stores a slot's number, but a wrong one must cost time, never send the walk
-    // past the table.
-    let lo = Proc::of(slot(p.get(PCB_CALL_LO))).addr();
-    let hi = Proc::of(slot(p.get(PCB_CALL_HI))).next().addr();
-    let mut c = next_caller(after, lo, hi, me);
-    if c == 0 && callers_in(lo, hi, me) < callers {
+    // The next caller after the one it took last, that one's turn last, in its
+    // calling set, between the slots mark_calling keeps every caller in: no slot
+    // outside them calls, so it is the caller a lap of the whole set would find.
+    // One is marked there, as PCB_CALLERS counts.
+    let after = p.get(PCB_TURN) + 1;
+    // Clamped to the table's slots: mark_calling only ever stores a slot's
+    // number, but a wrong one must cost time, never walk past the set.
+    let lo = slot(p.get(PCB_CALL_LO));
+    let hi = slot(p.get(PCB_CALL_HI)) + 1;
+    let mut c = next_caller(p, after, lo, hi);
+    if c == NONE && callers_in(p, lo, hi) < callers {
         // None to take there, and not every caller counted is one passed over
-        // there (halted): the slots were kept wrong. The lap of the whole table,
+        // there (halted): the slots were kept wrong. The lap of the whole set,
         // which serves the caller anyway, so a mistake in them costs time, never
         // a call. When every caller counted is halted in them, there is nothing
         // to take anywhere, and no lap.
-        c = next_caller(after, Proc::of(0).addr(), Proc::end(), me);
+        c = next_caller(p, after, 0, NPROC);
     }
-    if c == 0 {
+    if c == NONE {
         p.enter(ST_RECEIVE);
         return true;
     }
-    take(p, Proc::at(c));
+    take(p, Proc::of(c));
     false
 }
 
@@ -221,7 +209,7 @@ fn slot(n: Word) -> Word {
 fn take(p: Proc, c: Proc) {
     let pid = c.pid();
     p.set(PCB_TURN, pid);
-    p.set(PCB_CALLERS, p.get(PCB_CALLERS) - 1);
+    p.unmark_calling(pid);
     c.enter(ST_REPLY);
     p.set(PCB_A0, pid);
     p.set(PCB_A1, c.get(PCB_A2));
@@ -313,21 +301,20 @@ fn interrupted_caller(p: Proc) -> Word {
     NONE
 }
 
-// The address of the first record calling process `me` among those from `start`
-// up to `end`, taken in the order of a lap of the table that starts at `after`
-// and wraps: from `after` (or `start`, if later) up to `end`, then from `start`
-// up to `after`. 0 for none.
-fn next_caller(after: Word, start: Word, end: Word, me: Word) -> Word {
-    let c = first_caller(builtin::max(after, start), end, me);
-    if c != 0 { c } else { first_caller(start, builtin::min(after, end), me) }
+// The first slot in p's calling set from `start` up to `end`, taken in the order
+// of a lap that starts at slot `after` and wraps: from `after` (or `start`, if
+// later) up to `end`, then from `start` up to `after`. NONE for none.
+fn next_caller(p: Proc, after: Word, start: Word, end: Word) -> Word {
+    let c = first_caller(p, builtin::max(after, start), end);
+    if c != NONE { c } else { first_caller(p, start, builtin::min(after, end)) }
 }
 
-// The first record from `at` up to `end` calling process `me` whose process is
-// not halted (stopped or held), or 0. A halted caller's call stays queued, whole,
+// The first slot from `start` up to `end` in p's calling set whose process is
+// not halted (stopped or held), or NONE. A halted caller's call stays queued, whole,
 // until it goes on: taken now, it could be handed what comes for whoever runs
 // next (console input typed after Ctrl-Z). signal.tst's unpark wakes the server
 // when it does. The test is here, so that the bounded walk and receive's fallback
-// lap both make it.
+// lap both make it. It reads the caller's note and process, never its state.
 //
 // The caller's own PCB_SIGNOTE filters first, one load, and only a caller with
 // its note set is asked about its process: while a process is halted, each of its
@@ -340,39 +327,33 @@ fn next_caller(after: Word, start: Word, end: Word, me: Word) -> Word {
 // and unpark recomputes it only once the process may go on. Checking halted alone
 // cost the benchmark 0.69% of its steps with no process stopped
 // (docs/decisions/2026-12-03-receive-takes-no-queued-call-of-a-stopped-process.md).
-fn first_caller(start: Word, end: Word, me: Word) -> Word {
-    let mut at = start;
-    while at < end {
-        let c = Proc::at(at);
-        if c.state() == ST_CALL && c.get(PCB_PEER) == me {
+fn first_caller(p: Proc, start: Word, end: Word) -> Word {
+    let mut n = start;
+    while n < end {
+        if p.calling(n) {
+            let c = Proc::of(n);
             if c.get(PCB_SIGNOTE) == 0 || !c.space().halted() {
-                return at;
+                return n;
             }
         }
-        at = c.next().addr();
+        n += 1;
     }
-    0
+    NONE
 }
 
-// How many records from `start` up to `end` call process `me`. receive asks once
-// its walk of the calling slots found no caller to take there, so each one
-// counted is halted (first_caller passed it over); when they are every caller
-// PCB_CALLERS counts, it sleeps without the lap of the table. Counted then, under
-// the kernel lock, rather than kept as a second count through every stop,
-// continue, kill and end. It trusts that PCB_CALLERS never counts fewer callers
-// than wait, which holds because call is the only way into ST_CALL and every way
-// out goes through receive or Proc::ready.
-fn callers_in(start: Word, end: Word, me: Word) -> Word {
-    let mut n = 0;
-    let mut at = start;
-    while at < end {
-        let c = Proc::at(at);
-        if c.state() == ST_CALL && c.get(PCB_PEER) == me {
-            n += 1;
+// How many slots from `start` up to `end` are in p's calling set. receive asks
+// once its walk there found no caller to take, so each one counted is halted
+// (first_caller passed it over); when they are every caller PCB_CALLERS counts,
+// it sleeps without the lap of the whole set. Counted then rather than kept as
+// a second count through every stop, continue, kill and end.
+fn callers_in(p: Proc, start: Word, end: Word) -> Word {
+    let mut k = 0;
+    for n in start..end {
+        if p.calling(n) {
+            k += 1;
         }
-        at = c.next().addr();
     }
-    n
+    k
 }
 
 // Which of the `n` flag trytes at `at` is the first set, cleared; or NONE.
