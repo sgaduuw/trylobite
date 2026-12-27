@@ -34,6 +34,14 @@ k$tryst_panic:
         li    a0, 99
         j     halt
 
+# kstore_rel(at, w): store w at at after every store before it (detrytus
+# isa.md 5.5, rule 2): a page table entry, which harts read without PAGES,
+# after the page it maps was cleared or filled (space.tst, put).
+kstore_rel:
+        fence w, w
+        sw    a1, 0(a0)
+        ret
+
 # memcpy(dst, src, n) and memmove(dst, src, n): dst. Most of what
 # servers copy between processes is whole disk blocks (ipc.tst, copy_mem).
 # tmove (detrytus isa.md 7.14) copies the n trytes as through a

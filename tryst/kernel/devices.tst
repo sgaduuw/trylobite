@@ -24,7 +24,6 @@ use layout::PAGE;
 use layout::PCB_A1;
 use layout::PCB_FILE;
 use layout::PCB_IRQS;
-use layout::PCB_LEAFPG;
 use layout::PTE_A;
 use layout::PTE_D;
 use layout::PTE_LEAF;
@@ -35,8 +34,8 @@ use layout::P_CONSOLE;
 use layout::P_DISK;
 use layout::P_NET;
 use layout::V_IRQ;
-use mem::page_at;
 use proc::Proc;
+use space;
 use word::load;
 use word::store;
 
@@ -96,7 +95,7 @@ pub fn drive(p: Proc) -> Word {
     kdata::set_driver(src, p.addr());
     // Leaf entry NWIN - LEAF_HALF + source - 1, at V_DEVICE + PAGE * (source - 1).
     let entry = NWIN - LEAF_HALF + src - 1;
-    store(page_at(p.get(PCB_LEAFPG)) + 3 * entry, registers(src) + FLAGS);
+    space::map_device(p, entry, registers(src) + FLAGS);
     0
 }
 
