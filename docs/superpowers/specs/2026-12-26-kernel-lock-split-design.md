@@ -488,8 +488,9 @@ later in the list, except as noted.
 **Out-of-order needs** are met in one of two ways, and each site says
 which:
 
-- **Collect, then act.** `wake_sleepers` collects the due sleepers
-  under `SCHED` (inside `pick`'s hold, or `requeue`'s, which gives `P[p]` before it collects), gives it, and runs `down::step(true)` (`sched.tst`) only
+- **Collect, then act.** `wake_sleepers` collects a due sleeper
+  under `SCHED`, one at a time in its own hold (since B3; `pick` and
+  `requeue` call it before their own holds, `requeue` with `P[p]` given), gives it, and runs `down::step(true)` (`sched.tst`) only
   after, under `PROC`; then takes each `P[q]` and tests again; an alarm
   that sends SIGALRM does so with nothing held (`post` takes `PROC`
   first; `post` has a second form for callers already holding `PROC`,
@@ -634,6 +635,9 @@ so each speedup and each new concurrency is measured and tested alone:
 - **C2.** The timer, `pick`, `requeue`, `idle`. With them, `stuck`'s
   idle-list rule (5.4) and `hart_leave`'s ring, and `resume`'s read of
   `next_wake` high, low, high (3.1), which `K` makes needless until then.
+  And `pick`'s `leaving`, read before its `SCHED` hold: `ask_to_leave` can
+  land between that read and `idle`'s insert, find the hart not yet on the
+  list and not ring it, so `leaving` is tested again inside the hold.
 - **C3.** futex, `send`, `recv`, `notify`, device interrupts.
 - **C4.** Everything else, and `K` itself deleted: `ktrap` and `resume`
   take no global lock, the other harts wait for init on a boot word

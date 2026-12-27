@@ -170,10 +170,13 @@ def test_the_end_of_the_input(shell):
 @pytest.mark.parametrize("key", ["\x03", "\x1a"], ids=["ctrl-c", "ctrl-z"])
 def test_ctrl_c_stops_a_picture_being_drawn(shell, key):
     # On the small copy of the set, where the pictures the ] ask for take
-    # tens of millions of steps, and the first ones five.
+    # tens of millions of steps, and the first ones five. The key lands in
+    # the last picture's rows: measured 2026-12-27 (#234, detrytus eaed8c1),
+    # 8 or 9 of 23 drawn at 16,000,000, plain and with checks, at 1 and 3
+    # harts; at 12,000,000 SCHED's checked build had drawn none at 3 harts.
     slow = "h" * 20 + "++++]]"
     script = f"step 1000000\ninput mandel\\n\nstep 2000000\ninput {slow}\n"
-    script += f"step 12000000\ninput {key}\nstep 1000000\n"
+    script += f"step 16000000\ninput {key}\nstep 1000000\n"
     script += "input hello\\n\nstep 1000000\neof\ncontinue\n"
     out = debug_session(shell, script, disk=bin_disk())
     page, after = out.split("\x1b[?1049h")[1].split("\x1b[?1049l")

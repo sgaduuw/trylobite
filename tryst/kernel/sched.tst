@@ -277,7 +277,7 @@ pub fn sleeps_until(p: Proc, at: Time) {
 
 // Have the clock call wake_sleepers at `at`, or before. Under SCHED.
 fn wake_at(at: Time) {
-    later(at, kdata::sleepers() != 0);
+    kdata::set_next_wake(sooner(kdata::next_wake(), at, kdata::sleepers() != 0));
     kdata::set_sleepers(1);
 }
 
@@ -288,13 +288,6 @@ pub fn down_waits() {
     take();
     wake_at(end);
     give();
-}
-
-// One waits until `at`: next_wake keeps the earliest, of `any` before it.
-fn later(at: Time, any: bool) {
-    if !any || at < kdata::next_wake() {
-        kdata::set_next_wake(at);
-    }
 }
 
 // Take record `s` off the run queue and the sleepers' list if it is on them.
@@ -337,17 +330,15 @@ pub fn unlist(s: Proc) {
     give();
 }
 
-// stuck (lib.tst), holding the SCHED pick held on to. The table walk below
-// stands for the design's rule that only a hart that finds every other on the
-// idle list decides (5.4): under the kernel lock a hart awake on another runs
-// a record ST_RUNNING. The rule lands with C2, which drops the kernel lock
-// here, and with it hart_leave ringing an idle hart whatever the queue holds,
-// so a hart that waited for one leaving decides again.
+// stuck (lib.tst), holding the SCHED pick held on to. Its table walk stands in
+// for the design's idle-list rule (5.4) until C2: under the kernel lock a hart
+// awake on another runs a record ST_RUNNING.
 pub fn stuck() -> Word {
     debug_assert(lock::held(kdata::sched_lk()));
     if kdata::down() != 0 {
-        // It takes no lock; once PROC lands (B6), this gives SCHED, takes
-        // PROC then SCHED, and decides again (5.4).
+        // It takes no PROC yet (only C, to power off, after SCHED in the
+        // order); once PROC lands (B6), this gives SCHED, takes PROC then
+        // SCHED, and decides again (5.4).
         down::idle(); // it may power off
         return 0; // the clock goes on with it
     }
