@@ -3,6 +3,8 @@ another of its threads mapped first stays, the page cleared for it goes
 back, and no reserved page is lost. With the kernel lock held no two threads
 can race, so each race is made by patching the compiled kernel."""
 
+from pathlib import Path
+
 import pytest
 
 from tests.kernel import build, exit_with, kernel_with, run_image
@@ -136,8 +138,8 @@ def test_brk_answers_the_break_another_thread_raised():
 
 # fault, as it starts on a load or store page fault (a0 the thread): another
 # thread maps the faulting page first, as after a walk that missed its entry
-# (detrytus isa.md 9.7). The page is LOADS_UNMAPPED's, leaf entry 1; a1, the
-# cause, is not read again.
+# (detrytus isa.md 9.7). The page, its leaf entry 1, and a2, the address, are
+# LOADS_UNMAPPED's, set as constants; a1, the cause, is not read again.
 FAULTS = """k$space.fault$4:
         lw    a0, 141(a0)
 """
@@ -186,3 +188,14 @@ def test_a_fault_past_user_top_ends_the_process():
     # past USER_TOP, since USER_TOP + 1 would decode to NO_LEAF itself.
     run = run_image(build("        li t0, USER_TOP + PAGE + 1\n        lw a1, 0(t0)\n"))
     assert run.exits() == [] and "process 0 faulted, cause 7" in run.console
+
+
+def test_the_checked_ci_runs_the_page_table_tests():
+    # The past-USER_TOP guard and put's PAGES assert act only in a checked
+    # build, which CI runs for the files its checked step lists.
+    ci = Path(".github/workflows/ci.yml").read_text()
+    step = ci.split("- name: Test the kernel with its checks", 1)[1].split(
+        "- name:", 1
+    )[0]
+    run = next(line for line in step.splitlines() if line.strip().startswith("run:"))
+    assert "tests/test_page_tables.py" in run.split()
