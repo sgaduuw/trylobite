@@ -1,33 +1,52 @@
 """A process's page tables under PAGES (tryst/kernel/space.tst): an entry
-another of its threads mapped first stays, and the page cleared for it goes
-back. With the kernel lock held no two threads can race to one entry, so the
-race is made: a kernel whose window() does not look first maps a window that
-is there already."""
+another of its threads mapped first stays, the page cleared for it goes
+back, and no reserved page is lost. With the kernel lock held no two threads
+can race, so each race is made by patching the compiled kernel."""
 
 import pytest
 
-from tests.kernel import build, build_ram_pages, exit_with, kernel_with, run_image
+from tests.kernel import build, exit_with, kernel_with, run_image
+from tests.test_ipc import window
 
-# window() asks whether the window has a page before it takes one.
+# window() asks whether the window has a page before it takes one; without
+# the look it maps a window that is there already.
 LOOKS = "        beqz  a0, k$space.window$5\n"
 LOOKS_NOT = "        j     k$space.window$5\n"
 
+# grow_stack, between its reserve and its stack_to: another thread's whole
+# grow (its own reserve and stack_to) comes first, then this one's, with the
+# `have` it reserved from.
+GROWS = """k$space.grow_stack$4:
+        mv    a2, s2
+        mv    a1, s3
+        mv    a0, s1
+        call  k$space.stack_to
+"""
+GROWS_AFTER_ANOTHER = """k$space.grow_stack$4:
+        lw    a1, PCB_STACK(s1)
+        sub   a0, s2, a1
+        call  k$pages.reserve
+        mv    a2, s2
+        lw    a1, PCB_STACK(s1)
+        mv    a0, s1
+        call  k$space.stack_to
+        mv    a2, s2
+        mv    a1, s3
+        mv    a0, s1
+        call  k$space.stack_to
+"""
 
-def window(k: int) -> str:
-    return f"""
-        li    a0, SYS_WINDOW
-        li    a1, {k}
-        sys"""
-
-
-# The free pages, the window twice with a word stored between, the word
-# read back and the free pages again: exits (pages gone) x 100 + the word.
-PROGRAM = f"""
+FREE = """
         li    a0, SYS_INFO
         la    a1, info
         sys
         la    t0, info
-        lw    s2, SI_FREE(t0)
+        lw    {reg}, SI_FREE(t0)"""
+
+# The window twice with a word stored between, the word read back: exits
+# (pages gone) x 100 + the word.
+WINDOW_TWICE = f"""
+        {FREE.format(reg="s2")}
         {window(2)}
         li    t0, V_BLOCK + PAGE * 2
         li    t1, 7
@@ -35,11 +54,7 @@ PROGRAM = f"""
         {window(2)}
         li    t0, V_BLOCK + PAGE * 2
         lw    s4, 0(t0)
-        li    a0, SYS_INFO
-        la    a1, info
-        sys
-        la    t0, info
-        lw    s3, SI_FREE(t0)
+        {FREE.format(reg="s3")}
         sub   a1, s2, s3
         li    t0, 100
         mul   a1, a1, t0
@@ -48,11 +63,33 @@ PROGRAM = f"""
 info:   .words SYSINFO / 3
 """
 
+# A store three pages below its own page, a fault that grows the stack:
+# exits with how many pages went.
+STACK_DOWN = f"""
+        {FREE.format(reg="s2")}
+        li    t0, V_USER - PAGE / 2 - 3 * PAGE + 1
+        li    t1, 7
+        sw    t1, 0(t0)
+        {FREE.format(reg="s3")}
+        sub   a1, s2, s3
+        {exit_with("a1")}
+info:   .words SYSINFO / 3
+"""
+
+
+def code(program: str, patch: tuple[str, str] | None) -> int:
+    kernel = str(kernel_with("kernel-tryst.s", *patch)) if patch else "include/kernel.s"
+    return run_image(build(program, kernel=kernel)).code_of(0)
+
 
 @pytest.mark.parametrize("raced", [False, True], ids=["as-built", "raced"])
 def test_a_second_map_of_an_entry_keeps_the_first_and_gives_its_page_back(raced):
-    kernel = str(kernel_with("kernel-tryst.s", LOOKS, LOOKS_NOT)) if raced else None
-    image = build(PROGRAM, **({"kernel": kernel} if kernel else {}))
-    result = run_image(image, build_ram_pages(image, False))
-    # One page gone, for the window, and the word in it still there.
-    assert result.code_of(0) == 1 * 100 + 7
+    # One page gone, for the window, and the word in it still there (which
+    # only shows so much: the hart may hold the first translation either way).
+    assert code(WINDOW_TWICE, (LOOKS, LOOKS_NOT) if raced else None) == 1 * 100 + 7
+
+
+def test_a_stack_another_thread_grew_meanwhile_loses_no_reserved_page():
+    as_built = code(STACK_DOWN, None)
+    assert as_built > 0  # the store grew the stack
+    assert code(STACK_DOWN, (GROWS, GROWS_AFTER_ANOTHER)) == as_built

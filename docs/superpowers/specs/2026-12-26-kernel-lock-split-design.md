@@ -585,7 +585,9 @@ speedup is expected from these PRs; their cost is measured (section 9).
   whose entry lands second gives its page back. `make`'s fields, set once
   before anything can see the process, take no lock. A walk sees a new entry
   only after `fence.vm` (isa.md 9.7), which the fault path does not yet
-  allow for: before phase C. See
+  allow for; `K` never covered that, and it is to be closed before phase C
+  (detrytus guaranteeing walks see a newly valid entry, `space::fault`
+  retrying). See
   docs/decisions/2026-12-27-page-tables-under-pages.md.
 - **B3. The scheduler:** `SCHED`, the sleepers included; `pick`'s pop-then-lock;
   `wake_sleepers`' collect-then-act; `stuck` (5.4); `idle`'s list.
