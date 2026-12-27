@@ -775,6 +775,28 @@ def test_a_p_taken_twice_panics_in_any_build(steps):
     assert "trylobite: panic, a hart took a lock out of order\n" in r.console, r.console
 
 
+@pytest.mark.parametrize(
+    "steps",
+    [
+        p_calls("ptake", ["pages_lk"]),
+        lock_calls("ltake", [("sched_lk", "LOCK_SCHED")]),
+    ],
+    ids=["a-p", "sched"],
+)
+@pytest.mark.skipif(not CHECKED, reason="the check is in builds with checks")
+def test_k_given_while_another_lock_is_held_panics(steps):
+    # A hart gives K to run a process or to idle (kernel/lock.s,
+    # klock_give): a lock it kept would be held by a hart in neither, and
+    # the next to take it would wait for ever, so a build with checks
+    # panics at the give, where the leak is.
+    r = boots_with(steps + asm("call  klock_give"), max_steps=2_000_000)
+    assert r.exit_code == 99, r.console
+    assert (
+        "trylobite: panic, a hart gave the kernel lock while it held another\n"
+        in r.console
+    ), r.console
+
+
 READ_OWN = asm("li    a0, HART_MAX", "call  seq_begin")
 # The windows take this hart's entry in the hart tables in t5 (kernel/lock.s).
 ENTRY = asm("addi  t5, tp, HART_MAX", "shi   t5, t5, 1")
@@ -802,7 +824,7 @@ def test_a_counters_window_misused_panics(steps):
 @pytest.mark.parametrize(
     "name, past",
     [(n, f"{n}_f") for n in ["ltake", "lgive", "hopen", "hclose", "lfold"]]
-    + [("ptake", "ltake_f"), ("pgive", "lgive_f")],
+    + [("ptake", "ltake_f"), ("pgive", "lgive_f"), ("klock_give", "klock_give_f")],
 )
 def test_a_checked_routines_name_is_the_entry_its_build_wants(name, past):
     # kernel/checks.s: with checks a call reaches the entry that checks,

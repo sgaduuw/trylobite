@@ -117,7 +117,9 @@ pub fn free_slot() -> Option[Proc] {
 // The next free_slot looks after it.
 pub fn claim(s: Proc, own: Proc) {
     sched::unlist(s); // its last tenant may still be on the lists
-    clear(s.addr() - 1, PCB_SIZE);
+    // All but its lock, the record's last word: a hart may hold it or wait on
+    // it, as one that read the slot before it was freed (design section 3.3).
+    clear(s.addr() - 1, PCB_SIZE - 3);
     s.set(PCB_SPACE, own.pid()); // before anything reaches its descriptors
     // The slot's last tenant had this ASID: a new epoch makes each hart drop its
     // translations before running the new one (see resume).

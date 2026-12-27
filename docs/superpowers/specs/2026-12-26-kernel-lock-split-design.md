@@ -157,7 +157,7 @@ holds that record's lock too (section 6).
 | `PCB_PEER` | `call`, `pass` | `P[x]`, and the server's `P` as the call is queued (6.1) |
 | Server side: `CALLERS`, the calling set `PCB_CALLING`, `TURN`, `SERVES`, `RETRY` | `call`, `receive`, `take`, `Proc::ready`, `retry_if` | `P[server]` |
 | Notices: `PENDING`, `IRQS`, `RANG`, `CLOSED`, `SIGNALS`, `NOTES`, `NFLAGS`, `INTRS` | `rouse` and callers, `mark_held`, `take_notice` | `P[x]` |
-| `PCB_INTR` | `mark_held`, `interrupted_caller` | `P[x]` |
+| `PCB_INTR` | `mark_held`, `interrupted_caller` | `P[server]`, the server its call is to: the mark is about that call, `mark_held` holds `P[server]` to rouse it, and `interrupted_caller` writes it inside `receive`'s hold (a caller's own `P` would be a take below `P[server]` for every lower caller). A stale mark, its call answered or its caller gone since, costs the server one `E_NOPROC` reply |
 | `PCB_MAIL`, `PCB_FULL` | `send`, `recv` | `P[receiver]` |
 | `PCB_RESV`, `PCB_PINNED` | `reserve`, `fill`, `release`; the copy | `P[client]` |
 | `PCB_DESCS` | `close`, `dup2`, `fdflags`, `give`, `reserve`, `fill`, `release`, `inherit`, `desc::ended`, `forget` | `D[process]` |
@@ -618,8 +618,12 @@ speedup is expected from these PRs; their cost is measured (section 9).
   measured 64 steps a call less on `receive_steps` and 0.56% on
   `make benchmark`. B4b (landed 2026-12-27): the calling set (Q-E),
   walked between the kept bounds; plain builds a few steps faster a
-  call, checked ones some 100 slower for the set's asserts. B4c: `P[x]` itself,
-  with `PCB_LOCK`; every way into `Proc::ready` from `ST_CALL`
+  call, checked ones some 100 slower for the set's asserts. B4c, in
+  three: B4c-1 the word, `PCB_LOCK`, last in the record so `claim`'s
+  clear leaves it, `Proc::lock`, `unlock`, `try_lock` and `held`, and
+  checked builds panicking at a give of `K` while any other lock is
+  held; B4c-2 `P[x]` at the 43 state changes; B4c-3 the fields and the
+  gone mark. Every way into `Proc::ready` from `ST_CALL`
   (`signal::interrupt`, `thread::end`, `ipc::ended`) holds `P[peer]` as
   well as `P[c]`, as it unmarks the caller in the server's set.
 - **B5. Descriptors, futexes, names, devices:** `D[x]`, `F[x]`,
