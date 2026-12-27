@@ -303,3 +303,49 @@ def test_a_stack_pointer_moved_in_a_way_the_walk_does_not_know_is_refused():
 def test_the_tryst_build_says_when_the_rust_part_is_not_built(tmp_path):
     with pytest.raises(BuildError, match=r"trykern\.s.*first"):
         kernel.build_tryst(tmp_path / "x.s", rust=tmp_path / "trykern.s")
+
+
+# kernel/checks.s names each checked routine by an .equ of its two entries,
+# so a call by that name reaches both (the review of 9321de8: the walk had
+# dropped every edge to a name that is no label).
+REACHES = [
+    ("ltake_a", "ltake_f"),
+    ("lgive_a", "lgive_f"),
+    ("kunlock", "lgive_f"),
+    ("krelock", "ltake_f"),
+    ("krelock", "hopen_f"),
+    ("krelock", "lfold_f"),
+    ("krelock", "hclose_f"),
+    ("kopen", "hopen_f"),
+]
+
+
+@pytest.mark.parametrize("entry, inner", REACHES)
+def test_the_assembly_walk_follows_a_checks_name(entry, inner):
+    goes, _ = stack.read_assembly([p.read_text() for p in kernel.ASSEMBLY])
+    calls = {f: to & set(goes) for f, to in goes.items()}
+    assert inner in stack.reached([entry], calls), (entry, inner)
+
+
+@pytest.mark.parametrize("entry", ["leaf_c", "leaf_f"])
+def test_a_frame_behind_an_equ_name_is_refused(entry, tmp_path, monkeypatch):
+    # Whichever entry the name picks, the walk reaches the frame, through a
+    # label the compiled code calls, as Tryst calls ltake_a (kernel/lock.s).
+    asm = tmp_path / "equ.s"
+    asm.write_text(
+        "leaf_c:\n        nop\nleaf_f:\n        mv    sp, t0\n        ret\n"
+        f"        .equ  leaf, {entry}\nleaf_a:\n        j     leaf\n"
+        "start:\n        call  rk_top\n"
+    )
+    monkeypatch.setattr(kernel, "ASSEMBLY", [*kernel.ASSEMBLY, asm])
+    with pytest.raises(BuildError, match="leaf_f moves the stack pointer"):
+        kernel.check_stack(rust("rk_top", 3, "call  leaf_a"))
+
+
+def test_a_jump_through_a_register_to_zero_falls_into_nothing():
+    # As kclose returns through t3 (kernel/lock.s): the label after it is
+    # no part of it (the review of 8e7baa5).
+    goes, _ = stack.read_assembly(
+        ["a:\n        mv    t3, ra\n        jalr  zero, 0(t3)\nb:\n        ret\n"]
+    )
+    assert "b" not in goes["a"]

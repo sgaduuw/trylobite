@@ -33,6 +33,7 @@
         # The Tryst part (tools/kernel.py builds it), code and data both in this
         # section: so before kernel/data.s, which changes to its own.
         .include "../kernel/kernel-tryst.s"
+        .include "../kernel/checks.s"       # after KCHECKS, which it reads
 
         .include "../kernel/data.s"
         # The Rust part (tools/kernel.py builds it): its code goes on in the

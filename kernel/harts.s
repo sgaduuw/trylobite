@@ -15,9 +15,11 @@ hart_leave:
         la    a0, msg_left
         call  kputs
         call  k$wake_one
+        call  kflush
         call  klock_give
         li    t0, -1
         li    t1, V_HART
-        sw    t0, HC_CONTROL(t1)       # the hart stops here
+        fence w, o                     # its last counters before the stop
+        sw    t0, HC_CONTROL(t1)       # the hart stops here (isa.md 5.6)
 1:      j     1b
         .nocompress

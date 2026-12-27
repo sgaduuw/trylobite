@@ -554,11 +554,14 @@ def test_notify_gives_one_notice_however_often_it_came():
 def test_an_alarm_wakes_receive_once_its_time_has_come():
     # A later alarm replaces an earlier one, NO_ALARM cancels, and the
     # alarm alone keeps the machine on: nobody is stuck while it is set.
+    # The first alarm is due well after its own call returns: at 3 harts in a
+    # build with checks that call took 1,822 ticks (MEASURED, detrytus
+    # a193b20, 2026-12-27), so a 1,000 tick alarm rang before it was replaced.
     program = """
         .gp   USER_GP
         csrr  s0, time
-        li    t0, 1000
-        add   a1, s0, t0
+        li    t0, 20000                # far enough that this call ends first:
+        add   a1, s0, t0               # it took 1,822 ticks at 3 harts, checked
         li    a0, SYS_ALARM            # replaced below
         li    a2, 0                    # the time's high word
         li    a3, ALARM_NOTICE
@@ -1019,8 +1022,11 @@ def notice_steps(rounds: int) -> int:
 # Steps a round of notice_steps may take. Measured 2026-12-25: 3,713
 # with receive walking PCB_CLOSED, PCB_SIGNALS and PCB_NOTES (81 words
 # each) once more after the notice to find none left, 2,255 with
-# PCB_NFLAGS saying none is. The bound sits about halfway.
-STEPS_PER_NOTICE = 3_000
+# PCB_NFLAGS saying none is. Measured 2026-12-27: 2,490 on main, 3,005
+# with the leaf locks (#234, B1), each pass taking its hart's H twice;
+# the walk would add about the 1,458 again (not measured with them). The
+# bound sits about halfway.
+STEPS_PER_NOTICE = 3_700
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)

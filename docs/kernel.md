@@ -235,7 +235,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 67 | `fill(pid, fd, handle)` | puts the caller's `handle`, 0 to 242, in descriptor `fd`, which it reserved for the call of `pid` it still holds: `fd`; −10 no such handle, −2 `pid` is not waiting for the caller (its process ended, say: then nobody has the handle), −8 `fd` is not reserved for that call |
 | 68 | `orphaned(pgrp)` | 1 if group `pgrp` is orphaned (no process of it has a living parent outside it, so nothing is left to continue it), else 0; −2 an empty group, −10 out of range |
 | 69 | `pass(pid, to, x, y)` | hands the call of process `pid`, which the caller holds, to server `to`, as if `pid` had called it there, with the words `PASSED` (−81), the caller's process, `x` and `y` (Messages for servers): 0; −2 if `pid` is not waiting for the caller or there is no process `to`, −3 if `to` is the caller or `pid`, and then the caller still holds the call |
-| 70 | `conout(buffer, n)` | prints the `n` trytes at `buffer` on the console, whole, under the kernel lock, but not into the kernel's log (The console): 0; −21 for a caller that does not drive the console (a thread of its driver included, as for `arm`), −10 for `n` below 0, −2 if any of it is outside the caller's memory, and then nothing is printed |
+| 70 | `conout(buffer, n)` | prints the `n` trytes at `buffer` on the console, whole, under the console's lock, but not into the kernel's log (The console): 0; −21 for a caller that does not drive the console (a thread of its driver included, as for `arm`), −10 for `n` below 0, −2 if any of it is outside the caller's memory, and then nothing is printed |
 
 Numbers 9, 11, 12 and 14 are free: console input, blocks and
 files are not system calls but calls to the console server, the disk
@@ -328,17 +328,21 @@ the kernel started the hart, 0 for hart 0), each with its high word in
 processes in user mode: `ktrap` adds each stretch from `resume`, as it
 does to the process's `PI_CPU`) and `HI_IDLE` (ticks it has waited for
 work in `idle`, up to the moment its `wfi` ends) and `HI_LOCK` (ticks
-it has waited for the kernel lock: `klock_take` reads the clock only
-when it finds the lock held, and adds the wait once it holds it); the
+it has waited for the kernel's locks: `ltake` reads the clock only when
+it finds a lock held, and the hart adds what it waited in its counters'
+window, at `ktrap`, `resume` and after `idle`); the
 rest of `HI_TIME - HI_STARTED` it spent in the kernel. A stretch of user
 mode or idle still under way counts up to `HI_TIME`, a lock wait only
-once it ends. Each hart writes only its own counters, under the kernel
-lock as `hartinfo` and `proc` read them; before a trapped or woken hart
-holds the lock it only leaves the time it stopped (`hart_left`,
-`hart_woke`). A reading counts an open stretch up to that time, or up to
-its own clock if the time is later or not yet there, and leaves where it
-counted to (`hart_seen`, `hart_dozed`); the hart then counts the stretch
-at least that far. So no reading passes its own `HI_TIME` or shows less
+once it ends. Each hart writes only its own counters, in a window of
+its sequence count (`hart_seq`, kernel/lock.s), and `hartinfo` and
+`proc` read them between two looks at the count, again if a window
+overlapped; before a trapped or woken hart holds the lock it only leaves
+the time it stopped (`hart_left`, `hart_woke`). A reading counts an open
+stretch up to that time, or up to its own clock if the time is later or
+not yet there, and raises a floor to where it counted (`hart_seen`,
+`hart_dozed`, with `lr` and `sc`) before it looks at that time again;
+the hart stores the time before it reads the floor, and counts the
+stretch at least that far (design section 5.5). So no reading passes its own `HI_TIME` or shows less
 than an earlier one, and a tool that subtracts two readings gets each
 hart's shares of the time between them; an absent hart is `E_NOHART`.
 A process's stretch under way is its hart's, so `proc` ends it the same
@@ -439,9 +443,10 @@ change goes through one function (`Proc::enter`, proc.tst), which adds
 the ticks since the last to the word of the state it leaves. Each word
 goes past the largest word, +H27, after some 44 days at a microsecond a
 tick, as `PI_CPU` does. `PI_LOCK` is the part of `PI_SYS` the slot
-waited for the kernel lock. A slot waits for it only as it enters the
-kernel from user mode, and `ktrap` adds each wait once it holds the
-lock (`klock_take` leaves the ticks it waited in `t1`), so a wait under
+waited for the kernel's locks. A slot waits for the kernel lock only as
+it enters the kernel from user mode, and `ktrap` adds the wait once it
+holds the lock, in its hart's window (`lfold`, kernel/lock.s); a wait for
+any other lock is added as its hart resumes a slot, so a wait under
 way counts as kernel time until it ends and neither word ever shows less
 than it did; kernel work is `PI_SYS` less `PI_LOCK`, which one reading
 may show high by a wait not yet ended. The harts' `HI_LOCK` together are
@@ -1191,9 +1196,13 @@ while a program waits, and `eof` closes it. The kernel still writes
 its own messages, and `putc` and `puts`, to the console's output
 directly: they are its log. The server's output goes through the kernel
 too, a chunk at a time (`conout`, which only the console's driver may
-call), but not into the log: each chunk is printed under the kernel
-lock, as the kernel's own lines are, so that on several harts neither
-lands inside the other. The server stored each tryte to the output
+call), but not into the log: each chunk is printed under `C`, the
+console's lock, as the kernel's own lines are, so that on several harts
+neither lands inside the other. Each hart gathers the kernel's lines in
+a line of its own and prints it under `C` at its newline, when it fills,
+or when the hart leaves the kernel (kernel/console.s), so a line of
+up to `CON_LINE` code points is never cut by another hart's, whatever
+locks it holds while it composes it. The server stored each tryte to the output
 register itself before, from user mode, and a kernel line printed on
 another hart meanwhile came out mixed into a program's
 (docs/decisions/2026-12-25-the-console-server-prints-through-the-kernel.md).

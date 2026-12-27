@@ -181,6 +181,20 @@
 
         .equ  HART_MAX, 4
         .equ  NHART, 2 * HART_MAX + 1
+
+# --- locks (kernel/lock.s; docs/superpowers/specs/2026-12-26-kernel-lock-
+# split-design.md, section 6) ---------------------------------------------
+# Each lock's rank, as the value a hart adds to its lock_held while it holds
+# a lock of that rank: 9 to the power of its place in the order. A hart may
+# take a lock only while it holds none of the same or a later rank, which is
+# lock_held below that value: two trits a rank keep the earlier ranks' sum
+# below it. K, the kernel lock, comes first; the leaves last.
+        .equ  LOCK_K, 1                   # K: the kernel lock (klock)
+        .equ  LOCK_PAGES, 43046721        # 9^8: the free pages (pages.tst)
+                                          # 9^9 was H, a sequence count since B1
+        .equ  LOCK_CLOCK, 3486784401      # 9^10: the time of day's offset
+        .equ  LOCK_C, 31381059609         # 9^11: the console and the log
+        .equ  CON_LINE, 243               # code points in each hart's line (kernel/console.s)
         .equ  HC_STATE, -12               # -1 absent, 0 stopped, +1 running
         .equ  HC_START_PC, -9
         .equ  HC_START_ARG, -6
@@ -737,8 +751,8 @@
                                           # (HI_LOCK)
         .equ  HI_TIMEH,  12
         .equ  HI_STARTEDH, 15
-        .equ  HI_LOCK,   18               # ticks it waited for the kernel lock
-                                          # (klock_take), the rest of what is not
+        .equ  HI_LOCK,   18               # ticks it waited for the kernel's locks
+                                          # (kernel/lock.s), the rest of what is not
                                           # user or idle being kernel work
         .equ  HARTINFO,  21               # trytes hartinfo fills, from HI_TIME - 1
 

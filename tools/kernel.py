@@ -153,12 +153,22 @@ def check_stack(text: str) -> int:
     return depth
 
 
+def tryst_section(checks: bool = False, **kwargs) -> str:
+    """The kernel's Tryst section's text (kwargs as tools/build.py's
+    section takes them). The assembly's own checks (kernel/lock.s) go with
+    the Tryst's debug asserts: the assembler has no conditional assembly,
+    so kernel/checks.s picks a routine's checked entry or the one past its
+    checks by KCHECKS, which this defines."""
+    text = section(TRYST, "k$", {"layout": LAYOUT}, checks=checks, **kwargs)
+    return f"{text}\n        .equ  KCHECKS, {int(checks)}\n"
+
+
 def build_tryst(out: Path = TRYST_OUT, checks: bool = False, rust: Path = OUT) -> Path:
     """The kernel's Tryst section, written to out, the stack checked with
     the Rust part's."""
     if not rust.exists():
         raise BuildError(f"{rust} is not built: build the Rust part first")
-    text = section(TRYST, "k$", {"layout": LAYOUT}, checks=checks)
+    text = tryst_section(checks)
     check_stack(f"{rust.read_text()}\n{text}")
     out.write_text(text)
     return out

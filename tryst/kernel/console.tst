@@ -1,6 +1,7 @@
-// The kernel's own messages: kernel/console.s prints and keeps the log. And
-// the console driver's output (conout), printed the same way, under the
-// kernel lock, so that neither lands inside the other's line.
+// The kernel's own messages: kernel/console.s prints and keeps the log, a
+// hart's line at a time under C. And the console driver's output (conout),
+// printed under C after the hart's line, so that neither lands inside the
+// other's line.
 
 use devices;
 use layout::E_INVAL;
@@ -21,8 +22,8 @@ extern fn kconout(at: Word, n: Word);
 
 // Print code point `c`.
 pub fn putc(c: Word) {
-    // SAFETY: kernel/console.s's, under the kernel lock: it writes the
-    // console and the log, no Tryst value.
+    // SAFETY: kernel/console.s's: it writes this hart's line, and the
+    // console and the log under C, no Tryst value.
     unsafe { kputc(c) }
 }
 
@@ -96,7 +97,7 @@ pub fn conout(p: Proc) -> Word {
     left = n;
     while left > 0 {
         let some = page_left(at).min(left);
-        // SAFETY: kernel/console.s's, under the kernel lock: `some` (> 0)
+        // SAFETY: kernel/console.s's, under C: `some` (> 0)
         // trytes of the caller's page from user_at's address, which the loop
         // above found.
         unsafe { kconout(user_at(p, at), some) };

@@ -1,5 +1,6 @@
 """Boot, isolation, preemption, faults and messages."""
 
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -28,6 +29,10 @@ from tests.kernel import (
     start,
 )
 from tools import room
+
+# A build with checks: the Tryst's debug asserts and kernel/lock.s's order
+# check (FSD_CHECKS, as conftest builds the kernel).
+CHECKED = bool(os.environ.get("FSD_CHECKS"))
 
 
 def test_demo_boots_spawns_passes_messages_and_powers_off():
@@ -568,10 +573,10 @@ BOOT_PAGES = "        call  k$page_init              # the free pages (pages.tst
 @pytest.mark.parametrize(
     "extra, says",
     [
-        ("call  klock_take", "took the kernel lock it holds"),
+        ("call  klock_take", "took a lock out of order"),
         (
             "call  klock_give\n        call  klock_give",
-            "gave the kernel lock it does not hold",
+            "gave a lock it does not hold",
         ),
     ],
 )
@@ -584,3 +589,177 @@ def test_misusing_the_kernel_lock_panics(extra, says):
     assert r.exit_code == 99, r.console
     assert f"trylobite: panic, a hart {says}\n" in r.console, r.console
     assert "starting init" not in r.console, r.console
+
+
+def lock_calls(op: str, locks: list[tuple[str, str]]) -> str:
+    """Assembly that runs ltake or lgive on each (lock word, rank) in turn."""
+    return "".join(
+        f"        la    t0, {word}\n        li    t1, {rank}\n        call  {op}\n"
+        for word, rank in locks
+    )
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        (("con_lk", "LOCK_C"), ("pages_lk", "LOCK_PAGES")),  # C is the last
+        (("pages_lk", "LOCK_PAGES"), ("clock_lk", "LOCK_PAGES")),  # one rank, twice
+        (("clock_lk", "LOCK_CLOCK"), ("clock_lk", "LOCK_CLOCK")),  # the same
+    ],
+)
+@pytest.mark.skipif(not CHECKED, reason="the order check is in builds with checks")
+def test_a_lock_taken_out_of_order_panics(first, second):
+    # Boot holds K, the first lock. A hart may take a lock only while it
+    # holds none of the same rank or a later one (kernel/lock.s): the
+    # design's only check against deadlock, so out of order is a panic,
+    # not a hart that may one day wait forever.
+    # Both given back at once: a take that got through would leave boot to
+    # run on, not to panic later where it takes one of them again.
+    takes = lock_calls("ltake", [first, second]) + lock_calls("lgive", [second, first])
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{takes}{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=2_000_000)
+    assert r.exit_code == 99, r.console
+    assert "trylobite: panic, a hart took a lock out of order\n" in r.console, r.console
+    assert "starting init" not in r.console, r.console
+
+
+def test_locks_taken_in_order_may_be_given_in_any():
+    # PAGES then C is in order; giving PAGES first must leave the hart
+    # holding C alone, and giving C nothing, or boot's own PAGES (pages.tst)
+    # would panic.
+    locks = [("pages_lk", "LOCK_PAGES"), ("con_lk", "LOCK_C")]
+    steps = lock_calls("ltake", locks) + lock_calls("lgive", locks)
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
+    assert r.exit_code == 0, r.console
+    assert "trylobite: starting init\n" in r.console, r.console
+
+
+def asm(*lines: str) -> str:
+    """Kernel assembly, one instruction a line, indented as the kernel's."""
+    return "".join(f"        {line}\n" for line in lines)
+
+
+READ_OWN = asm("li    a0, HART_MAX", "call  seq_begin")
+# The windows take this hart's entry in the hart tables in t5 (kernel/lock.s).
+ENTRY = asm("addi  t5, tp, HART_MAX", "shi   t5, t5, 1")
+WINDOW_MISUSES = {
+    "nested": ENTRY + asm("call  hopen", "call  hopen"),
+    "closed unopened": ENTRY + asm("call  hclose"),
+    "read from inside": ENTRY + asm("call  hopen") + READ_OWN,
+}
+
+
+@pytest.mark.parametrize("steps", WINDOW_MISUSES.values(), ids=WINDOW_MISUSES.keys())
+@pytest.mark.skipif(not CHECKED, reason="the window checks are in builds with checks")
+def test_a_counters_window_misused_panics(steps):
+    # H[h] is a sequence count (kernel/lock.s): a window opened twice, closed
+    # unopened, or read by its own hart from inside, where it would spin
+    # forever, is a kernel bug, and a build with checks says so.
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=2_000_000)
+    assert r.exit_code == 99, r.console
+    assert "trylobite: panic, a hart misused a counters window\n" in r.console, (
+        r.console
+    )
+
+
+@pytest.mark.parametrize("name", ["ltake", "lgive", "hopen", "hclose", "lfold"])
+def test_a_checked_routines_name_is_the_entry_its_build_wants(name):
+    # kernel/checks.s: with checks a call reaches the entry that checks,
+    # without them the one past the checks, which is what makes them free
+    # there. A swapped choice would be correct, only slower, so nothing
+    # else would see it (the review of 9321de8).
+    image = build(DONE)
+    assert image.labels[f"{name}_c"] != image.labels[f"{name}_f"], name  # it checks
+    entry = f"{name}_c" if CHECKED else f"{name}_f"
+    assert image.symbols[name] == image.labels[entry], name
+
+
+# The largest word less one: closed (low trit 0), two windows from the wrap.
+NEAR_WRAP = (3**27 - 1) // 2 - 1
+SEED_NEAR_WRAP = asm(
+    f"li    t0, {NEAR_WRAP}",
+    "addi  t2, tp, HART_MAX",
+    "shi   t2, t2, 1",
+    "la    t1, hart_seq",
+    "add   t1, t1, t2",
+    "sw    t0, 0(t1)",
+)
+
+
+@pytest.mark.skipif(not CHECKED, reason="the window checks are in builds with checks")
+def test_a_counters_window_count_survives_the_words_wrap():
+    # Every window changes the count, so it wraps in time: the class that
+    # says closed or open has to be the same on both sides of the wrap, or
+    # a reader waits forever on a closed window (the review of a98b1a4).
+    steps = SEED_NEAR_WRAP
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
+    assert r.exit_code == 0, r.console
+    assert "trylobite: starting init\n" in r.console, r.console
+
+
+def test_a_reader_passes_a_closed_count_past_the_words_wrap():
+    # A window from NEAR_WRAP wraps the count to 1 - M, closed and negative:
+    # a reader that tested a sign, not the low trit, would spin forever.
+    steps = SEED_NEAR_WRAP + ENTRY + asm("call  hopen", "call  hclose") + READ_OWN
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
+    assert r.exit_code == 0, r.console
+    assert "trylobite: starting init\n" in r.console, r.console
+
+
+def test_a_counters_window_opened_and_closed_lets_a_reader_through():
+    # Boot's own hart opens and closes its window, then reads its count, as
+    # hartinfo would from another hart: closed, the read does not wait.
+    steps = ENTRY + asm("call  hopen", "call  hclose") + READ_OWN
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
+    assert r.exit_code == 0, r.console
+    assert "trylobite: starting init\n" in r.console, r.console
+
+
+@pytest.mark.parametrize("harts", [1], indirect=True)  # no other line between
+def test_a_line_without_a_newline_is_in_the_log_once_its_call_returns():
+    # Each hart gathers a line before C puts it on the console and in the
+    # log (kernel/console.s): a prompt has no newline, so the end of the
+    # call's pass has to put it out, or it waits for another line.
+    logs = f"""
+        li    a0, SYS_LOG
+        li    a1, 0
+        li    a2, 0
+        li    a3, 999999999          # past the end: a1 says where it is
+        sys
+        mv    s1, a1
+        la    a1, msg
+        li    a0, SYS_PUTS
+        sys
+        la    a1, buf
+        li    a2, 100
+        mv    a3, s1
+        li    a0, SYS_LOG
+        sys
+        {exit_with("a0")}
+msg:    .string "prompt"
+buf:    .zero 300
+    """
+    result = run(SPAWN_BOTH, logs)
+    assert result.code_of(1) == len("prompt"), result.console
+    assert "prompt" in result.console
+
+
+def test_a_line_longer_than_a_harts_line_prints_whole():
+    # A hart's line holds CON_LINE trytes; a longer one goes out as it
+    # fills, in order and nothing lost.
+    long = "x" * 3000
+    puts = f"""
+        la    a1, msg
+        li    a0, SYS_PUTS
+        sys
+        {exit_with("a0")}
+msg:    .string "{long}\\n"
+    """
+    result = run(SPAWN_BOTH, puts)
+    assert result.code_of(1) == 0, result.console
+    assert f"{long}\n" in result.console

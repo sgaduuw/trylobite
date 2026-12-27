@@ -152,10 +152,26 @@ pipe.
   the lock word says which hart holds it. Code before `klock_take` touches only
   the trapping process's own record, and of the counts only the time it
   stopped: ktrap's `hart_left` and, after a `wfi`, idle's `hart_woke`.
-  The counts themselves are written under the lock. A reader takes such
-  a time as an end only if it is no later than its own clock, and leaves
-  the end it counted to (`hart_seen`, `hart_dozed`), which ktrap and idle
-  then count to at least (tests/test_proc_times.py).
+  The counts themselves are written under the lock, in the hart's own
+  window of its sequence count (`hopen`, `hclose`: H[h] is no lock), and
+  read between two looks at the count (`lock::read_begin`,
+  `read_same`). A reader takes such a time as an end only if it is no
+  later than its own clock; one it finds still open it ends at the later
+  of its clock and the floor, raising the floor (`hart_seen`, `hart_dozed`, `lock::raise`) before it
+  looks again, and ktrap and idle read the floor only inside their
+  window, whose open fence orders their store first, and count to at
+  least it (tests/test_proc_times.py; design section 5.5).
+- **The finer locks, while K still holds** (#234, phase B of
+  `docs/superpowers/specs/2026-12-26-kernel-lock-split-design.md`). Each
+  is taken at every writer of what it guards, as if K were gone:
+  `PAGES` (the free pages: reserve with `pages::reserve` before taking,
+  in one hold), `CLOCK` and `C` (the console and log); each hart's `H`
+  is a sequence count instead, as above.
+  `kernel/data.s` says what each guards, `include/layout.s` (`LOCK_*`)
+  their order. A build with checks (`FSD_CHECKS=1`) panics on a take out
+  of order and asserts in each guarded word's setter (`kdata.tst`) that
+  its writer holds the lock. A new writer of guarded data takes the lock;
+  a new lock gets a rank in that order.
 - **Physical memory is reached through the direct map**
   (`physical + DMAP`). Never free a page while it is part of the active
   address space: switch `ptbr` away first, as `release` does.

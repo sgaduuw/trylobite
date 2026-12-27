@@ -1,7 +1,6 @@
 // Address spaces: a process's page tables, and the pages it gets as it goes: its
 // stack, block windows and heap (docs/kernel.md, Memory). mem.tst reads them.
 
-use kdata;
 use layout::BRK_QUERY;
 use layout::CAUSE_DIV_ZERO;
 use layout::CAUSE_LOAD_PAGE;
@@ -68,7 +67,7 @@ fn map(own: Proc, e: Word, page: Word) {
 
 // The tables of new process `s`, and its image's pages, `above` of them past its
 // own: copies of the build's, from page `image` on, or with `image` 0 zeroed, for
-// what loads it to fill. The caller has checked that the pages are there.
+// what loads it to fill. The caller has reserved the pages (pages.tst).
 pub fn make(s: Proc, image: Word, above: Word) {
     let root = pages::alloc();
     let mid = pages::alloc();
@@ -131,14 +130,20 @@ pub fn grow_stack(own: Proc, need: Word) -> bool {
     if need <= have {
         return true;
     }
-    if need > -STACK_LEAF || kdata::free_count() < need - have {
+    if need > -STACK_LEAF || !pages::reserve(need - have) {
         return false;
     }
-    for k in have + 1..need + 1 {
+    stack_to(own, need);
+    true
+}
+
+// Map process `own`'s stack down to `need` pages, at least what it has, from
+// pages the caller reserved.
+pub fn stack_to(own: Proc, need: Word) {
+    for k in own.get(PCB_STACK) + 1..need + 1 {
         map(own, -k, pages::alloc());
     }
     own.set(PCB_STACK, need);
-    true
 }
 
 // Thread `p` faulted at `a`: true if it goes on. A load or store into a page of
@@ -178,7 +183,7 @@ pub fn window(p: Proc) -> Word {
     if window_page(own, k) != 0 {
         return 0;
     }
-    if kdata::free_count() == 0 {
+    if !pages::reserve(1) {
         return E_NOMEM;
     }
     map(own, k - LEAF_HALF, pages::alloc());
@@ -202,7 +207,7 @@ pub fn brk(p: Proc) -> Word {
         }
         need = builtin::max(have, (end - start + PAGE - 1) / PAGE);
     }
-    if kdata::free_count() < need - have {
+    if !pages::reserve(need - have) {
         return E_NOMEM;
     }
     for k in have..need {
