@@ -70,15 +70,15 @@ idle:
         addi  t0, t0, IE_TIMER
 2:      csrw  sie, t0
         call  kflush                   # what this pass printed
+        addi  t5, tp, HART_MAX         # t5: its entry in the tables of
+        shi   t5, t5, 1                # what harts do with their time
         call  hopen                    # its counters, in its window
-        addi  t1, tp, HART_MAX         # s2: its entry in the tables of
-        shi   s2, t1, 1                # what harts do with their time
         la    t1, hart_waits           # it waits from now (hartinfo)
-        add   t1, t1, s2
+        add   t1, t1, t5
         csrr  t2, time
         sw    t2, 0(t1)
         la    t6, hart_woke            # t6: when its wfi ends, 0 till then
-        add   t6, t6, s2
+        add   t6, t6, t5
         sw    zero, 0(t6)
         li    t1, hart_dozed - hart_woke # and how far a look counted it
         add   t1, t6, t1               # (hart_dozed, info.tst's idle_end):
@@ -86,8 +86,8 @@ idle:
         call  hclose
         call  klock_give               # on the kernel's page table (ktrap)
         wfi
-        csrr  t5, time                 # it has work from now: re-taking the
-        sw    t5, 0(t6)                # lock counts as waiting for it (HI_LOCK),
+        csrr  s2, time                 # it has work from now: re-taking the
+        sw    s2, 0(t6)                # lock counts as waiting for it (HI_LOCK),
         call  klock_take               # and hartinfo ends its idle here, or
         call  hopen                    # where a look counted it to
         li    t2, 0                    # (its lock waits are no process's)
@@ -96,17 +96,17 @@ idle:
         li    t1, hart_dozed - hart_woke
         add   t1, t6, t1               # it to, if later: no later look may
         lw    t1, 0(t1)                # show less
-        sub   t3, t1, t5
+        sub   t3, t1, s2
         blez  t3, 5f
-        mv    t5, t1
+        mv    s2, t1
 5:
         la    t1, hart_waits           # the ticks it waited, under the lock
-        add   t1, t1, s2               # as hartinfo reads them
+        add   t1, t1, t5               # as hartinfo reads them
         lw    t0, 0(t1)
         sw    zero, 0(t1)
-        sub   t0, t5, t0
+        sub   t0, s2, t0
         la    t1, hart_idle
-        add   t1, t1, s2
+        add   t1, t1, t5
         lw    t2, 0(t1)
         add   t2, t2, t0
         sw    t2, 0(t1)

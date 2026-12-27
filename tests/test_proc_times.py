@@ -639,10 +639,10 @@ KTRAP = (
     AGAIN.format(seen="hart_seen", at="t5", stored="t0"),
 )
 WOKE = (
-    "        csrr  t5, time                 # it has work from now: re-taking the\n",
-    "        sw    t5, 0(t6)                "
+    "        csrr  s2, time                 # it has work from now: re-taking the\n",
+    "        sw    s2, 0(t6)                "
     "# lock counts as waiting for it (HI_LOCK),\n",
-    AGAIN.format(seen="hart_dozed", at="s2", stored="t5"),
+    AGAIN.format(seen="hart_dozed", at="t5", stored="s2"),
 )
 
 

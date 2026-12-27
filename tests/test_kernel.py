@@ -641,10 +641,12 @@ def asm(*lines: str) -> str:
 
 
 READ_OWN = asm("li    a0, HART_MAX", "call  seq_begin")
+# The windows take this hart's entry in the hart tables in t5 (kernel/lock.s).
+ENTRY = asm("addi  t5, tp, HART_MAX", "shi   t5, t5, 1")
 WINDOW_MISUSES = {
-    "nested": asm("call  hopen", "call  hopen"),
-    "closed unopened": asm("call  hclose"),
-    "read from inside": asm("call  hopen") + READ_OWN,
+    "nested": ENTRY + asm("call  hopen", "call  hopen"),
+    "closed unopened": ENTRY + asm("call  hclose"),
+    "read from inside": ENTRY + asm("call  hopen") + READ_OWN,
 }
 
 
@@ -696,7 +698,7 @@ def test_a_reader_passes_a_closed_count_past_the_words_wrap():
         "add   t1, t1, t2",
         "sw    t0, 0(t1)",
     )
-    steps = seed + asm("call  hopen", "call  hclose") + READ_OWN
+    steps = seed + ENTRY + asm("call  hopen", "call  hclose") + READ_OWN
     kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
     r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
     assert r.exit_code == 0, r.console
@@ -706,7 +708,7 @@ def test_a_reader_passes_a_closed_count_past_the_words_wrap():
 def test_a_counters_window_opened_and_closed_lets_a_reader_through():
     # Boot's own hart opens and closes its window, then reads its count, as
     # hartinfo would from another hart: closed, the read does not wait.
-    steps = asm("call  hopen", "call  hclose") + READ_OWN
+    steps = ENTRY + asm("call  hopen", "call  hclose") + READ_OWN
     kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
     r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
     assert r.exit_code == 0, r.console

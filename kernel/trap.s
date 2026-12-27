@@ -27,7 +27,8 @@ ktrap:
         mv    s0, sp                   # s0: the current process, from here on
         lw    tp, PCB_HART(s0)         # tp: this hart's number (see resume)
         addi  t5, tp, HART_MAX         # t5: its entry in the hart tables
-        shi   t5, t5, 1                # (klock_take leaves t5 alone)
+        shi   t5, t5, 1                # (klock_take leaves t5 alone, and
+                                       # the window and lfold take it)
         csrr  t0, time                 # its stretch of user mode ends now:
         la    t2, hart_left            # the one word written before the
         add   t2, t2, t5               # lock (tests/test_proc_times.py)
@@ -56,10 +57,10 @@ ktrap:
         add   t2, t2, t5
         sw    zero, 0(t2)
         la    t2, hart_user
-        add   t5, t5, t2
-        lw    t2, 0(t5)
+        add   t3, t5, t2               # (t5 stays: hclose takes it)
+        lw    t2, 0(t3)
         add   t2, t2, t0
-        sw    t2, 0(t5)
+        sw    t2, 0(t3)
         call  hclose
         li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
                                        # tp is set above; t0 is free
@@ -137,6 +138,8 @@ resume:
                                        # (harts.tst): every way back to user
                                        # mode passes here, under the lock
         call  kflush                   # what this pass printed, a line at most
+        addi  t5, tp, HART_MAX         # t5: its entry in the hart tables,
+        shi   t5, t5, 1                # for the window and lfold
         call  hopen
         sw    tp, PCB_HART(s0)         # for ktrap, which cannot read hartid;
         fence w, w                     # only here, after the open count and
@@ -145,10 +148,10 @@ resume:
                                        # sees this hart sees its window (proc)
         mv    t2, s0                   # what it waited for the finer locks,
         call  lfold                    # to the process it runs (lfold)
-        addi  t1, tp, HART_MAX         # this hart is in user mode from now
-        shi   t1, t1, 1                # (hartinfo), and so is the process
-        la    t2, hart_ran             # (ktrap counts it; proc reads it):
-        add   t1, t1, t2               # here, not before retry, which runs
+        la    t2, hart_ran             # this hart is in user mode from now
+        add   t1, t5, t2               # (hartinfo), and so is the process
+                                       # (ktrap counts it; proc reads it):
+                                       # here, not before retry, which runs
         csrr  t0, time                 # its call again in the kernel and
         sw    t0, 0(t1)                # may block it there. hart_left and
         sw    t0, PCB_RAN(s0)          # hart_seen start where it does: a

@@ -16,7 +16,9 @@
 # layout.s), and taking one while it holds one of the same rank or a later
 # one panics: the order of section 6 of the design, its only check against
 # deadlock. A second take of a lock the hart holds is out of order too,
-# with checks or without. Each hart has its own kernel stack
+# with checks or without. The checks on the routines every trap runs are
+# each a prefix, NAME_c, that falls into NAME_f, and kernel/checks.s says
+# which one a call reaches. Each hart has its own kernel stack
 # (kernel/data.s): none is shared.
 
         .compress
@@ -38,9 +40,7 @@
 # hart_lock (hartinfo's HI_LOCK) and the thread's PCB_TLOCK, and leaves
 # them in t1: 0 if it did not wait, as the sc that took it left it. tp
 # must be the hart's number, as it is at every call. Clobbers t0..t4.
-ltake:
-        li    t3, KCHECKS
-        beqz  t3, 5f
+ltake_c:                               # with checks (kernel/checks.s): the order
         addi  t4, tp, HART_MAX
         shi   t4, t4, 1                # t4: its entry in the hart tables
         la    t2, lock_held
@@ -49,7 +49,8 @@ ltake:
         bge   t3, t1, lock_order       # it holds this rank or a later one
         add   t3, t3, t1
         sw    t3, 0(t2)                # only this hart reads it
-5:      li    t3, 0                    # t3: when it began to wait, 0 if not
+ltake_f:
+        li    t3, 0                    # t3: when it began to wait, 0 if not
         addi  t4, tp, HART_MAX + 1     # t4: this hart, as the word says it
 1:      lr    t1, (t0)
         beqz  t1, 2f
@@ -76,23 +77,21 @@ ltake:
 4:      ret
 
 # lgive: let the lock at t0, of rank t1, go; this hart must hold it.
-# Clobbers t0..t2.
-lgive:
+# Clobbers t0..t2 (t1 only with checks).
+lgive_c:                               # with checks: the rank off its sum,
+        sub   t1, zero, t1             # first, as a give of a lock it does
+        la    t2, lock_held + 3 * HART_MAX # not hold panics anyway; amoadd as
+        add   t2, t2, tp               # no register is left for a load
+        add   t2, t2, tp               # (its entry: 3 (tp + HART_MAX))
+        add   t2, t2, tp
+        amoadd zero, t1, (t2)          # only this hart reads it
+lgive_f:
         lw    t2, 0(t0)
         sub   t2, t2, tp
         addi  t2, t2, -HART_MAX - 1
         bnez  t2, lock_not_ours
         amoswap.rl zero, zero, (t0)
-        li    t2, KCHECKS
-        beqz  t2, 1f
-        addi  t0, tp, HART_MAX
-        shi   t0, t0, 1
-        la    t2, lock_held
-        add   t0, t0, t2
-        lw    t2, 0(t0)
-        sub   t2, t2, t1
-        sw    t2, 0(t0)
-1:      ret
+        ret
 
 # klock_take, klock_give: K. As ltake and lgive.
 klock_take:
@@ -112,56 +111,53 @@ klock_give:
 # the value, and as 3^27 is a multiple of 3 the low trit survives the
 # word's wrap (a sign or a parity would not: the review of a98b1a4).
 #
-# hopen, hclose: this hart's window, around its writes. None nests, and
-# none calls a reader. The open count is ordered before the window's
-# reads and writes (fence w, rw: ktrap's and idle's reads of a floor must
-# not take a value from before it, design section 5.5), and the writes
-# before the closed count. kopen(k) and kclose(k) are the same for hart
-# k's window, for the kernel's Tryst (harts::start, for a hart it starts,
-# which is stopped), with the device fences of isa.md 5.6 around the
-# hart's HC_STATE read and HC_CONTROL start. Clobbers t0..t2 (kclose, t3).
+# hopen, hclose: this hart's window, around its writes, t5 its entry in
+# the hart tables, which its callers compute once (ktrap, resume). None
+# nests, and none calls a reader. The open count is ordered before the
+# window's reads and writes (fence w, rw: ktrap's and idle's reads of a
+# floor must not take a value from before it, design section 5.5), and
+# the writes before the closed count. kopen(k) and kclose(k) are the same
+# for hart k's window, for the kernel's Tryst (harts::start, for a hart
+# it starts, which is stopped), with the device fences of isa.md 5.6
+# around the hart's HC_STATE read and HC_CONTROL start. Clobbers t0, t1
+# (kopen and kclose t5, kclose t3).
 kopen:
         fence i, rw                    # after the read that found it stopped
-        shi   t0, a0, 1
+        shi   t5, a0, 1
+        j     hopen
+hopen_c:                               # with checks: not open already, as
+        la    t1, hart_seq             # windows do not nest
+        add   t0, t1, t5
+        lw    t1, 0(t0)
+        tex   t1, t1, 0, 1
+        bnez  t1, seq_open
+hopen_f:
         la    t1, hart_seq
-        add   t0, t0, t1
-        j     1f
-hopen:
-        addi  t0, tp, HART_MAX
-        shi   t0, t0, 1
-        la    t1, hart_seq
-        add   t0, t0, t1
-1:      lw    t1, 0(t0)
-        li    t2, KCHECKS
-        beqz  t2, 2f
-        tex   t2, t1, 0, 1
-        bnez  t2, seq_open             # open already: windows do not nest
-2:      addi  t1, t1, 1
+        add   t0, t1, t5
+        lw    t1, 0(t0)
+        addi  t1, t1, 1
         sw    t1, 0(t0)
         fence w, rw
         ret
 kclose:
-        mv    t3, ra                   # the tail clobbers t0..t2 only
-        shi   t0, a0, 1
-        la    t1, hart_seq
-        add   t0, t0, t1
-        call  hclose_at
+        mv    t3, ra                   # hclose clobbers t0, t1 only
+        shi   t5, a0, 1
+        call  hclose
         fence w, o                     # before the HC_CONTROL that starts it
         jalr  zero, 0(t3)
-hclose:
-        addi  t0, tp, HART_MAX
-        shi   t0, t0, 1
+hclose_c:                              # with checks: open
         la    t1, hart_seq
-        add   t0, t0, t1
-hclose_at:
-        fence w, w
+        add   t0, t1, t5
         lw    t1, 0(t0)
-        li    t2, KCHECKS
-        beqz  t2, 2f
-        tex   t2, t1, 0, 1
-        addi  t2, t2, -1
-        bnez  t2, seq_open             # not open
-2:      addi  t1, t1, 2
+        tex   t1, t1, 0, 1
+        addi  t1, t1, -1
+        bnez  t1, seq_open
+hclose_f:
+        fence w, w
+        la    t1, hart_seq
+        add   t0, t1, t5
+        lw    t1, 0(t0)
+        addi  t1, t1, 2
         sw    t1, 0(t0)
         ret
 
@@ -217,7 +213,8 @@ floor_raise:
 
 # lfold: move the ticks this hart waited for locks (lock_owed) to its
 # hart_lock and, with t2 a thread's record and not 0, to the thread's
-# PCB_TLOCK. In this hart's window (hopen). ktrap folds into the thread that
+# PCB_TLOCK. In this hart's window (hopen), t5 its entry as there. ktrap
+# folds into the thread that
 # trapped, resume into the one it runs, idle and a starting hart
 # (ksecondary) into none.
 # ponytail: a call that blocks leaves what it waited after ktrap's fold to
@@ -227,21 +224,18 @@ floor_raise:
 # this hart: proc validates the thread's words against that hart's count
 # (design section 5.5), so a fold elsewhere would pass it torn. Not met
 # today; it guards the move above. Clobbers t0, t1, t3, t4.
-lfold:
-        li    t0, KCHECKS
-        beqz  t0, 3f
-        beqz  t2, 3f
+lfold_c:                               # with checks: this hart's thread
+        beqz  t2, lfold_f
         lw    t0, PCB_HART(t2)
-        bne   t0, tp, seq_open         # not this hart's thread
-3:      addi  t0, tp, HART_MAX
-        shi   t0, t0, 1
+        bne   t0, tp, seq_open
+lfold_f:
         la    t1, lock_owed
-        add   t1, t1, t0
+        add   t1, t1, t5
         lw    t3, 0(t1)
         beqz  t3, 1f
         sw    zero, 0(t1)
         la    t1, hart_lock
-        add   t1, t1, t0
+        add   t1, t1, t5
         lw    t4, 0(t1)
         add   t4, t4, t3
         sw    t4, 0(t1)
@@ -288,13 +282,15 @@ kunlock:
         ret
 
 krelock:
-        mv    t5, ra
+        mv    a1, ra
         call  klock_take
+        addi  t5, tp, HART_MAX
+        shi   t5, t5, 1
         call  hopen
         mv    t2, a0
         call  lfold
         call  hclose
-        mv    ra, t5
+        mv    ra, a1
         ret
 
 # A take out of order, a give of a lock it does not hold, a driver's

@@ -575,7 +575,8 @@ speedup is expected from these PRs; their cost is measured (section 9).
   newline (kernel/console.s), not across whatever composes a message;
   and the order check is in builds with checks only (`KCHECKS`, which
   `tools/kernel.py --checks` defines, since the assembler has no
-  conditional assembly), as Q-I said. Prerequisite 6, the hold probe's
+  conditional assembly; `kernel/checks.s` picks each routine's checked
+  entry or the one past its checks), as Q-I said. Prerequisite 6, the hold probe's
   per-hart table, stays with the probe (`diag-hold`). See
   docs/decisions/2026-12-27-the-leaf-locks.md.
 - **B2. Address spaces:** page tables under `PAGES`, the release-ordered `map`.

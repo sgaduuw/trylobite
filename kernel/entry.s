@@ -35,6 +35,8 @@ ksecondary:
         li    t0, 0
         csrw  sscratch, t0
         call  klock_take
+        addi  t5, tp, HART_MAX         # t5: its entry in the hart tables
+        shi   t5, t5, 1
         call  hopen                    # what it waited for K is its own,
         li    t2, 0                    # no process's (lfold)
         call  lfold
