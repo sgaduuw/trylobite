@@ -170,9 +170,13 @@ def test_the_clocks_microseconds_stay_below_a_second():
     child += report().split("sys\n", 1)[1]  # its putn
     result = run(STARTER, child, clock=NOW)
     largest, carried, seconds = said(result)[:3]
-    # Every moment near the second was read, before it and after.
+    # Every moment near the second was read, before it and after, but for
+    # a round a timer interrupt lands in: it reads a little later, and the
+    # one due to read MICROS - 1 then carries (B1's checked kernel moved the
+    # interrupts onto it). Interrupts come some 7 rounds apart, so the
+    # largest is at most two short of the second, and never reaches it.
     assert 0 < carried < 1200, result.console
-    assert largest == MICROS - 1, result.console
+    assert MICROS - 3 <= largest < MICROS, result.console
     # Each that carried was in the next second.
     assert seconds == carried, result.console
 
