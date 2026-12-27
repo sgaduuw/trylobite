@@ -1684,7 +1684,11 @@
                                           # (proc.tst, Proc::mark_calling),
                                           # from the first tryte of the word
                                           # after PCB_PINNED's
-        .equ  PCB_SIZE,   PCB_CALLING + NPROC + 1   # the set's last tryte, the record's
+        .equ  PCB_LOCK,   PCB_CALLING + NPROC + 1 # P[x], its lock (kernel/lock.s,
+                                          # ptake): the hart that holds it, as
+                                          # every lock word; the record's last
+                                          # word, which claim leaves (spawn.tst)
+        .equ  PCB_SIZE,   PCB_LOCK + 3
         .assert (PCB_RUID - CR_RUID == PCB_EGID - CR_EGID) * (PCB_RUID - CR_RUID == PCB_GROUPS - CR_GROUPS), "getcred copies the record's ids in CR_ order"
         .assert PCB_SIZE % 3 == 0, "PCB_SIZE is not whole words"
         .assert (PCB_NOTES + 1) % 3 == 0, "receive reads PCB_NOTES a word at a time"

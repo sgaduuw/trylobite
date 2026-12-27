@@ -7,6 +7,7 @@
 # so this comes after kernel/kernel-tryst.s, which defines KCHECKS.
         .equ  ltake, ltake_c * KCHECKS + ltake_f * (1 - KCHECKS)
         .equ  lgive, lgive_c * KCHECKS + lgive_f * (1 - KCHECKS)
+        .equ  klock_give, klock_give_c * KCHECKS + klock_give_f * (1 - KCHECKS)
         .equ  ptake, ptake_c * KCHECKS + ltake_f * (1 - KCHECKS)
         .equ  pgive, pgive_c * KCHECKS + lgive_f * (1 - KCHECKS)
         .equ  hopen, hopen_c * KCHECKS + hopen_f * (1 - KCHECKS)

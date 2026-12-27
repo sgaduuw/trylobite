@@ -3,6 +3,7 @@
 
 use globals;
 use kdata;
+use lock;
 use layout::NPROC;
 use layout::PCB_A1;
 use layout::PCB_A2;
@@ -13,6 +14,7 @@ use layout::PCB_CALLING;
 use layout::PCB_CALL_HI;
 use layout::PCB_CALL_LO;
 use layout::PCB_HELD;
+use layout::PCB_LOCK;
 use layout::PCB_NFLAGS;
 use layout::PCB_PEER;
 use layout::PCB_PENDING;
@@ -56,6 +58,10 @@ pub struct Proc {
     at: Word, // its address, in the process table
 }
 
+extern fn kptake(at: Word);
+extern fn kpgive(at: Word);
+extern fn kptry(at: Word) -> Word;
+
 impl Proc {
     // The record at address `at`, which kernel/*.s hands over.
     pub fn at(at: Word) -> Proc {
@@ -95,6 +101,33 @@ impl Proc {
 
     pub fn next(self) -> Proc {
         Proc { at: self.at + PCB_SIZE }
+    }
+
+    // P[x], the record's lock (kernel/lock.s, ptake; design section 3.3):
+    // taken in rising order, lowest process first, at most four at once, and
+    // with checks a take below the last P this hart took while it holds one
+    // is a panic. try_lock takes it only if it is free, in any order, and
+    // says whether it did.
+    pub fn lock(self) {
+        // SAFETY: kernel/lock.s's: it writes the record's lock word and this
+        // hart's lock_held, lock_plast and lock_owed, no Tryst value.
+        unsafe { kptake(self.at) }
+    }
+
+    pub fn unlock(self) {
+        // SAFETY: as lock's.
+        unsafe { kpgive(self.at) }
+    }
+
+    pub fn try_lock(self) -> bool {
+        // SAFETY: as lock's.
+        let took = unsafe { kptry(self.at) };
+        took != 0
+    }
+
+    // Whether this hart holds it.
+    pub fn held(self) -> bool {
+        lock::held(self.at + PCB_LOCK)
     }
 
     pub fn addr(self) -> Word {

@@ -6,7 +6,8 @@
 # what it guards as if K were gone (docs/superpowers/specs/2026-12-26-
 # kernel-lock-split-design.md, phase B). So far SCHED and the leaves,
 # PAGES, CLOCK and C (kernel/data.s says what each guards), and P's
-# routine, which nothing takes yet; H[h] is a sequence count, below.
+# routine and its word in each record (PCB_LOCK), which nothing takes yet;
+# H[h] is a sequence count, below.
 #
 # A lock word says which hart holds it, its tables entry plus one (1 to
 # NHART), or 0 when free, so a hart that gives a lock another holds
@@ -99,11 +100,11 @@ lgive_f:
 # take below the last P it took while it still holds one is out of order,
 # as is a take while it holds four or a lock of a later rank. P's two
 # trits in lock_held count the Ps it holds, as the earlier ranks' own two
-# trits each, -4 to 4, keep their sum from carrying into them. A walk
-# that holds one P while it visits others (ipc::ended, names::
-# wake_lookups) visits them in rising order, B4c. Giving one leaves lock_plast as it was, so a take after
-# that has to be above the highest taken, a stricter rule than the
-# design's but the only one a word can check. Clobbers as ltake, lgive.
+# trits each, -4 to 4, keep their sum from carrying into them. Giving one
+# leaves lock_plast as it was, so a take after that has to be above the
+# highest taken, a stricter rule than the design's but the only one a
+# word can check: a walk over the table (ipc::ended, names::wake_lookups)
+# holds none from one record to the next. Clobbers as ltake, lgive.
 ptake_c:                               # with checks: the order
         addi  t4, tp, HART_MAX
         shi   t4, t4, 1                # t4: its entry in the hart tables
@@ -162,12 +163,23 @@ ptry:
         li    a0, 0
         ret
 
-# klock_take, klock_give: K. As ltake and lgive.
+# klock_take, klock_give: K. As ltake and lgive. With checks, a give of K
+# while it holds any other lock panics: it gives K to run a process or to
+# idle, and a lock it kept, a P above all, would be held by a hart in
+# neither, so the next to take it would wait for ever.
 klock_take:
         la    t0, klock
         li    t1, LOCK_K
         j     ltake
-klock_give:
+klock_give_c:
+        addi  t2, tp, HART_MAX
+        shi   t2, t2, 1
+        la    t1, lock_held
+        add   t1, t1, t2
+        lw    t1, 0(t1)
+        addi  t1, t1, -LOCK_K
+        bgtz  t1, lock_kept            # (none at all: lgive says it is not ours)
+klock_give_f:
         la    t0, klock
         li    t1, LOCK_K
         j     lgive
@@ -348,6 +360,18 @@ ksched_give:
         li    t1, LOCK_SCHED
         j     lgive
 
+# kptake, kpgive, kptry: P, the lock of the record at a0 (PCB_LOCK), for
+# the kernel's Tryst (Proc::lock, unlock and try_lock), as ksched_take.
+kptake:
+        addi  t0, a0, PCB_LOCK
+        j     ptake
+kpgive:
+        addi  t0, a0, PCB_LOCK
+        j     pgive
+kptry:
+        addi  a0, a0, PCB_LOCK
+        j     ptry
+
 # kunlock, krelock(thread): K given and taken again, for the kernel's
 # Tryst, around a copy made without it (ipc.tst, copy_call); krelock folds
 # what it waited into the thread's PCB_TLOCK, or with 0 into none, as a
@@ -376,7 +400,8 @@ krelock:
         mv    ra, a1
         ret
 
-# A take out of order, a give of a lock it does not hold, a driver's
+# A take out of order, a give of a lock it does not hold, or of K while
+# it holds another, a driver's
 # output with a kernel line pending (kconout), or a window misused: a
 # kernel bug,
 # so say which and power off, as a panic does (kernel/rt.s). Straight to
@@ -386,6 +411,9 @@ lock_order:
         j     1f
 lock_not_ours:
         la    a0, msg_locknot
+        j     1f
+lock_kept:                             # klock_give, with checks
+        la    a0, msg_lockkept
         j     1f
 con_not_empty:                         # kernel/console.s, kconout
         la    a0, msg_conline
