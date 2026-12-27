@@ -554,11 +554,14 @@ def test_notify_gives_one_notice_however_often_it_came():
 def test_an_alarm_wakes_receive_once_its_time_has_come():
     # A later alarm replaces an earlier one, NO_ALARM cancels, and the
     # alarm alone keeps the machine on: nobody is stuck while it is set.
+    # The first alarm is due well after its own call returns: at 3 harts in a
+    # build with checks that call took 1,822 ticks (MEASURED, detrytus
+    # a193b20, 2026-12-27), so a 1,000 tick alarm rang before it was replaced.
     program = """
         .gp   USER_GP
         csrr  s0, time
-        li    t0, 1000
-        add   a1, s0, t0
+        li    t0, 20000                # far enough that this call ends first:
+        add   a1, s0, t0               # it took 1,822 ticks at 3 harts, checked
         li    a0, SYS_ALARM            # replaced below
         li    a2, 0                    # the time's high word
         li    a3, ALARM_NOTICE

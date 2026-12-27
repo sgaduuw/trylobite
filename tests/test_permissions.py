@@ -553,12 +553,16 @@ def test_ps_names_users_and_pads_them(shell):
     )
     out = named(shell, typed, max_steps=400_000_000)
     rows = [r for r in out.splitlines() if r.endswith(" sleep") and r[:1] == " "]
-    parts = [re.fullmatch(r" +\d+ +\d+ (.*?) +\d+ +\d+ sleep", r)[1] for r in rows]
+    # The user and its padding, up to the state: a sleep may be caught
+    # ready or running as ps samples it, which is not what this tests.
+    parts = [
+        re.fullmatch(r" +\d+ +\d+ (.*? )[a-z]+ +\d+ +\d+ sleep", r)[1] for r in rows
+    ]
     assert sorted(parts) == [
-        "12       sleep",
-        "ada      sleep",
-        "long_name_here sleep",
-        "most     sleep",
+        "12       ",
+        "ada      ",
+        "long_name_here ",
+        "most     ",
     ], out
 
 
