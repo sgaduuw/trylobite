@@ -61,13 +61,24 @@ more pages may go than without it.
 79,855,824 (0.02% more). The writers are off a trap's path, so
 httpbench was not run.
 
-**Not done here: page walks.** A hart's page walks are guaranteed to
-see a store only after it runs `fence.vm` (isa.md 5.5 and 9.7), and
-the kernel runs one only for a reused slot (`resume`). So a walk may
-miss a newly mapped entry, on another hart or on the one that mapped
-it, and fault; `space::fault` then ends the process unless the address
-is in the stack's reach and past `PCB_STACK`. `K` never covered this:
-it orders nothing for a walk. It predates B2 and is left to its own
-change. The plan is for detrytus to guarantee that walks see an entry
-made valid within bounded time, as a base rule, and for `space::fault`
-to retry an access whose entry is valid by then.
+**Page walks, closed after B2.** Under detrytus 0.18 a hart's walks
+were sure to see a store only after it ran `fence.vm`, and the kernel
+runs one only for a reused slot (`resume`). So a walk could miss a
+newly mapped entry, on another hart or on the one that mapped it, and
+fault; `space::fault` then ended the process unless the address was in
+the stack's reach and past `PCB_STACK`. `K` never covered this: it
+orders nothing for a walk. detrytus 0.19 (its PR #243) makes a word
+store that makes an entry valid reach every hart's walks, bringing the
+stores before it along, after finitely many misses (isa.md 5.5 and
+9.7); `put`'s release store is the ordering it asks for.
+`space::fault` now resumes a load or store page fault on an address
+whose leaf entry is nonzero, since every user leaf entry lets user
+code load and store, so no such fault is real (`mapped`,
+tests/test_page_tables.py).
+
+Two limits, left for later. A fetch fault is not retried: code from a
+page mapped since needs `fence.i` anyway, and no program runs any. And
+`fault` reads the entry, then `PCB_STACK`, with no lock: once it runs
+without `K` (phase C), another thread may map a stack page and raise
+`PCB_STACK` between the two reads, so the process ends. Under `K` the
+two cannot interleave.

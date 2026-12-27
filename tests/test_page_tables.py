@@ -3,6 +3,8 @@ another of its threads mapped first stays, the page cleared for it goes
 back, and no reserved page is lost. With the kernel lock held no two threads
 can race, so each race is made by patching the compiled kernel."""
 
+from pathlib import Path
+
 import pytest
 
 from tests.kernel import build, exit_with, kernel_with, run_image
@@ -132,3 +134,68 @@ ONE_PAGE = f"""
 def test_brk_answers_the_break_another_thread_raised():
     assert code(ONE_PAGE, None) == 1
     assert code(ONE_PAGE, (RAISES, RAISES_AFTER_ANOTHER)) == 2
+
+
+# fault, as it starts on a load or store page fault (a0 the thread): another
+# thread maps the faulting page first, as after a walk that missed its entry
+# (detrytus isa.md 9.7). The page, its leaf entry 1, and a2, the address, are
+# LOADS_UNMAPPED's, set as constants; a1, the cause, is not read again.
+FAULTS = """k$space.fault$4:
+        lw    a0, 141(a0)
+"""
+FAULTS_AFTER_A_MAP = """k$space.fault$4:
+        addi  sp, sp, -3
+        sw    a0, 0(sp)
+        li    a0, 1
+        call  k$pages.reserve
+        call  k$pages.alloc
+        mv    a2, a0
+        lw    a0, 0(sp)
+        lw    t0, PCB_SPACE(a0)
+        li    t1, PCB_SIZE
+        mul   t0, t0, t1
+        la    t1, procs_at
+        lw    a0, 0(t1)
+        add   a0, a0, t0
+        li    a1, 1
+        call  k$space.map
+        lw    a0, 0(sp)
+        addi  sp, sp, 3
+        li    a2, V_USER + 9843
+        lw    a0, PCB_SPACE(a0)
+"""
+
+# A load from the heap's first page, which brk never gave (its first word):
+# exits 5 if the load ran, the page zeroed.
+LOADS_UNMAPPED = f"""
+        li    t0, V_USER + 9843
+        lw    a1, 0(t0)
+        addi  a1, a1, 5
+        {exit_with("a1")}
+"""
+
+
+def test_a_fault_on_an_entry_mapped_since_resumes_the_access():
+    real = run_image(build(LOADS_UNMAPPED, kernel="include/kernel.s"))
+    assert real.exits() == [] and "process 0 faulted, cause 7" in real.console
+    assert code(LOADS_UNMAPPED, (FAULTS, FAULTS_AFTER_A_MAP)) == 5
+
+
+def test_a_fault_past_user_top_ends_the_process():
+    # No leaf entry decodes there (space::leaf_of). In a checked build an
+    # index past the leaf table trips leaf's debug_assert; unchecked, the
+    # word past the table is read instead, which this cannot see. A page
+    # past USER_TOP, since USER_TOP + 1 would decode to NO_LEAF itself.
+    run = run_image(build("        li t0, USER_TOP + PAGE + 1\n        lw a1, 0(t0)\n"))
+    assert run.exits() == [] and "process 0 faulted, cause 7" in run.console
+
+
+def test_the_checked_ci_runs_the_page_table_tests():
+    # The past-USER_TOP guard and put's PAGES assert act only in a checked
+    # build, which CI runs for the files its checked step lists.
+    ci = Path(".github/workflows/ci.yml").read_text()
+    step = ci.split("- name: Test the kernel with its checks", 1)[1].split(
+        "- name:", 1
+    )[0]
+    run = next(line for line in step.splitlines() if line.strip().startswith("run:"))
+    assert "tests/test_page_tables.py" in run.split()

@@ -2,16 +2,16 @@
 // them).
 
 use layout::DMAP;
-use layout::LEAF_HALF;
 use layout::PAGE;
 use layout::PCB_LEAFPG;
 use layout::PCB_USERPG;
 use layout::USER_FLAGS;
 use layout::USER_LOW;
-use layout::USER_TOP;
 use layout::V_USER;
 use proc::Proc;
+use space::NO_LEAF;
 use space::grow_stack;
+use space::leaf_of;
 use word::copy;
 use word::load;
 
@@ -37,11 +37,11 @@ pub fn lookup(p: Proc, a: Word, grows: bool) -> Word {
     if own >= 0 && own < PAGE {
         return page_at(p.get(PCB_USERPG)) + own - HALF;
     }
-    let above = a - USER_LOW; // trytes from its lowest page's first
-    if above < 0 || above >= USER_TOP - USER_LOW {
+    let leaf = leaf_of(a); // its page's leaf entry
+    if leaf == NO_LEAF {
         return 0;
     }
-    let leaf = above / PAGE - LEAF_HALF; // its page's leaf entry
+    let above = a - USER_LOW; // trytes from its lowest page's first
     let at = page_at(p.get(PCB_LEAFPG)) + 3 * leaf;
     let mut entry = load(at);
     // grow_stack refuses what is below the stack's reach.
