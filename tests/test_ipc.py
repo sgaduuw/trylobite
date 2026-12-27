@@ -918,7 +918,7 @@ def test_a_child_abandoned_while_loading_is_never_received_as_a_caller():
 
 def kernel_with_bounds(lo: int, hi: int) -> Path:
     """The kernel, but each system call starts by setting the caller's own
-    calling slots to lo and hi, whatever call kept."""
+    calling slots to lo and hi, whatever mark_calling kept."""
     return kernel_with(
         "syscall.s",
         "syscall_again:",
@@ -985,7 +985,9 @@ def receive_steps(calls: int) -> int:
 # second. A faster kernel leaves room under it for the walk to come back
 # unseen (the bound of 2026-12-03 no longer caught it), and each lock the
 # call path gains moves the first up, so measure all four again when either
-# has moved much.
+# has moved much. Measured again 2026-12-27 with the calling set (B4b),
+# walked where it was the records: 1,778 and 2,409, and 4,417 and 6,248
+# with PCB_CALL_HI never reset, so the bound stands.
 STEPS_PER_CALL = 3_000
 
 
@@ -1027,9 +1029,12 @@ def notice_steps(rounds: int) -> int:
 # each) once more after the notice to find none left, 2,255 with
 # PCB_NFLAGS saying none is. Measured 2026-12-27: 2,490 on main, 3,005
 # with the leaf locks (#234, B1), each pass taking its hart's H twice;
-# the walk would add about the 1,458 again (not measured with them). The
-# bound sits about halfway.
-STEPS_PER_NOTICE = 3_700
+# the walk would add about the 1,458 again (not measured with them).
+# Measured 2026-12-27 with the calling set (#234, B4b; detrytus eaed8c1):
+# 2,972, and 3,729 with checks (FSD_CHECKS), whose asserts on the set
+# cost some 100; with the walk back, 4,454 and 5,211. The bound sits
+# about halfway between the second and the third.
+STEPS_PER_NOTICE = 4_100
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)

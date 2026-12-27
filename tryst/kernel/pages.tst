@@ -76,7 +76,7 @@ pub fn init() {
     // The tables, in pages of their own after the images (kernel/data.s): one run
     // of pages is one run of the direct map. Nothing has written them since
     // reset, which leaves RAM zero (detrytus docs/platform.md), so every slot
-    // starts ST_EXITED, free; clearing its 32 pages here would cost boot millions
+    // starts ST_EXITED, free; clearing its 35 pages here would cost boot millions
     // of steps.
     let procs = first(tables) + 1; // the first word's centre
     let epochs = procs + NPROC * PCB_SIZE;

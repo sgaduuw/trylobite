@@ -9,6 +9,9 @@ use layout::PCB_A2;
 use layout::PCB_ALARM;
 use layout::PCB_ALARMH;
 use layout::PCB_CALLERS;
+use layout::PCB_CALLING;
+use layout::PCB_CALL_HI;
+use layout::PCB_CALL_LO;
 use layout::PCB_HELD;
 use layout::PCB_NFLAGS;
 use layout::PCB_PEER;
@@ -133,6 +136,36 @@ impl Proc {
         store_tryte(self.at + off, c)
     }
 
+    // The calling set, in server q's record (design sections 3.3, 8.3): tryte
+    // c is 1 while process c waits in ST_CALL for q, with PCB_CALLERS their
+    // count and PCB_CALL_LO and _HI slots that take them all in, which only
+    // narrow where receive looks. These three are their only writers, so
+    // receive finds its callers in its own record, never reading theirs.
+    pub fn mark_calling(self, c: Word) {
+        debug_assert(!self.calling(c));
+        let n = self.get(PCB_CALLERS);
+        debug_assert(n >= 0);
+        if n == 0 || c < self.get(PCB_CALL_LO) {
+            self.set(PCB_CALL_LO, c);
+        }
+        if n == 0 || c > self.get(PCB_CALL_HI) {
+            self.set(PCB_CALL_HI, c);
+        }
+        self.set(PCB_CALLERS, n + 1);
+        self.set_tryte(PCB_CALLING + c, 1);
+    }
+
+    pub fn unmark_calling(self, c: Word) {
+        debug_assert(self.calling(c) && self.get(PCB_CALLERS) > 0);
+        self.set_tryte(PCB_CALLING + c, 0);
+        self.set(PCB_CALLERS, self.get(PCB_CALLERS) - 1);
+    }
+
+    pub fn calling(self, c: Word) -> bool {
+        debug_assert(is_pid(c));
+        load_tryte(self.at + PCB_CALLING + c) != 0
+    }
+
     pub fn state(self) -> Word {
         self.get(PCB_STATE)
     }
@@ -147,6 +180,11 @@ impl Proc {
     // by 3^27, negative even, as hartinfo's idle does. On every change of
     // state, so kept short.
     pub fn enter(self, st: Word) {
+        // Out of a call only once its server's set no longer has it: take and
+        // ready, the only ways out, unmark it first.
+        debug_assert(
+            self.state() != ST_CALL || !Proc::of(self.get(PCB_PEER)).calling(self.pid()),
+        );
         let now = Time::now_low();
         let since = self.get(PCB_SINCE);
         self.set(PCB_SINCE, now);
@@ -188,11 +226,8 @@ impl Proc {
     // often runs it itself, as the caller it blocks does a server.
     pub fn ready(self) {
         if self.state() == ST_CALL {
-            // Its call is off (its server ended): the server counts one caller
-            // fewer.
-            let q = Proc::of(self.get(PCB_PEER));
-            debug_assert(q.get(PCB_CALLERS) > 0);
-            q.set(PCB_CALLERS, q.get(PCB_CALLERS) - 1);
+            // Its call is off (its server ended, or it was interrupted).
+            Proc::of(self.get(PCB_PEER)).unmark_calling(self.pid());
         }
         self.enter(ST_READY);
         sched::enqueue(self);

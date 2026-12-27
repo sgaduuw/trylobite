@@ -1679,13 +1679,19 @@
                                           # once it holds the lock (lock.s)
         .equ  PCB_PINNED, PCB_TLOCK + 3   # 1 while its server copies to or from
                                           # it without the kernel lock (ipc.tst)
-        .equ  PCB_SIZE,   PCB_PINNED + 3
+        .equ  PCB_CALLING, PCB_PINNED + 2 # its calling set: tryte c is 1 while
+                                          # process c waits in ST_CALL for it
+                                          # (proc.tst, Proc::mark_calling),
+                                          # from the first tryte of the word
+                                          # after PCB_PINNED's
+        .equ  PCB_SIZE,   PCB_CALLING + NPROC + 1   # the set's last tryte, the record's
         .assert (PCB_RUID - CR_RUID == PCB_EGID - CR_EGID) * (PCB_RUID - CR_RUID == PCB_GROUPS - CR_GROUPS), "getcred copies the record's ids in CR_ order"
         .assert PCB_SIZE % 3 == 0, "PCB_SIZE is not whole words"
         .assert (PCB_NOTES + 1) % 3 == 0, "receive reads PCB_NOTES a word at a time"
         .assert (PCB_SIGNALS + 1) % 3 == 0, "receive reads PCB_SIGNALS a word at a time"
         .assert (NPROC % 3 == 0) * (NHANDLE % 3 == 0), "receive reads PCB_NOTES and PCB_CLOSED a word at a time"
         .assert PCB_IRQS + NSRC <= 125, "PCB_IRQS runs into PCB_RETRY's word"
+        .assert (PCB_CALLING + 1) % 3 == 0, "PCB_CALLING starts mid-word"
         .equ  PAGES_PER_PROCESS, 4
 
         .equ  ST_EXITED, 0                # also: a free slot
