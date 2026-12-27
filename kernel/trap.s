@@ -36,7 +36,7 @@ ktrap:
         call  hopen                    # this hart's counters, in its window:
         mv    t2, s0                   # what it waited for K is the
         call  lfold                    # process's, of its kernel time
-        fence w, r                     # hart_left, then the floor (5.5)
+                                       # (hopen's fence: hart_left, then the floor, 5.5)
         la    t2, hart_left            # The stretch ends at the later of
         add   t2, t2, t5               # the trap and where a look under
         lw    t0, 0(t2)                # the lock counted it to (hart_seen,
@@ -139,6 +139,8 @@ resume:
                                        # mode passes here, under the lock
         call  kflush                   # what this pass printed, a line at most
         call  hopen
+        sw    tp, PCB_HART(s0)         # again, after the open count: a look
+                                       # that sees it sees the window (proc)
         mv    t2, s0                   # what it waited for the finer locks,
         call  lfold                    # to the process it runs (lfold)
         addi  t1, tp, HART_MAX         # this hart is in user mode from now

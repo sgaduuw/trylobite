@@ -107,7 +107,7 @@ value that is a moment old. Each such reader says why.
 | `names` | `register`, `names::ended` | `lookup` | `NAMES` |
 | `hart_started[]`, `hart_startedh[]` | `harts::start`, while the hart is stopped | `hartinfo` | inside `H[h]`'s window, opened by the starting hart (5.5) |
 | `hart_user`, `hart_idle`, `hart_lock`, `hart_ran`, `hart_waits` | the hart itself | `hartinfo` | inside the hart's own `H[h]` window; readers retry (5.5) |
-| `hart_left`, `hart_woke` | the hart, before any lock | `ktrap`, `idle`, `hartinfo` | none: the pre-lock handshake, ordered against the floors by `fence w, r` (5.5) |
+| `hart_left`, `hart_woke` | the hart, before any lock | `ktrap`, `idle`, `hartinfo` | none: the pre-lock handshake, ordered against the floors by the window's `fence w, rw` and the reader's `fence w, r` (5.5) |
 | `hart_seen`, `hart_dozed` | readers raise them (atomic `later`); the hart resets them in its window | `ktrap`, `idle` | the floors' handshake (5.5) |
 | `state_word[]` | never | `Proc::enter` | none: constant |
 | the kernel stack | every path | | per hart (stage A1) |
@@ -349,44 +349,65 @@ for a lock no one but a rare reader ever contends.
 **Writers.** Only hart `h` writes its counters (`hart_user`,
 `hart_idle`, `hart_lock`, `hart_ran`, `hart_waits`) and the running
 thread's run-time words (`PCB_CPU`, `PCB_RAN`, `PCB_TLOCK`). It does so
-in a window: it adds 1 to `hart_seq[h]` (odd), `fence w, w`, writes,
-`fence w, w`, adds 1 again (even). The windows are in `ktrap`,
-`resume`, `idle`, `ksecondary` and `krelock`; none nests, and none calls
-a reader. `harts::start` opens the window of a hart it starts, which is
-stopped, so it is still the only writer.
+in a window: it adds 1 to `hart_seq[h]`, `fence w, rw`, reads and
+writes, `fence w, w`, adds 2. So the count's low trit is 0 closed and
+`+` open, and as 3^27 is a multiple of 3 the classes survive the word's
+wrap; a parity or a sign would not (a word's largest value is odd, and
+the review of revision a98b1a4 found a closed count reading open after
+the wrap, which under `K` hangs every hart). The open fence is `w, rw`,
+not `w, w`, because `ktrap` and `idle` read a floor inside the window:
+with `w, w` that read could take its value from before the open count,
+and a reader's raise after it would be missed by the hart while passing
+the reader's check. The windows are in `ktrap`, `resume`, `idle`,
+`ksecondary` and `krelock`; none nests, and none calls a reader.
+`harts::start` opens the window of a hart it starts, which is stopped,
+so it is still the only writer, with `fence i, r` after the `HC_STATE`
+read that found it stopped and `fence w, o` after the close, before the
+`HC_CONTROL` that starts it; `hart_leave` puts `fence w, o` before its
+stop (isa.md 5.6).
 
 **Readers** (`hartinfo`, `proc`) read `hart_seq[h]` (retrying while
-odd), `fence r, r`, read, `fence r, r`, and read it again: a change
-means a window overlapped, and the read starts again. `proc` reads the
-thread's `PCB_HART` first and checks it again at the end, so a thread
-that moved to another hart in between is read again there (the move's
-close on the old hart and the new hart's `PCB_HART` store both come
-before the new hart's writes, by the `fence w, w`).
+open), `fence r, r`, read, `fence r, r`, and read it again: a change
+means a window overlapped, and the read starts again, with a fresh
+clock. `proc` reads the thread's `PCB_HART` first and checks it again
+between two `fence r, r` before the second count: `resume` stores
+`PCB_HART` before its window (so a look that sees a move's data sees
+the move) and again inside it, after the open count (so a look that
+sees a thread moved away and back sees the new window's count). Under
+`K` no reader meets an open window: both run under it.
 
 **The floors.** A reader ends a stretch still under way (user mode,
-idle) at its own `now`, and no later look may show less. Today it
-stores that end in `hart_seen` or `hart_dozed` and the hart ends its
-stretch no earlier. With no lock between them this is a store-then-load
-handshake on each side:
+idle) at its own `now`, and no later look may show less. With no lock
+between reader and hart this is a store-then-load handshake on each
+side:
 
-- the reader raises the floor to `later(floor, now)` with an `lr`/`sc`
-  loop (readers may race each other), `fence w, r`, then reads
-  `hart_left` (or `hart_woke`) to see whether the stretch has ended;
-- the hart stores `hart_left` (or `hart_woke`) before any lock, as
-  today, `fence w, r`, then reads the floor where it ends the stretch.
+- the reader first reads `hart_left` (or `hart_woke`): if the stretch
+  has ended it reports `later(end, floor)` and writes nothing. Only if
+  it looks open does it raise the floor to `later(floor, now)` with an
+  `lr`/`sc` loop (readers may race each other), `fence w, r`, and read
+  `hart_left` again;
+- the hart stores `hart_left` (or `hart_woke`) before any lock, opens its
+  window (whose `fence w, rw` orders that store before what follows),
+  then reads the floor where it ends the stretch.
 
 Either the hart sees the raised floor or the reader sees the stretch
-ended; the two cannot both miss. The cost is a bound, not an error: a
-reader that raised the floor just as the hart trapped makes the hart
-count up to the reader's `now` as user (or idle) time, at most the
-reader's own few instructions. The hart resets the floor inside its
-window when a stretch begins (`resume`, `idle`), so a reader whose read
-failed validation and raised a floor of an earlier stretch raises it,
-at worst, to a time inside the new one, which the same bound covers.
+ended; the two cannot both miss. The cost is a bound: a reader that
+found the stretch open just as the hart trapped makes the hart count up
+to the reader's `now`. While `K` stands that gap includes the hart's
+wait for `K`, which is why the reader raises only when the stretch looks
+open (the review of a98b1a4: an unconditional raise let `PI_SYS` show
+less than an earlier look). The hart resets the floor inside its window
+when a stretch begins (`resume`, `idle`), so a reader whose read failed
+validation and raised a floor of an earlier stretch raises it, at worst,
+to a time inside the new one, which the same bound covers. An end may
+pass a reader's own clock where another reader raised a floor from a
+later one, so a look reports `later(now, end)` as its time (`HI_TIME`,
+`PI_TIME`) rather than clamping the end: a clamp would make monotonicity
+depend on the order of two harts' clock reads, which the ISA does not
+give.
 
-The checked build asserts that a window opens on an even count and
-closes on an odd one, and that a reader on hart `h` never finds its
-own count odd.
+The checked build asserts that a window opens closed and closes open,
+and that a reader on hart `h` never finds its own count open.
 ### 5.6 Burial (3.4.8)
 
 `bury` runs under `PROC`. It first marks the record gone under `P[p]`

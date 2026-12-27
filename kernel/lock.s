@@ -107,16 +107,21 @@ klock_give:
 # H[h] is no lock but a sequence count, hart_seq (design section 5.5):
 # only hart h writes its counters and its thread's run-time words, inside
 # a window, and a reader on another hart reads them between two looks at
-# the count and starts again if it changed. Closed, the count is n >= 0;
-# open, -(n + 1); closed again, n + 1. So a reader tests one sign, and
-# every window changes the value.
+# the count and starts again if it changed. Its low trit says which: 0
+# closed, + open. Opening adds 1 and closing 2, so every window changes
+# the value, and as 3^27 is a multiple of 3 the low trit survives the
+# word's wrap (a sign or a parity would not: the review of a98b1a4).
 #
 # hopen, hclose: this hart's window, around its writes. None nests, and
-# none calls a reader. The fences put the open count before the writes and
-# the writes before the closed one. kopen(k) and kclose(k) are the same
-# for hart k's window, for the kernel's Tryst (harts::start, for a hart it
-# starts, which is stopped). Clobbers t0..t2.
+# none calls a reader. The open count is ordered before the window's
+# reads and writes (fence w, rw: ktrap's and idle's reads of a floor must
+# not take a value from before it, design section 5.5), and the writes
+# before the closed count. kopen(k) and kclose(k) are the same for hart
+# k's window, for the kernel's Tryst (harts::start, for a hart it starts,
+# which is stopped), with the device fences of isa.md 5.6 around the
+# hart's HC_STATE read and HC_CONTROL start. Clobbers t0..t2.
 kopen:
+        fence i, r                     # after the read that found it stopped
         shi   t0, a0, 1
         la    t1, hart_seq
         add   t0, t0, t1
@@ -129,11 +134,11 @@ hopen:
 1:      lw    t1, 0(t0)
         li    t2, KCHECKS
         beqz  t2, 2f
-        bltz  t1, seq_open             # open already: windows do not nest
+        tex   t2, t1, 0, 1
+        bnez  t2, seq_open             # open already: windows do not nest
 2:      addi  t1, t1, 1
-        sub   t1, zero, t1
         sw    t1, 0(t0)
-        fence w, w
+        fence w, rw
         ret
 kclose:
         shi   t0, a0, 1
@@ -149,15 +154,19 @@ hclose:
         lw    t1, 0(t0)
         li    t2, KCHECKS
         beqz  t2, 2f
-        bgez  t1, seq_open             # not open
-2:      sub   t1, zero, t1
+        tex   t2, t1, 0, 1
+        addi  t2, t2, -1
+        bnez  t2, seq_open             # not open
+2:      addi  t1, t1, 2
         sw    t1, 0(t0)
-        ret
+        fence w, o                     # before an HC_CONTROL (harts::start,
+        ret                            # hart_leave)
 
 # For the kernel's Tryst (tryst/kernel/lock.tst), a reader of hart k's
 # words (its entry in the hart tables, k = hart + HART_MAX):
 # seq_begin(k): its count once no window is open, before the reads that
 # follow. A window is a few instructions with no wait in it, so it spins.
+# (While K stands no reader meets one open: both are under K.)
 # A hart never reads its own words in its own window (checked).
 # seq_same(k, s): 1 if the count is still s, after the reads before it.
 # floor_raise(at, now): the word at `at` raised to later(it, now), as one
@@ -173,9 +182,11 @@ seq_begin:
         shi   t1, t1, 1
         bne   t1, a0, 1f
         lw    t1, 0(t0)
-        bltz  t1, seq_open             # its own: it would never close
+        tex   t1, t1, 0, 1
+        bnez  t1, seq_open             # its own: it would never close
 1:      lw    a0, 0(t0)
-        bltz  a0, 1b
+        tex   t1, a0, 0, 1
+        bnez  t1, 1b
         fence r, r
         ret
 seq_same:

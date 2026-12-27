@@ -92,7 +92,7 @@ idle:
         call  hopen                    # where a look counted it to
         li    t2, 0                    # (its lock waits are no process's)
         call  lfold
-        fence w, r                     # hart_woke, then the floor (5.5)
+                                       # (hopen's fence: hart_woke, then the floor, 5.5)
         li    t1, hart_dozed - hart_woke
         add   t1, t6, t1               # it to, if later: no later look may
         lw    t1, 0(t1)                # show less

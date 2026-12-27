@@ -158,9 +158,9 @@ pipe.
   `read_same`). A reader takes such a time as an end only if it is no
   later than its own clock; one it finds still open it ends at its clock,
   raising the floor (`hart_seen`, `hart_dozed`, `lock::raise`) before it
-  looks again, and ktrap and idle read the floor only after their store
-  (`fence w, r`) and count to at least it (tests/test_proc_times.py;
-  design section 5.5).
+  looks again, and ktrap and idle read the floor only inside their
+  window, whose open fence orders their store first, and count to at
+  least it (tests/test_proc_times.py; design section 5.5).
 - **The finer locks, while K still holds** (#234, phase B of
   `docs/superpowers/specs/2026-12-26-kernel-lock-split-design.md`). Each
   is taken at every writer of what it guards, as if K were gone:

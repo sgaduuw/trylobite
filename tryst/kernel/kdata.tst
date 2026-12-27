@@ -24,10 +24,10 @@ pub fn con_lk() -> Word {
 }
 
 // Whether hart k's window is open (kernel/lock.s): its sequence count is
-// negative while it is.
+// a multiple of 3 while it is closed.
 pub fn in_window(k: Word) -> bool {
     // SAFETY: a word of the NHART in kernel/data.s.
-    unsafe { globals::hart_seq[k] < 0 }
+    unsafe { globals::hart_seq[k] % 3 != 0 }
 }
 
 // The run queue's address: a ring of NPROC words, nrun of them process

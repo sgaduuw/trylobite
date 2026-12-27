@@ -51,15 +51,22 @@ added to a getpid trap, and `K`'s holds 17 to 21% longer per request
 under httpbench with the same number of holds (MEASURED, laptop, detrytus
 a193b20, the hold probe on main and on the branch). Only a rare reader
 on another hart ever contended it. So the hart writes its counters in a
-window of a sequence count (`hart_seq`: open is negative, so a reader
-tests one sign), and `hartinfo` and `proc` read between two looks at
-it. The floors `hart_seen` and `hart_dozed`, which readers write so
-that no later look shows less, became a store-then-load handshake: a
-reader that finds a stretch still open raises the floor with `lr` and
-`sc` and looks again; the hart stores `hart_left` (or `hart_woke`),
-`fence w, r`, then reads the floor. The design's section 5.5 has the
-argument; nothing in the emulator's rounds mode can show the fences
-matter, so it is REASONED, and reviewed as such.
+window of a sequence count (`hart_seq`: opening adds 1 and closing 2,
+so the low trit says open, and survives the word's wrap where a sign
+or a parity would not), and `hartinfo` and `proc` read between two
+looks at it. The floors `hart_seen` and `hart_dozed`, which readers
+write so that no later look shows less, became a store-then-load
+handshake: a reader that finds a stretch still open raises the floor
+with `lr` and `sc` and looks again; the hart stores `hart_left` (or
+`hart_woke`), opens its window (`fence w, rw`), then reads the floor.
+The design's section 5.5 has the argument, with the fixes an
+adversarial review of its first draft found: the wrap, the open fence,
+a raise only when the stretch looks open, a look's time no earlier than
+its ends, `PCB_HART` stored again inside the window, and device fences
+around a hart's start and stop. Only the wrap has a test that fails
+without its fix (`test_a_counters_window_count_survives_the_words_wrap`);
+nothing in the emulator's rounds mode can show the fences matter, so
+they are REASONED, and reviewed as such.
 
 **`C` a line at a time.** Each hart gathers what the kernel prints in a
 line of its own and puts it on the console and in the log under `C` at

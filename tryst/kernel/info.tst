@@ -156,12 +156,27 @@ pub fn hartinfo(p: Proc) -> Word {
         // Counted so far, and the stretch it is in now, if any: a hart adds
         // a stretch of user mode or of waiting only once it ends.
         now = Time::now();
+        // An end may pass this look's clock, where another look raised a
+        // floor from a later one: the look then shows that end as its time,
+        // so it never counts past the time it shows (the review of a98b1a4).
+        let mut last = now.low;
         let ran = kdata::hart_ran(k);
-        let running = if ran != 0 { user_end(k, ran, now.low) - ran } else { 0 };
+        let mut running = 0;
+        if ran != 0 {
+            let end = user_end(k, ran, now.low);
+            last = later(last, end);
+            running = end - ran;
+        }
         user = kdata::hart_user(k) + running;
         let waits = kdata::hart_waits(k);
-        let dozing = if waits != 0 { idle_end(k, now.low) - waits } else { 0 };
+        let mut dozing = 0;
+        if waits != 0 {
+            let end = idle_end(k, now.low);
+            last = later(last, end);
+            dozing = end - waits;
+        }
         idle = kdata::hart_idle(k) + dozing;
+        now = now.plus(last - now.low);
         // A wait for a lock counts once it ends, and shows at the next call.
         waited = kdata::hart_lock(k);
         if lock::read_same(k, s) {
@@ -213,6 +228,6 @@ fn idle_end(k: Word, now: Word) -> Word {
 }
 
 // The later of two of the clock's low words, right across the wrap.
-fn later(a: Word, b: Word) -> Word {
+pub fn later(a: Word, b: Word) -> Word {
     if b - a > 0 { b } else { a }
 }

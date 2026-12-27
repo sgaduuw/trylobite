@@ -56,6 +56,7 @@ use layout::ST_EXITED;
 use layout::ST_SLEEP;
 use layout::ST_STOPPED;
 use layout::ST_ZOMBIE;
+use info::later;
 use info::user_end;
 use lock;
 use mem::Span;
@@ -126,10 +127,20 @@ fn times(q: Proc, b: Span) {
         let s = lock::read_begin(k);
         now = Time::now_low();
         let ran = q.get(PCB_RAN); // not 0 from resume until ktrap counts it
-        let open = if ran != 0 { user_end(k, ran, now) - ran } else { 0 };
+        let mut open = 0;
+        if ran != 0 {
+            let end = user_end(k, ran, now);
+            now = later(now, end); // as hartinfo's: never past its own time
+            open = end - ran;
+        }
         cpu = q.get(PCB_CPU) + open;
         waited = q.get(PCB_TLOCK);
-        if lock::read_same(k, s) && q.get(PCB_HART) + HART_MAX == k {
+        // The hart again, between two fences (read_same's): resume stores
+        // it inside its window too, so a look that sees it moved back to
+        // this hart sees that window's count (the review of a98b1a4).
+        let same = lock::read_same(k, s);
+        let here = q.get(PCB_HART) + HART_MAX == k;
+        if same && here && lock::read_same(k, s) {
             break;
         }
     }
