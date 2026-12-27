@@ -88,12 +88,30 @@ Once `K` goes two gaps open, both left for phase C: a line longer than
 and a part of a line pending as `copy_call` gives `K` prints after
 what other harts print in its window.
 
-**What it costs.** MEASURED, laptop, detrytus a193b20, 2026-12-27. At
-one hart `make benchmark` takes 3.69% more steps than main, the price
-of the hart's `H` taken twice each pass (in `ktrap` and in `resume`)
-and the line's flush; a notice round of tests/test_ipc.py takes 3,005
-steps against main's 2,490. The design expected a step cost at one hart
-and throughput flat at three and six, and said more than a few percent
-at one hart would bound phase C's gain.
+**What it costs.** MEASURED, detrytus a193b20, 2026-12-27, on the
+branch as merged. On the laptop at one hart, `make benchmark` takes
+1.96% more steps than main (79,855,824 against 78,321,909), and a
+getpid trap 255 instructions against main's 194: the counters' windows
+in `ktrap` and `resume` with `lfold` take 38 of them, the finer locks'
+takes and gives, the line's flush and `K`'s calls the rest. The windows
+cost 68 before each took its hart's entry once and the checks moved
+off the path (`kernel/checks.s`), and `H` as a lock 307 instructions in
+all. httpbench on coruscant (16 cores, 7 rounds, against the mean of a
+main run before and after), in requests a second:
 
-httpbench on coruscant: see #234 (filled in below once measured).
+| workload | harts | `H` a lock | sequence count | as merged |
+|---|---|---|---|---|
+| small | 1 | -4.9% | -4.9% | -3.3% |
+| small | 3 | -11.7% | -9.8% | -6.8% |
+| small | 6 | -15.0% | -13.4% | -10.4% |
+| big4 | 1 | -1.9% | -2.6% | -1.9% |
+| big4 | 3 | -5.5% | -5.9% | -3.3% |
+| big4 | 6 | -5.7% | -4.6% | -3.6% |
+
+The two main runs agree within 1.3% on small; on big4 they differed
+by 5% at one hart in the last run, so its column does not separate
+the versions. The design expected a step cost at one hart and
+throughput flat at three and six, and said more than a few percent at
+one hart would bound phase C's gain: one hart is within that, and the
+loss at three and six is a longer trap under `K`, which every hart
+still waits on until phase C.
