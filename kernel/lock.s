@@ -98,8 +98,10 @@ lgive_f:
 # address order, lowest process first (design section 6): with checks, a
 # take below the last P it took while it still holds one is out of order,
 # as is a take while it holds four or a lock of a later rank. P's two
-# trits in lock_held count the Ps it holds, as every earlier rank is held
-# once at most. Giving one leaves lock_plast as it was, so a take after
+# trits in lock_held count the Ps it holds, as the earlier ranks' own two
+# trits each, -4 to 4, keep their sum from carrying into them. A walk
+# that holds one P while it visits others (ipc::ended, names::
+# wake_lookups) visits them in rising order, B4c. Giving one leaves lock_plast as it was, so a take after
 # that has to be above the highest taken, a stricter rule than the
 # design's but the only one a word can check. Clobbers as ltake, lgive.
 ptake_c:                               # with checks: the order

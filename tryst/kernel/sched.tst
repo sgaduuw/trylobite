@@ -15,7 +15,6 @@ use layout::LOAD_EXP15;
 use layout::LOAD_EXP5;
 use layout::LOAD_ONE;
 use layout::LOAD_PERIOD;
-use layout::LOCK_SCHED;
 use layout::NPROC;
 use layout::PCB_LISTED;
 use layout::PCB_QUEUED;

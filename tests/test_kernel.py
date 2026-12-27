@@ -720,8 +720,34 @@ def test_ps_may_be_held_together_lowest_first(steps):
         + p_try("clock_lk", "1")
         + p_calls("ptake", ["pages_lk"])
         + p_calls("pgive", ["pages_lk", "clock_lk", "sched_lk"]),
+        # A try below the last taken leaves that one the highest held.
+        p_calls("ptake", ["con_lk"])
+        + p_try("pages_lk", "1")
+        + p_calls("ptake", ["clock_lk"])
+        + p_calls("pgive", ["clock_lk", "pages_lk", "con_lk"]),
+        # A try counts toward the four.
+        p_calls("ptake", FIVE[:3])
+        + p_try("clock_lk", "1")
+        + p_calls("ptake", ["con_lk"])
+        + p_calls("pgive", FIVE),
+        # A try that finds the lock held changes nothing it counts.
+        p_calls("ptake", ["con_lk"])
+        + HELD_ELSEWHERE
+        + p_try("pages_lk", "0")
+        + asm("la    t0, pages_lk", "sw    zero, 0(t0)")
+        + p_calls("ptake", ["clock_lk"])
+        + p_calls("pgive", ["clock_lk", "con_lk"]),
     ],
-    ids=["falling", "five", "after-a-later-rank", "five-by-try", "below-a-try"],
+    ids=[
+        "falling",
+        "five",
+        "after-a-later-rank",
+        "five-by-try",
+        "below-a-try",
+        "between-after-a-try-below",
+        "five-try-fourth",
+        "below-after-a-failed-try",
+    ],
 )
 @pytest.mark.skipif(not CHECKED, reason="the order check is in builds with checks")
 def test_a_p_taken_out_of_order_panics(steps):
