@@ -17,11 +17,11 @@ use layout::HC_SEND;
 use layout::HC_START_ARG;
 use layout::HC_START_PC;
 use layout::HC_STATE;
-use layout::LOCK_SCHED;
 use layout::NHART;
 use layout::V_HART;
 use layout::V_HARTS;
 use lock;
+use sched;
 use word::Time;
 use word::load;
 use word::store;
@@ -63,9 +63,9 @@ fn start(h: Word) -> bool {
     store(slot(h) + HC_START_ARG, kdata::ksecondary());
     // A fresh start: not leaving, whatever an earlier life of the hart was
     // asked, and its use of time counts from now (hartinfo).
-    lock::take(kdata::sched_lk(), LOCK_SCHED);
+    sched::take();
     kdata::set_leaving(h + HART_MAX, 0);
-    lock::give(kdata::sched_lk(), LOCK_SCHED);
+    sched::give();
     lock::open(h + HART_MAX); // its window: it is stopped, so ours alone
     kdata::start_times(h + HART_MAX, Time::now());
     lock::close(h + HART_MAX);
@@ -109,12 +109,12 @@ fn ask_to_leave(h: Word) {
     if !in_middle(h) {
         return;
     }
-    lock::take(kdata::sched_lk(), LOCK_SCHED);
+    sched::take();
     kdata::set_leaving(h + HART_MAX, 1);
     if kdata::idle_harts(h + HART_MAX) != 0 {
         ring(h + HART_MAX);
     }
-    lock::give(kdata::sched_lk(), LOCK_SCHED);
+    sched::give();
 }
 
 // As this hart lets the lock go (resume, or leaving): if a process is still
@@ -135,7 +135,7 @@ pub fn wake_one() {
     if kdata::nidle() == 0 || kdata::nrun() == 0 {
         return; // most often: every hart is busy, or nothing waits
     }
-    lock::take(kdata::sched_lk(), LOCK_SCHED);
+    sched::take();
     let mut k = 0;
     while k < NHART && kdata::idle_harts(k) == 0 {
         k += 1;
@@ -143,7 +143,7 @@ pub fn wake_one() {
     if k < NHART && kdata::nrun() != 0 {
         ring(k);
     }
-    lock::give(kdata::sched_lk(), LOCK_SCHED);
+    sched::give();
 }
 
 // Ring the doorbell of the hart of entry `k`, which waits for work, and take

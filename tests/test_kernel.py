@@ -640,6 +640,109 @@ def asm(*lines: str) -> str:
     return "".join(f"        {line}\n" for line in lines)
 
 
+def p_calls(op: str, words: list[str]) -> str:
+    """Assembly that runs ptake or pgive on each lock word in turn."""
+    return "".join(asm(f"la    t0, {w}", f"call  {op}") for w in words)
+
+
+def p_try(word: str, says: str) -> str:
+    """Assembly that runs ptry on a lock word, and panics unless a0 is `says`
+    (1 or 0) with lock_not_ours, a message no order check gives."""
+    branch = "beqz" if says == "1" else "bnez"
+    return asm(f"la    a0, {word}", "call  ptry", f"{branch}  a0, lock_not_ours")
+
+
+def boots_with(steps: str, max_steps: int = 20_000_000):
+    """The run of a kernel whose boot runs `steps` before its free pages."""
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
+    return run_image(build(DONE, kernel=str(kernel)), max_steps=max_steps)
+
+
+# Five words free while boot runs, in rising address order (kernel/data.s):
+# Ps for these tests, as ptake takes any word (kernel/lock.s).
+FIVE = ["copy_hold", "sched_lk", "pages_lk", "clock_lk", "con_lk"]
+# Another hart's mark (kernel/lock.s): the word as hart tp + 1 holding it.
+HELD_ELSEWHERE = asm(
+    "addi  t1, tp, HART_MAX + 2", "la    t0, pages_lk", "sw    t1, 0(t0)"
+)
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        # Lowest first, four at most, then a later rank (design section 6).
+        p_calls("ptake", FIVE[:4])
+        + lock_calls("ltake", [("con_lk", "LOCK_C")])
+        + lock_calls("lgive", [("con_lk", "LOCK_C")])
+        + p_calls("pgive", FIVE[:4]),
+        # A try does not wait, so it may go below the last taken.
+        p_calls("ptake", ["clock_lk"])
+        + p_try("pages_lk", "1")
+        + p_calls("pgive", ["pages_lk", "clock_lk"]),
+        # Holding none, a take or a try may go anywhere, below one given.
+        p_calls("ptake", ["con_lk"])
+        + p_calls("pgive", ["con_lk"])
+        + p_calls("ptake", ["pages_lk"])
+        + p_calls("pgive", ["pages_lk"])
+        + p_calls("ptake", ["con_lk"])
+        + p_calls("pgive", ["con_lk"])
+        + p_try("pages_lk", "1")
+        + p_calls("ptake", ["clock_lk"])
+        + p_calls("pgive", ["clock_lk", "pages_lk"]),
+        # Held by another hart: a try says so and leaves it.
+        HELD_ELSEWHERE
+        + p_try("pages_lk", "0")
+        + asm("la    t0, pages_lk", "sw    zero, 0(t0)"),
+    ],
+    ids=["rising", "try-below", "none-held", "try-held"],
+)
+def test_ps_may_be_held_together_lowest_first(steps):
+    # A path that needs several records' locks takes them lowest number
+    # first; receive tries one out of order, as a try never waits.
+    r = boots_with(steps)
+    assert r.exit_code == 0, r.console
+    assert "trylobite: starting init\n" in r.console, r.console
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        p_calls("ptake", ["clock_lk", "pages_lk"]),
+        p_calls("ptake", FIVE),
+        lock_calls("ltake", [("sched_lk", "LOCK_SCHED")])
+        + p_calls("ptake", ["pages_lk"]),
+        p_calls("ptake", FIVE[:4]) + p_try("con_lk", "1"),
+        # A try counts as taken: after it, a take must go above it.
+        p_calls("ptake", ["sched_lk"])
+        + p_try("clock_lk", "1")
+        + p_calls("ptake", ["pages_lk"]),
+    ],
+    ids=["falling", "five", "after-a-later-rank", "five-by-try", "below-a-try"],
+)
+@pytest.mark.skipif(not CHECKED, reason="the order check is in builds with checks")
+def test_a_p_taken_out_of_order_panics(steps):
+    r = boots_with(steps, max_steps=2_000_000)
+    assert r.exit_code == 99, r.console
+    assert "trylobite: panic, a hart took a lock out of order\n" in r.console, r.console
+    assert "starting init" not in r.console, r.console
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        p_calls("ptake", ["pages_lk", "pages_lk"]),
+        p_calls("ptake", ["pages_lk"]) + p_try("pages_lk", "1"),
+    ],
+    ids=["take", "try"],
+)
+def test_a_p_taken_twice_panics_in_any_build(steps):
+    # Its own already: a take would wait forever, and a try would say it
+    # holds it twice.
+    r = boots_with(steps, max_steps=2_000_000)
+    assert r.exit_code == 99, r.console
+    assert "trylobite: panic, a hart took a lock out of order\n" in r.console, r.console
+
+
 READ_OWN = asm("li    a0, HART_MAX", "call  seq_begin")
 # The windows take this hart's entry in the hart tables in t5 (kernel/lock.s).
 ENTRY = asm("addi  t5, tp, HART_MAX", "shi   t5, t5, 1")
@@ -664,15 +767,19 @@ def test_a_counters_window_misused_panics(steps):
     )
 
 
-@pytest.mark.parametrize("name", ["ltake", "lgive", "hopen", "hclose", "lfold"])
-def test_a_checked_routines_name_is_the_entry_its_build_wants(name):
+@pytest.mark.parametrize(
+    "name, past",
+    [(n, f"{n}_f") for n in ["ltake", "lgive", "hopen", "hclose", "lfold"]]
+    + [("ptake", "ltake_f"), ("pgive", "lgive_f")],
+)
+def test_a_checked_routines_name_is_the_entry_its_build_wants(name, past):
     # kernel/checks.s: with checks a call reaches the entry that checks,
     # without them the one past the checks, which is what makes them free
     # there. A swapped choice would be correct, only slower, so nothing
     # else would see it (the review of 9321de8).
     image = build(DONE)
-    assert image.labels[f"{name}_c"] != image.labels[f"{name}_f"], name  # it checks
-    entry = f"{name}_c" if CHECKED else f"{name}_f"
+    assert image.labels[f"{name}_c"] != image.labels[past], name  # it checks
+    entry = f"{name}_c" if CHECKED else past
     assert image.symbols[name] == image.labels[entry], name
 
 

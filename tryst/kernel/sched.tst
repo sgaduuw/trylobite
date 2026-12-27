@@ -40,12 +40,20 @@ use word::Time;
 use word::load;
 use word::store;
 
-fn take() {
-    lock::take(kdata::sched_lk(), LOCK_SCHED);
+extern fn ksched_take();
+extern fn ksched_give();
+
+// Take and give SCHED (kernel/lock.s, which builds in the lock and its rank:
+// a call of lock::take would be one call more on every path that takes it).
+pub fn take() {
+    // SAFETY: kernel/lock.s's: it writes the lock word and this hart's
+    // lock_held and lock_owed, no Tryst value.
+    unsafe { ksched_take() }
 }
 
-fn give() {
-    lock::give(kdata::sched_lk(), LOCK_SCHED);
+pub fn give() {
+    // SAFETY: as take's.
+    unsafe { ksched_give() }
 }
 
 // pick (lib.tst): the oldest on the run queue that is still ready. One that

@@ -190,6 +190,9 @@
 # lock_held below that value: two trits a rank keep the earlier ranks' sum
 # below it. K, the kernel lock, comes first; the leaves last.
         .equ  LOCK_K, 1                   # K: the kernel lock (klock)
+        .equ  LOCK_P, 531441              # 9^6: a process record's (ptake); a
+                                          # hart holds up to four, in rising
+                                          # address order
         .equ  LOCK_SCHED, 4782969         # 9^7: the scheduler (sched.tst)
         .equ  LOCK_PAGES, 43046721        # 9^8: the free pages (pages.tst)
                                           # 9^9 was H, a sequence count since B1
