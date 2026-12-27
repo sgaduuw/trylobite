@@ -190,6 +190,7 @@
 # lock_held below that value: two trits a rank keep the earlier ranks' sum
 # below it. K, the kernel lock, comes first; the leaves last.
         .equ  LOCK_K, 1                   # K: the kernel lock (klock)
+        .equ  LOCK_SCHED, 4782969         # 9^7: the scheduler (sched.tst)
         .equ  LOCK_PAGES, 43046721        # 9^8: the free pages (pages.tst)
                                           # 9^9 was H, a sequence count since B1
         .equ  LOCK_CLOCK, 3486784401      # 9^10: the time of day's offset

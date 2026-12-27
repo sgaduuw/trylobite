@@ -1,10 +1,13 @@
-// Round-robin scheduling, under the kernel lock: which process a hart runs
-// next, the sleepers and alarms the clock wakes, and what to do when nobody
-// is ready. kernel/sched.s keeps what touches the hart itself: leaving,
-// idling with wfi and the lock, and halting.
+// Round-robin scheduling: which process a hart runs next, the sleepers and
+// alarms the clock wakes, and what to do when nobody is ready. kernel/sched.s
+// keeps what touches the hart itself: leaving, idling with wfi and the lock,
+// and halting. SCHED guards the run queue, the sleepers' list, sleepers and
+// next_wake, and the load averages (kernel/data.s), taken at every writer as
+// if the kernel lock were gone (#234, design phase B).
 
 use down;
 use kdata;
+use lock;
 use layout::ALARM_SIGNAL;
 use layout::DOWN_WAIT;
 use layout::LOAD_EXP1;
@@ -12,6 +15,7 @@ use layout::LOAD_EXP15;
 use layout::LOAD_EXP5;
 use layout::LOAD_ONE;
 use layout::LOAD_PERIOD;
+use layout::LOCK_SCHED;
 use layout::NPROC;
 use layout::PCB_LISTED;
 use layout::PCB_QUEUED;
@@ -36,10 +40,24 @@ use word::Time;
 use word::load;
 use word::store;
 
+fn take() {
+    lock::take(kdata::sched_lk(), LOCK_SCHED);
+}
+
+fn give() {
+    lock::give(kdata::sched_lk(), LOCK_SCHED);
+}
+
 // pick (lib.tst): the oldest on the run queue that is still ready. One that
 // stopped or ended since it joined is passed over: it joins again when ready.
+// It is popped under SCHED and tested after, as the state is not SCHED's
+// (design section 6). With the queue empty it returns 0 still holding SCHED:
+// stuck's verdict and idle's insert (kernel/sched.s) are the same hold as the
+// empty test, so a thread made ready meanwhile is either seen or rings this
+// hart (design 5.1).
 pub fn pick() -> Word {
     due();
+    take();
     loop {
         let n = kdata::nrun();
         if n == 0 {
@@ -50,14 +68,17 @@ pub fn pick() -> Word {
         kdata::set_run_head((head + 1) % NPROC);
         kdata::set_nrun(n - 1);
         q.set(PCB_QUEUED, 0);
+        give();
         if q.state() == ST_READY {
             q.enter(ST_RUNNING);
             return q.addr();
         }
+        take();
     }
 }
 
-// Wake the sleepers, and sample the load, once their times have come.
+// Wake the sleepers, and sample the load, once their times have come. The
+// looks here take no lock: what they find is tested again under SCHED.
 fn due() {
     let now = Time::now();
     if kdata::sleepers() != 0 && now >= kdata::next_wake() {
@@ -72,14 +93,15 @@ fn due() {
 // still (it stopped or blocked since it joined, and is ready again before
 // its turn came).
 pub fn enqueue(p: Proc) {
-    if p.get(PCB_QUEUED) != 0 {
-        return;
+    take();
+    if p.get(PCB_QUEUED) == 0 {
+        let n = kdata::nrun();
+        debug_assert(n < NPROC);
+        store(kdata::run_at() + 3 * ((kdata::run_head() + n) % NPROC), p.pid());
+        kdata::set_nrun(n + 1);
+        p.set(PCB_QUEUED, 1);
     }
-    let n = kdata::nrun();
-    debug_assert(n < NPROC);
-    store(kdata::run_at() + 3 * ((kdata::run_head() + n) % NPROC), p.pid());
-    kdata::set_nrun(n + 1);
-    p.set(PCB_QUEUED, 1);
+    give();
 }
 
 // requeue (lib.tst): `p` goes behind those already ready.
@@ -95,7 +117,7 @@ pub fn requeue(p: Proc) {
 // every hart idled through, with nothing to run: they count as 0, and only
 // the last as what is runnable now.
 fn sample_load(now: Time) {
-    let mut runnable = 0;
+    let mut runnable = 0; // a count: the states are read without their locks
     let mut q = Proc::of(0);
     let end = Proc::end();
     while q.addr() < end {
@@ -104,6 +126,7 @@ fn sample_load(now: Time) {
         }
         q = q.next();
     }
+    take(); // next_load read again in the hold: another hart may have sampled
     let mut due = kdata::next_load();
     while due <= now {
         if kdata::load_avg(0) == 0 && kdata::load_avg(1) == 0 && kdata::load_avg(2) == 0 {
@@ -127,6 +150,7 @@ fn sample_load(now: Time) {
         fold(2, LOAD_EXP15, n);
     }
     kdata::set_next_load(due);
+    give();
 }
 
 // Move load average `k`, which keeps `keep` of itself at each sample, towards
@@ -145,63 +169,101 @@ fn fold(k: Word, keep: Word, n: Word) {
 // sleepers becomes whether any still sleep or have an alarm set, and
 // next_wake the earliest time one waits for.
 //
-// Only the sleepers' list is walked, not the table: those that no longer
-// sleep or wait for an alarm leave it.
+// Collect, then act (design section 6): under SCHED it finds one whose time
+// has come, and acts on it with SCHED given, since readying takes SCHED and,
+// once B4 and B6 land, ringing and readying take P[q] and PROC, which come
+// before it. Then it looks again from the start, as the list may have
+// changed. One at a time needs no room for what it collects; the price is a
+// scan more for each due, and most often one is.
 fn wake_sleepers() {
-    let mut now = Time::now();
+    loop {
+        take();
+        let a = next_due(Time::now());
+        give();
+        if a == 0 {
+            break;
+        }
+        let q = Proc::at(a);
+        let now = Time::now();
+        if q.has_alarm() && q.alarm() <= now {
+            q.clear_alarm(); // it rings
+            if q.get(PCB_SIGALRM) == ALARM_SIGNAL {
+                signal::post(q.space(), SIGALRM);
+            } else {
+                q.set(PCB_RANG, 1);
+                q.rouse();
+            }
+        }
+        if q.state() == ST_SLEEP && q.until() <= now {
+            q.ready(); // an idle hart can run it
+        }
+    }
+    if kdata::down() != 0 {
+        let end = kdata::down_end();
+        if end <= Time::now() {
+            // With the list as it is to be: it may set the next stage's time.
+            down::step(true);
+        } else {
+            take();
+            wake_at(end);
+            give();
+        }
+    }
+}
+
+// Under SCHED: the record of one on the sleepers' list whose time has come at
+// `now`, or 0. Only the list is walked, not the table: those that no longer
+// sleep or wait for an alarm leave it, the last taking their place. Finding
+// none, sleepers and next_wake say when the earliest left waits for; finding
+// one, they wait for the pass that finds none.
+fn next_due(now: Time) -> Word {
     let mut any = false;
+    let mut first = now;
     let list = kdata::sleep_at();
     let mut n = kdata::nsleep();
     let mut i = 0;
     while i < n {
         let at = list + 3 * i;
         let q = Proc::of(load(at));
-        if q.has_alarm() {
-            if q.alarm() <= now {
-                q.clear_alarm(); // it rings
-                if q.get(PCB_SIGALRM) == ALARM_SIGNAL {
-                    signal::post(q.space(), SIGALRM);
-                } else {
-                    q.set(PCB_RANG, 1);
-                    q.rouse();
-                }
-                now = Time::now();
-            } else {
-                later(q.alarm(), any);
-                any = true;
-            }
+        let alarm = q.has_alarm();
+        let sleeps = q.state() == ST_SLEEP;
+        if alarm && q.alarm() <= now || sleeps && q.until() <= now {
+            kdata::set_nsleep(n);
+            return q.addr();
         }
-        if q.state() == ST_SLEEP {
-            if q.until() <= now {
-                q.ready(); // an idle hart can run it
-            } else {
-                later(q.until(), any);
-                any = true;
-            }
+        if alarm {
+            first = sooner(first, q.alarm(), any);
+            any = true;
         }
-        if q.state() == ST_SLEEP || q.has_alarm() {
+        if sleeps {
+            first = sooner(first, q.until(), any);
+            any = true;
+        }
+        if alarm || sleeps {
             i += 1;
         } else {
-            n -= 1; // it leaves: the last takes its place
+            n -= 1;
             store(at, load(list + 3 * n));
             q.set(PCB_LISTED, 0);
         }
     }
     kdata::set_nsleep(n);
     kdata::set_sleepers(if any { 1 } else { 0 });
-    if kdata::down() != 0 {
-        if kdata::down_end() <= now {
-            // With the list as it is to be: it may set the next stage's time.
-            down::step(true);
-        } else {
-            wake_at(kdata::down_end());
-        }
+    if any {
+        kdata::set_next_wake(first);
     }
+    0
+}
+
+// The earlier of `first`, which counts only if `any`, and `at`.
+fn sooner(first: Time, at: Time, any: bool) -> Time {
+    if !any || at < first { at } else { first }
 }
 
 // Process `p` now sleeps or has an alarm, until `at`: it joins the sleepers'
 // list if not on it, and next_wake keeps the earliest time any waits for.
 pub fn sleeps_until(p: Proc, at: Time) {
+    take();
     if p.get(PCB_LISTED) == 0 {
         let n = kdata::nsleep();
         debug_assert(n < NPROC);
@@ -210,11 +272,12 @@ pub fn sleeps_until(p: Proc, at: Time) {
         p.set(PCB_LISTED, 1);
     }
     wake_at(at);
+    give();
 }
 
-// Have the clock call wake_sleepers at `at`, or before.
+// Have the clock call wake_sleepers at `at`, or before. Under SCHED.
 fn wake_at(at: Time) {
-    later(at, kdata::sleepers() != 0);
+    kdata::set_next_wake(sooner(kdata::next_wake(), at, kdata::sleepers() != 0));
     kdata::set_sleepers(1);
 }
 
@@ -222,18 +285,14 @@ fn wake_at(at: Time) {
 pub fn down_waits() {
     let end = Time::now().plus(DOWN_WAIT);
     kdata::set_down_end(end);
+    take();
     wake_at(end);
-}
-
-// One waits until `at`: next_wake keeps the earliest, of `any` before it.
-fn later(at: Time, any: bool) {
-    if !any || at < kdata::next_wake() {
-        kdata::set_next_wake(at);
-    }
+    give();
 }
 
 // Take record `s` off the run queue and the sleepers' list if it is on them.
 pub fn unlist(s: Proc) {
+    take();
     let me = s.pid();
     if s.get(PCB_QUEUED) != 0 {
         // Its entry goes, and those behind it close up.
@@ -268,11 +327,18 @@ pub fn unlist(s: Proc) {
         }
         s.set(PCB_LISTED, 0);
     }
+    give();
 }
 
-// stuck (lib.tst).
+// stuck (lib.tst), holding the SCHED pick held on to. Its table walk stands in
+// for the design's idle-list rule (5.4) until C2: under the kernel lock a hart
+// awake on another runs a record ST_RUNNING.
 pub fn stuck() -> Word {
+    debug_assert(lock::held(kdata::sched_lk()));
     if kdata::down() != 0 {
+        // It takes no PROC yet (only C, to power off, after SCHED in the
+        // order); once PROC lands (B6), this gives SCHED, takes PROC then
+        // SCHED, and decides again (5.4).
         down::idle(); // it may power off
         return 0; // the clock goes on with it
     }

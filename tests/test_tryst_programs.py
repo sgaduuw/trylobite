@@ -275,10 +275,14 @@ def test_a_write_cut_at_a_blocks_end_goes_on(shell):
 def test_each_file_is_closed(shell):
     many = "a " * (fs.L["NDESC"] + 1)
     on = bin_disk(a="x\n")
+    # Measured 2026-12-27 (#234, detrytus eaed8c1), at 3 harts: 22,230,419
+    # steps, and 25,501,211 with checks, past said's 25,000,000. Some 18%
+    # over the second, so a path grown much dearer still fails here.
     out = said(
         shell,
         f"wc {many}> z\nhead {many}> z\ntouch {many}\n",
         on,
+        max_steps=30_000_000,
     )
     assert "sh: exit" not in out
 

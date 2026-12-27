@@ -17,6 +17,7 @@ use layout::HC_SEND;
 use layout::HC_START_ARG;
 use layout::HC_START_PC;
 use layout::HC_STATE;
+use layout::LOCK_SCHED;
 use layout::NHART;
 use layout::V_HART;
 use layout::V_HARTS;
@@ -62,7 +63,9 @@ fn start(h: Word) -> bool {
     store(slot(h) + HC_START_ARG, kdata::ksecondary());
     // A fresh start: not leaving, whatever an earlier life of the hart was
     // asked, and its use of time counts from now (hartinfo).
+    lock::take(kdata::sched_lk(), LOCK_SCHED);
     kdata::set_leaving(h + HART_MAX, 0);
+    lock::give(kdata::sched_lk(), LOCK_SCHED);
     lock::open(h + HART_MAX); // its window: it is stopped, so ours alone
     kdata::start_times(h + HART_MAX, Time::now());
     lock::close(h + HART_MAX);
@@ -106,10 +109,12 @@ fn ask_to_leave(h: Word) {
     if !in_middle(h) {
         return;
     }
+    lock::take(kdata::sched_lk(), LOCK_SCHED);
     kdata::set_leaving(h + HART_MAX, 1);
     if kdata::idle_harts(h + HART_MAX) != 0 {
         ring(h + HART_MAX);
     }
+    lock::give(kdata::sched_lk(), LOCK_SCHED);
 }
 
 // As this hart lets the lock go (resume, or leaving): if a process is still
@@ -120,20 +125,29 @@ fn ask_to_leave(h: Word) {
 // finds nothing, since the hart that made it ready runs it next, and would
 // make it wait for the lock that hart holds (#234). The one rung does the
 // same as it resumes, so a queue of several wakes one hart after another.
+//
+// The first look takes no lock, so most resumes take none. It sees what it
+// must (REASONED, design 5.1): what this hart queued it queued under SCHED,
+// and a hart that went idle before that did so in a hold of its own, with
+// the empty test, so it is on the list by then; one that went idle after
+// found the queue full.
 pub fn wake_one() {
     if kdata::nidle() == 0 || kdata::nrun() == 0 {
         return; // most often: every hart is busy, or nothing waits
     }
-    for k in 0..NHART {
-        if kdata::idle_harts(k) != 0 {
-            ring(k);
-            return;
-        }
+    lock::take(kdata::sched_lk(), LOCK_SCHED);
+    let mut k = 0;
+    while k < NHART && kdata::idle_harts(k) == 0 {
+        k += 1;
     }
+    if k < NHART && kdata::nrun() != 0 {
+        ring(k);
+    }
+    lock::give(kdata::sched_lk(), LOCK_SCHED);
 }
 
 // Ring the doorbell of the hart of entry `k`, which waits for work, and take
-// it off the waiting list so the next wake-up goes to another.
+// it off the waiting list so the next wake-up goes to another. Under SCHED.
 fn ring(k: Word) {
     kdata::set_idle_harts(k, 0);
     kdata::set_nidle(kdata::nidle() - 1);

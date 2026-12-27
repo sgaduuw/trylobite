@@ -7,7 +7,13 @@ use lock;
 use word::Time;
 use word::load_tryte;
 
-// The locks' addresses (kernel/lock.s): PAGES, CLOCK, C, and hart k's H.
+// The locks' addresses (kernel/lock.s): SCHED, PAGES, CLOCK, C, and hart
+// k's H.
+pub fn sched_lk() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::sched_lk) as Word }
+}
+
 pub fn pages_lk() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::pages_lk) as Word }
@@ -44,6 +50,7 @@ pub fn run_head() -> Word {
 }
 
 pub fn set_run_head(w: Word) {
+    debug_assert(lock::held(sched_lk()));
     // SAFETY: as run_head's.
     unsafe {
         globals::run_head = w;
@@ -57,6 +64,7 @@ pub fn nrun() -> Word {
 }
 
 pub fn set_nrun(w: Word) {
+    debug_assert(lock::held(sched_lk()));
     // SAFETY: as nrun's.
     unsafe {
         globals::nrun = w;
@@ -76,6 +84,7 @@ pub fn nsleep() -> Word {
 }
 
 pub fn set_nsleep(w: Word) {
+    debug_assert(lock::held(sched_lk()));
     // SAFETY: as nsleep's.
     unsafe {
         globals::nsleep = w;
@@ -89,6 +98,7 @@ pub fn sleepers() -> Word {
 }
 
 pub fn set_sleepers(w: Word) {
+    debug_assert(lock::held(sched_lk()));
     // SAFETY: as sleepers's.
     unsafe {
         globals::sleepers = w;
@@ -102,6 +112,7 @@ pub fn next_wake() -> Time {
 }
 
 pub fn set_next_wake(at: Time) {
+    debug_assert(lock::held(sched_lk()));
     // SAFETY: as next_wake's.
     unsafe {
         globals::next_wakeh = at.high;
@@ -116,6 +127,7 @@ pub fn next_load() -> Time {
 }
 
 pub fn set_next_load(at: Time) {
+    debug_assert(lock::held(sched_lk()));
     // SAFETY: as next_load's.
     unsafe {
         globals::next_loadh = at.high;
@@ -130,6 +142,7 @@ pub fn load_avg(k: Word) -> Word {
 }
 
 pub fn set_load_avg(k: Word, w: Word) {
+    debug_assert(lock::held(sched_lk()));
     // SAFETY: as load_avg's.
     unsafe {
         globals::load_avg[k] = w;
@@ -357,6 +370,7 @@ pub fn nidle() -> Word {
 }
 
 pub fn set_nidle(w: Word) {
+    debug_assert(lock::held(sched_lk()));
     // SAFETY: as nidle's.
     unsafe {
         globals::nidle = w;
@@ -372,6 +386,7 @@ pub fn idle_harts(k: Word) -> Word {
 }
 
 pub fn set_idle_harts(k: Word, w: Word) {
+    debug_assert(lock::held(sched_lk()));
     // SAFETY: as idle_harts's.
     unsafe {
         globals::idle_harts[k] = w;
@@ -380,6 +395,7 @@ pub fn set_idle_harts(k: Word, w: Word) {
 
 // Whether the platform asked the hart to go, 1 or 0.
 pub fn set_leaving(k: Word, w: Word) {
+    debug_assert(lock::held(sched_lk()));
     // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
     unsafe {
         globals::leaving[k] = w;

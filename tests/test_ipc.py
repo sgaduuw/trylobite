@@ -978,12 +978,15 @@ def receive_steps(calls: int) -> int:
 
 
 # Steps a call of receive_steps' second part may take. Measured
-# 2026-12-25: 1,220 with receive walking slot 0 alone, 3,379 with call
-# keeping slot 240 in (no reset when nobody calls). The bound sits about
-# halfway. A faster kernel leaves room under it for the walk to come back
-# unseen (the bound of 2026-12-03 no longer caught it), so measure both
-# again when the first has dropped much.
-STEPS_PER_CALL = 2_300
+# 2026-12-27 (SCHED, #234; detrytus eaed8c1), plain and with checks
+# (FSD_CHECKS): 1,849 and 2,370 with receive walking slot 0 alone, 4,007 and
+# 7,648 with call keeping slot 240 in (no reset when nobody calls). One bound
+# serves both builds, between the larger of the first and the smaller of the
+# second. A faster kernel leaves room under it for the walk to come back
+# unseen (the bound of 2026-12-03 no longer caught it), and each lock the
+# call path gains moves the first up, so measure all four again when either
+# has moved much.
+STEPS_PER_CALL = 3_000
 
 
 # It runs at one hart whatever the suite's count: a second copy would

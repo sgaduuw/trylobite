@@ -821,6 +821,65 @@ def test_a_process_is_on_the_sleepers_list_once_however_often_it_sets_its_alarm(
     assert result.words([at]) == [1]
 
 
+def test_a_wake_pass_keeps_the_sleepers_list_whole_past_a_stale_entry():
+    # The list is init's cancelled alarm (an entry that no longer waits),
+    # child 1 asleep a short while, child 2 asleep for good, in that order.
+    # Waking child 1 first drops init's entry, the last taking its place:
+    # the pass that finds child 1 must keep the shortened count, or child 2
+    # is on the list twice. After child 2 is killed asleep nothing walks the
+    # list again (its slot is not taken), so it holds that one entry.
+    init = f"""
+        li    a1, 1000000000
+        li    a2, 0
+        li    a3, ALARM_NOTICE
+        li    a0, SYS_ALARM
+        sys
+        li    a1, -1                   # cancelled: init's entry stays, stale
+        li    a2, -1
+        li    a0, SYS_ALARM
+        sys
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        li    a0, SYS_YIELD            # child 1 falls asleep
+        sys
+        li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        mv    s2, a0
+        li    a0, SYS_YIELD            # then child 2
+        sys
+        li    a0, SYS_WAIT             # child 1 wakes and ends
+        mv    a1, s1
+        sys
+        {kill("SIGKILL", "s2")}
+        li    a0, SYS_WAIT
+        mv    a1, s2
+        sys
+        {exit_with("zero")}
+"""
+    short = f"""
+        csrr  t0, time
+        li    t1, 200000
+        add   a1, t0, t1
+        li    a2, 0
+        li    a0, SYS_SLEEP
+        sys
+        {exit_with("zero")}
+"""
+    long = """
+        li    a1, 1000000000000
+        li    a2, 0
+        li    a0, SYS_SLEEP
+        sys
+"""
+    result = run(init, short, long, harts=1)
+    assert result.code_of(1) == 0, result.console
+    at = result.image.labels["nsleep"] + result.image.symbols["KOFF"]
+    assert result.words([at]) == [1]
+
+
 def test_sleep_waits_for_the_clock_and_is_not_a_deadlock():
     # The only process sleeps: nothing runs or waits for anything else,
     # which without sleep in the kernel's reckoning would read as stuck.
