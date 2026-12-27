@@ -164,8 +164,8 @@ ptry:
         ret
 
 # klock_take, klock_give: K. As ltake and lgive. With checks, a give of K
-# while it holds any other lock panics: it gives K to run a process or to
-# idle, and a lock it kept, a P above all, would be held by a hart in
+# while it holds any other lock panics: it gives K to run a process, to
+# idle or to copy without it (kunlock), and a lock it kept, a P above all, would be held by a hart in
 # neither, so the next to take it would wait for ever.
 klock_take:
         la    t0, klock
@@ -360,17 +360,15 @@ ksched_give:
         li    t1, LOCK_SCHED
         j     lgive
 
-# kptake, kpgive, kptry: P, the lock of the record at a0 (PCB_LOCK), for
-# the kernel's Tryst (Proc::lock, unlock and try_lock), as ksched_take.
+# kptake, kpgive: P, the lock of the record at a0 (PCB_LOCK), for the
+# kernel's Tryst (Proc::lock and unlock), as ksched_take; try_lock calls
+# ptry itself, which takes its lock in a0.
 kptake:
         addi  t0, a0, PCB_LOCK
         j     ptake
 kpgive:
         addi  t0, a0, PCB_LOCK
         j     pgive
-kptry:
-        addi  a0, a0, PCB_LOCK
-        j     ptry
 
 # kunlock, krelock(thread): K given and taken again, for the kernel's
 # Tryst, around a copy made without it (ipc.tst, copy_call); krelock folds

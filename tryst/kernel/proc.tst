@@ -60,7 +60,7 @@ pub struct Proc {
 
 extern fn kptake(at: Word);
 extern fn kpgive(at: Word);
-extern fn kptry(at: Word) -> Word;
+extern fn ptry(lock: Word) -> Word;
 
 impl Proc {
     // The record at address `at`, which kernel/*.s hands over.
@@ -121,7 +121,7 @@ impl Proc {
 
     pub fn try_lock(self) -> bool {
         // SAFETY: as lock's.
-        let took = unsafe { kptry(self.at) };
+        let took = unsafe { ptry(self.at + PCB_LOCK) };
         took != 0
     }
 
