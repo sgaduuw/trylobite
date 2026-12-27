@@ -603,7 +603,7 @@ def lock_calls(op: str, locks: list[tuple[str, str]]) -> str:
     "first, second",
     [
         (("con_lk", "LOCK_C"), ("pages_lk", "LOCK_PAGES")),  # C is the last
-        (("hart_lk", "LOCK_H"), ("hart_lk + 3", "LOCK_H")),  # one rank, twice
+        (("pages_lk", "LOCK_PAGES"), ("clock_lk", "LOCK_PAGES")),  # one rank, twice
         (("clock_lk", "LOCK_CLOCK"), ("clock_lk", "LOCK_CLOCK")),  # the same
     ],
 )
@@ -627,6 +627,43 @@ def test_locks_taken_in_order_may_be_given_in_any():
     # would panic.
     locks = [("pages_lk", "LOCK_PAGES"), ("con_lk", "LOCK_C")]
     steps = lock_calls("ltake", locks) + lock_calls("lgive", locks)
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
+    assert r.exit_code == 0, r.console
+    assert "trylobite: starting init\n" in r.console, r.console
+
+
+def asm(*lines: str) -> str:
+    """Kernel assembly, one instruction a line, indented as the kernel's."""
+    return "".join(f"        {line}\n" for line in lines)
+
+
+READ_OWN = asm("li    a0, HART_MAX", "call  seq_begin")
+WINDOW_MISUSES = {
+    "nested": asm("call  hopen", "call  hopen"),
+    "closed unopened": asm("call  hclose"),
+    "read from inside": asm("call  hopen") + READ_OWN,
+}
+
+
+@pytest.mark.parametrize("steps", WINDOW_MISUSES.values(), ids=WINDOW_MISUSES.keys())
+@pytest.mark.skipif(not CHECKED, reason="the window checks are in builds with checks")
+def test_a_counters_window_misused_panics(steps):
+    # H[h] is a sequence count (kernel/lock.s): a window opened twice, closed
+    # unopened, or read by its own hart from inside, where it would spin
+    # forever, is a kernel bug, and a build with checks says so.
+    kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
+    r = run_image(build(DONE, kernel=str(kernel)), max_steps=2_000_000)
+    assert r.exit_code == 99, r.console
+    assert "trylobite: panic, a hart misused a counters window\n" in r.console, (
+        r.console
+    )
+
+
+def test_a_counters_window_opened_and_closed_lets_a_reader_through():
+    # Boot's own hart opens and closes its window, then reads its count, as
+    # hartinfo would from another hart: closed, the read does not wait.
+    steps = asm("call  hopen", "call  hclose") + READ_OWN
     kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
     r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
     assert r.exit_code == 0, r.console

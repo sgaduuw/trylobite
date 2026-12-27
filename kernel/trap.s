@@ -33,9 +33,10 @@ ktrap:
         add   t2, t2, t5               # lock (tests/test_proc_times.py)
         sw    t0, 0(t2)
         call  klock_take
-        call  htake                    # this hart's counters, under its H:
+        call  hopen                    # this hart's counters, in its window:
         mv    t2, s0                   # what it waited for K is the
         call  lfold                    # process's, of its kernel time
+        fence w, r                     # hart_left, then the floor (5.5)
         la    t2, hart_left            # The stretch ends at the later of
         add   t2, t2, t5               # the trap and where a look under
         lw    t0, 0(t2)                # the lock counted it to (hart_seen,
@@ -59,7 +60,7 @@ ktrap:
         lw    t2, 0(t5)
         add   t2, t2, t0
         sw    t2, 0(t5)
-        call  hgive
+        call  hclose
         li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
                                        # tp is set above; t0 is free
         shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
@@ -137,7 +138,7 @@ resume:
                                        # (harts.tst): every way back to user
                                        # mode passes here, under the lock
         call  kflush                   # what this pass printed, a line at most
-        call  htake
+        call  hopen
         mv    t2, s0                   # what it waited for the finer locks,
         call  lfold                    # to the process it runs (lfold)
         addi  t1, tp, HART_MAX         # this hart is in user mode from now
@@ -153,7 +154,7 @@ resume:
         li    t2, hart_seen - hart_ran
         add   t2, t1, t2
         sw    t0, 0(t2)
-        call  hgive
+        call  hclose
         lw    t0, PCB_PC(s0)
         csrw  stpc, t0
         li    t0, -1                   # PR = -1: tret returns to user mode

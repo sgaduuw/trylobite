@@ -23,9 +23,11 @@ pub fn con_lk() -> Word {
     unsafe { builtin::addr(globals::con_lk) as Word }
 }
 
-pub fn hart_lk(k: Word) -> Word {
-    // SAFETY: only its address.
-    unsafe { builtin::addr(globals::hart_lk[k]) as Word }
+// Whether hart k's window is open (kernel/lock.s): its sequence count is
+// negative while it is.
+pub fn in_window(k: Word) -> bool {
+    // SAFETY: a word of the NHART in kernel/data.s.
+    unsafe { globals::hart_seq[k] < 0 }
 }
 
 // The run queue's address: a ring of NPROC words, nrun of them process
@@ -392,7 +394,7 @@ pub fn hart_started(k: Word) -> Time {
 
 // The hart starts at `now`: what it did with its time counts from there.
 pub fn start_times(k: Word, now: Time) {
-    debug_assert(lock::held(hart_lk(k)));
+    debug_assert(in_window(k));
     // SAFETY: the hart is stopped, so nothing else writes these.
     unsafe {
         globals::hart_started[k] = now.low;
@@ -453,33 +455,28 @@ pub fn hart_left(k: Word) -> Word {
     unsafe { globals::hart_left[k] }
 }
 
-// How far a look under the lock counted the hart's stretch of user mode, and
-// of idle (info.tst, user_end and idle_end): ktrap and idle count each at
-// least so far. Under the kernel lock, as resume, idle and the looks are.
+// The floors: how far a look counted the hart's stretch of user mode, and
+// of idle (info.tst, user_end and idle_end); ktrap and idle count each at
+// least so far. The hart resets them as a stretch begins, in its window;
+// looks only raise them (lock::raise, design section 5.5).
 pub fn hart_seen(k: Word) -> Word {
-    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    // SAFETY: a word of the NHART in kernel/data.s.
     unsafe { globals::hart_seen[k] }
 }
 
-pub fn set_hart_seen(k: Word, w: Word) {
-    debug_assert(lock::held(hart_lk(k)));
-    // SAFETY: as hart_seen's.
-    unsafe {
-        globals::hart_seen[k] = w;
-    }
+pub fn hart_seen_at(k: Word) -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::hart_seen[k]) as Word }
 }
 
 pub fn hart_dozed(k: Word) -> Word {
-    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    // SAFETY: a word of the NHART in kernel/data.s.
     unsafe { globals::hart_dozed[k] }
 }
 
-pub fn set_hart_dozed(k: Word, w: Word) {
-    debug_assert(lock::held(hart_lk(k)));
-    // SAFETY: as hart_dozed's.
-    unsafe {
-        globals::hart_dozed[k] = w;
-    }
+pub fn hart_dozed_at(k: Word) -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::hart_dozed[k]) as Word }
 }
 
 // The address of the kernel's version, a 0-ended string.

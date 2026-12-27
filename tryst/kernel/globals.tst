@@ -38,7 +38,7 @@ pub extern static booted: Word;
 pub extern static pages_lk: Word;
 pub extern static clock_lk: Word;
 pub extern static con_lk: Word;
-pub extern static hart_lk: [Word; NHART];
+pub extern static hart_seq: [Word; NHART];
 pub extern static nidle: Word;
 pub extern static idle_harts: [Word; NHART];
 pub extern static leaving: [Word; NHART];

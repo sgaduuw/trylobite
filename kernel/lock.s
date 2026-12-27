@@ -4,8 +4,9 @@
 # the process table and the rest of kernel data. The finer locks are being
 # added under it, one subsystem at a time, each taken at every writer of
 # what it guards as if K were gone (docs/superpowers/specs/2026-12-26-
-# kernel-lock-split-design.md, phase B). So far the leaves: PAGES, H[h],
-# CLOCK and C (kernel/data.s says what each guards).
+# kernel-lock-split-design.md, phase B). So far the leaves: PAGES, CLOCK
+# and C (kernel/data.s says what each guards); H[h] is a sequence count,
+# below.
 #
 # A lock word says which hart holds it, its tables entry plus one (1 to
 # NHART), or 0 when free, so a hart that gives a lock another holds
@@ -93,8 +94,7 @@ lgive:
         sw    t2, 0(t0)
 1:      ret
 
-# klock_take, klock_give: K. htake, hgive: this hart's own H. As ltake
-# and lgive.
+# klock_take, klock_give: K. As ltake and lgive.
 klock_take:
         la    t0, klock
         li    t1, LOCK_K
@@ -103,24 +103,107 @@ klock_give:
         la    t0, klock
         li    t1, LOCK_K
         j     lgive
-htake:
+
+# H[h] is no lock but a sequence count, hart_seq (design section 5.5):
+# only hart h writes its counters and its thread's run-time words, inside
+# a window, and a reader on another hart reads them between two looks at
+# the count and starts again if it changed. Closed, the count is n >= 0;
+# open, -(n + 1); closed again, n + 1. So a reader tests one sign, and
+# every window changes the value.
+#
+# hopen, hclose: this hart's window, around its writes. None nests, and
+# none calls a reader. The fences put the open count before the writes and
+# the writes before the closed one. kopen(k) and kclose(k) are the same
+# for hart k's window, for the kernel's Tryst (harts::start, for a hart it
+# starts, which is stopped). Clobbers t0..t2.
+kopen:
+        shi   t0, a0, 1
+        la    t1, hart_seq
+        add   t0, t0, t1
+        j     1f
+hopen:
         addi  t0, tp, HART_MAX
         shi   t0, t0, 1
-        la    t1, hart_lk
+        la    t1, hart_seq
         add   t0, t0, t1
-        li    t1, LOCK_H
-        j     ltake
-hgive:
+1:      lw    t1, 0(t0)
+        li    t2, KCHECKS
+        beqz  t2, 2f
+        bltz  t1, seq_open             # open already: windows do not nest
+2:      addi  t1, t1, 1
+        sub   t1, zero, t1
+        sw    t1, 0(t0)
+        fence w, w
+        ret
+kclose:
+        shi   t0, a0, 1
+        la    t1, hart_seq
+        add   t0, t0, t1
+        j     1f
+hclose:
         addi  t0, tp, HART_MAX
         shi   t0, t0, 1
-        la    t1, hart_lk
+        la    t1, hart_seq
         add   t0, t0, t1
-        li    t1, LOCK_H
-        j     lgive
+1:      fence w, w
+        lw    t1, 0(t0)
+        li    t2, KCHECKS
+        beqz  t2, 2f
+        bgez  t1, seq_open             # not open
+2:      sub   t1, zero, t1
+        sw    t1, 0(t0)
+        ret
+
+# For the kernel's Tryst (tryst/kernel/lock.tst), a reader of hart k's
+# words (its entry in the hart tables, k = hart + HART_MAX):
+# seq_begin(k): its count once no window is open, before the reads that
+# follow. A window is a few instructions with no wait in it, so it spins.
+# A hart never reads its own words in its own window (checked).
+# seq_same(k, s): 1 if the count is still s, after the reads before it.
+# floor_raise(at, now): the word at `at` raised to later(it, now), as one
+# step (readers race each other, and the hart's reset breaks the sc),
+# then ordered before the reads that follow; what it is now.
+seq_begin:
+        shi   a0, a0, 1
+        la    t0, hart_seq
+        add   t0, t0, a0
+        li    t1, KCHECKS
+        beqz  t1, 1f
+        addi  t1, tp, HART_MAX
+        shi   t1, t1, 1
+        bne   t1, a0, 1f
+        lw    t1, 0(t0)
+        bltz  t1, seq_open             # its own: it would never close
+1:      lw    a0, 0(t0)
+        bltz  a0, 1b
+        fence r, r
+        ret
+seq_same:
+        fence r, r
+        shi   a0, a0, 1
+        la    t0, hart_seq
+        add   t0, t0, a0
+        lw    t0, 0(t0)
+        sub   t0, t0, a1
+        li    a0, 1
+        beqz  t0, 1f
+        li    a0, 0
+1:      ret
+floor_raise:
+1:      lr    t0, (a0)
+        mv    t2, t0
+        sub   t1, a1, t0               # later, right across the wrap
+        blez  t1, 2f
+        mv    t2, a1
+2:      sc    t1, t2, (a0)
+        bnez  t1, 1b
+        fence w, r                     # the floor, then what the hart did
+        mv    a0, t2
+        ret
 
 # lfold: move the ticks this hart waited for locks (lock_owed) to its
 # hart_lock and, with t2 a thread's record and not 0, to the thread's
-# PCB_TLOCK. Under this hart's H. ktrap folds into the thread that
+# PCB_TLOCK. In this hart's window (hopen). ktrap folds into the thread that
 # trapped, resume into the one it runs, idle and a starting hart
 # (ksecondary) into none.
 # ponytail: a call that blocks leaves what it waited after ktrap's fold to
@@ -185,15 +268,16 @@ kunlock:
 krelock:
         mv    t5, ra
         call  klock_take
-        call  htake
+        call  hopen
         mv    t2, a0
         call  lfold
-        call  hgive
+        call  hclose
         mv    ra, t5
         ret
 
-# A take out of order, a give of a lock it does not hold, or a driver's
-# output with a kernel line pending (kconout): a kernel bug,
+# A take out of order, a give of a lock it does not hold, a driver's
+# output with a kernel line pending (kconout), or a window misused: a
+# kernel bug,
 # so say which and power off, as a panic does (kernel/rt.s). Straight to
 # the console: the hart may hold C, which a line's flush would take.
 lock_order:
@@ -204,6 +288,9 @@ lock_not_ours:
         j     1f
 con_not_empty:                         # kernel/console.s, kconout
         la    a0, msg_conline
+        j     1f
+seq_open:                              # a window nested, unopened or read
+        la    a0, msg_seqopen          # from inside by its own hart
 1:      call  kputs_raw
         li    a0, 99
         j     halt

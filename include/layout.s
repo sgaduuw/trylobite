@@ -191,7 +191,7 @@
 # below it. K, the kernel lock, comes first; the leaves last.
         .equ  LOCK_K, 1                   # K: the kernel lock (klock)
         .equ  LOCK_PAGES, 43046721        # 9^8: the free pages (pages.tst)
-        .equ  LOCK_H, 387420489           # 9^9: a hart's time counters
+                                          # 9^9 was H, a sequence count since B1
         .equ  LOCK_CLOCK, 3486784401      # 9^10: the time of day's offset
         .equ  LOCK_C, 31381059609         # 9^11: the console and the log
         .equ  CON_LINE, 243               # code points in each hart's line (kernel/console.s)

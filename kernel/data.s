@@ -104,8 +104,9 @@ hart_dozed: .words NHART               # how far a look counted its idle
                                        # (info.tst, idle_end); idle counts it
                                        # at least so far
 booted:     .word 0                    # the real-time clock at boot, Unix seconds
-hart_lk:    .words NHART               # H[h]: the hart_ words of hart h but
-                                       # hart_left and hart_woke (kernel/lock.s)
+hart_seq:   .words NHART               # H[h]: hart h's sequence count, around
+                                       # its hart_ words but hart_left, hart_woke
+                                       # and the floors (kernel/lock.s)
 lock_held:  .words NHART               # the ranks of the locks it holds, summed
 lock_owed:  .words NHART               # ticks it waited for locks, not yet in
                                        # hart_lock (lfold)
@@ -142,6 +143,7 @@ msg_lockorder: .string "trylobite: panic, a hart took a lock out of order\n"
 msg_usertable: .string "trylobite: panic, a system call ran on a process's page table\n"
 msg_locknot:  .string "trylobite: panic, a hart gave a lock it does not hold\n"
 msg_conline:  .string "trylobite: panic, a kernel line was pending under a driver's output\n"
+msg_seqopen:  .string "trylobite: panic, a hart misused a counters window\n"
 msg_hart:     .string "trylobite: hart "
 msg_none:     .string ""
 msg_left:     .string " left\n"

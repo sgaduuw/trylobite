@@ -9,7 +9,6 @@ use layout::E_FAULT;
 use layout::E_INVAL;
 use layout::E_NOPROC;
 use layout::HART_MAX;
-use layout::LOCK_H;
 use layout::PAGES_PER_PROCESS;
 use layout::PCB_A0;
 use layout::PCB_A1;
@@ -114,19 +113,26 @@ pub fn info(p: Proc) -> Word {
 // A stretch counts in the state the record holds, not the ST_STOPPED that
 // info may show for a halted process: that is where enter will add it.
 fn times(q: Proc, b: Span) {
-    // ktrap counts a stretch of user mode under the lock, as this reads, so
-    // PCB_CPU and PCB_RAN agree. One under way is its hart's, and ends where
+    // Its hart writes PCB_CPU, PCB_RAN and PCB_TLOCK in its window, so they
+    // are read between two looks at that hart's sequence count, and again
+    // if a window overlapped or the thread moved to another hart meanwhile
+    // (design section 5.5). One under way is its hart's, and ends where
     // hartinfo would end it (info.tst, user_end).
-    let now = Time::now_low();
-    let ran = q.get(PCB_RAN); // not 0 from resume until ktrap counts it
-    let mut open = 0;
-    if ran != 0 {
+    let mut now = Time::now_low();
+    let mut cpu = 0;
+    let mut waited = 0;
+    loop {
         let k = q.get(PCB_HART) + HART_MAX;
-        lock::take(kdata::hart_lk(k), LOCK_H); // user_end writes its hart_seen
-        open = user_end(k, ran, now) - ran;
-        lock::give(kdata::hart_lk(k), LOCK_H);
+        let s = lock::read_begin(k);
+        now = Time::now_low();
+        let ran = q.get(PCB_RAN); // not 0 from resume until ktrap counts it
+        let open = if ran != 0 { user_end(k, ran, now) - ran } else { 0 };
+        cpu = q.get(PCB_CPU) + open;
+        waited = q.get(PCB_TLOCK);
+        if lock::read_same(k, s) && q.get(PCB_HART) + HART_MAX == k {
+            break;
+        }
     }
-    let cpu = q.get(PCB_CPU) + open;
     store(b.at(PI_TIME), now);
     store(b.at(PI_CPU), cpu);
     store(b.at(PI_SYS), so_far(q, PCB_TRUN, now) - cpu);
@@ -137,7 +143,7 @@ fn times(q: Proc, b: Span) {
     store(b.at(PI_OTHER), so_far(q, PCB_TOTHER, now));
     // A wait ktrap is in now is not here yet: it counts as kernel time
     // until it ends, so neither word can show less than it did.
-    store(b.at(PI_LOCK), q.get(PCB_TLOCK));
+    store(b.at(PI_LOCK), waited);
 }
 
 // q's PCB_T word `w`, with the stretch it is in now if that is w's state.

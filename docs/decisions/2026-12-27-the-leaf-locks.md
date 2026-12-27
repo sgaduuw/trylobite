@@ -4,8 +4,9 @@ The first step of phase B of splitting the kernel lock
 (docs/superpowers/specs/2026-12-26-kernel-lock-split-design.md, B1):
 the leaves, the locks taken last, added while the kernel lock `K` still
 holds. `PAGES` guards the free pages, `CLOCK` the time of day's offset
-and the boot time, `C` the console and the log, and each hart's `H` its
-time counters; `ticks` is counted with `amoadd`. Each is taken at every
+and the boot time, `C` the console and the log; each hart's `H`, its
+time counters, became a sequence count, not a lock; `ticks` is counted
+with `amoadd`. Each is taken at every
 writer of what it guards, as if `K` were gone, and a build with checks
 asserts in each guarded word's setter that its writer holds the lock.
 `K` still makes the kernel correct: nothing here runs in parallel yet.
@@ -19,8 +20,8 @@ above the lock's rank is out of order, and panics. Two trits a rank
 keep the sum of every earlier rank below the next. A take of a lock the
 hart already holds panics in every build, on the slow path only, where
 it finds the word held. Every wait goes into a per-hart total that the
-hart moves to `hart_lock` and the thread's `PCB_TLOCK` under its own
-`H`: in `ktrap`, in `resume`, after `idle` and as a hart starts
+hart moves to `hart_lock` and the thread's `PCB_TLOCK` in its counters'
+window: in `ktrap`, in `resume`, after `idle` and as a hart starts
 (`ksecondary`, into no thread), and in `krelock` for the copy that gave
 `K`.
 
@@ -42,6 +43,23 @@ tests and takes the count in one hold; each page is then taken in a
 hold of its own, cleared or copied outside it. Spawn reserves all it
 needs before it claims a slot, so its hold never spans the slot's other
 work, which will take locks earlier in the order once B4 lands.
+
+**`H` a sequence count, not a lock.** Built first as a lock, `H` was
+taken and given twice on every pass through the kernel by the hart that
+alone writes it: about 80 of the 113 instructions this phase first
+added to a getpid trap, and `K`'s holds 17 to 21% longer per request
+under httpbench with the same number of holds (MEASURED, laptop, detrytus
+a193b20, the hold probe on main and on the branch). Only a rare reader
+on another hart ever contended it. So the hart writes its counters in a
+window of a sequence count (`hart_seq`: open is negative, so a reader
+tests one sign), and `hartinfo` and `proc` read between two looks at
+it. The floors `hart_seen` and `hart_dozed`, which readers write so
+that no later look shows less, became a store-then-load handshake: a
+reader that finds a stretch still open raises the floor with `lr` and
+`sc` and looks again; the hart stores `hart_left` (or `hart_woke`),
+`fence w, r`, then reads the floor. The design's section 5.5 has the
+argument; nothing in the emulator's rounds mode can show the fences
+matter, so it is REASONED, and reviewed as such.
 
 **`C` a line at a time.** Each hart gathers what the kernel prints in a
 line of its own and puts it on the console and in the log under `C` at

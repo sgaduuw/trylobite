@@ -19,7 +19,6 @@ use layout::HI_TIMEH;
 use layout::HI_USER;
 use layout::LOCK_C;
 use layout::LOCK_CLOCK;
-use layout::LOCK_H;
 use layout::LOG_SIZE;
 use layout::NPROC;
 use layout::PCB_A1;
@@ -144,53 +143,73 @@ pub fn hartinfo(p: Proc) -> Word {
         None => return E_FAULT,
     };
     let k = h + HART_MAX;
-    lock::take(kdata::hart_lk(k), LOCK_H); // its counters, at one moment
-    let started = kdata::hart_started(k);
+    // Its counters at one moment: read between two looks at its sequence
+    // count, and again if one of its windows overlapped (design 5.5).
+    let mut started = kdata::hart_started(k);
+    let mut now = Time::now();
+    let mut user = 0;
+    let mut idle = 0;
+    let mut waited = 0;
+    loop {
+        let s = lock::read_begin(k);
+        started = kdata::hart_started(k);
+        // Counted so far, and the stretch it is in now, if any: a hart adds
+        // a stretch of user mode or of waiting only once it ends.
+        now = Time::now();
+        let ran = kdata::hart_ran(k);
+        let running = if ran != 0 { user_end(k, ran, now.low) - ran } else { 0 };
+        user = kdata::hart_user(k) + running;
+        let waits = kdata::hart_waits(k);
+        let dozing = if waits != 0 { idle_end(k, now.low) - waits } else { 0 };
+        idle = kdata::hart_idle(k) + dozing;
+        // A wait for a lock counts once it ends, and shows at the next call.
+        waited = kdata::hart_lock(k);
+        if lock::read_same(k, s) {
+            break;
+        }
+    }
     store(b.at(HI_STARTED), started.low);
     store(b.at(HI_STARTEDH), started.high);
-    // Counted so far, and the stretch it is in now, if any: a hart adds a
-    // stretch of user mode or of waiting only once it ends.
-    let now = Time::now();
     store(b.at(HI_TIME), now.low);
     store(b.at(HI_TIMEH), now.high);
-    let ran = kdata::hart_ran(k);
-    let user = if ran != 0 { user_end(k, ran, now.low) - ran } else { 0 };
-    store(b.at(HI_USER), kdata::hart_user(k) + user);
-    let waits = kdata::hart_waits(k);
-    let idle = if waits != 0 { idle_end(k, now.low) - waits } else { 0 };
-    store(b.at(HI_IDLE), kdata::hart_idle(k) + idle);
-    // A wait for the lock counts once it ends: this hart holds the lock, so
-    // only another may be waiting, and its stretch shows at its next call.
-    store(b.at(HI_LOCK), kdata::hart_lock(k));
-    lock::give(kdata::hart_lk(k), LOCK_H);
+    store(b.at(HI_USER), user);
+    store(b.at(HI_IDLE), idle);
+    store(b.at(HI_LOCK), waited);
     0
 }
 
-// Where a look at `now`, under hart k's H, ends hart k's stretch of user mode,
-// begun at `ran` (not 0): when it trapped (hart_left), if that is after `ran`
-// and no later than `now`, else `now`, as it may still run. A word written
-// after the look's clock means the stretch was still open then. The look
-// leaves its end in hart_seen and takes no less than the one there, and
-// ktrap counts the stretch at least so far: so no look shows more than its
-// own clock or less than an earlier look (kernel/trap.s, tests/
-// test_proc_times.py). A process's stretch is its hart's while it runs.
+// Where a look at `now`, in a read of hart k's words, ends hart k's stretch
+// of user mode, begun at `ran` (not 0): when it trapped (hart_left), if that
+// is after `ran` and no later than `now`, and never before the floor
+// hart_seen, which ktrap counts the stretch at least as far as. A word
+// written after the look's clock means the stretch was still open then.
+// One the look finds still open it ends at `now`: it raises the floor to
+// `now` first and then looks again, as ktrap stores hart_left before it
+// reads the floor, so either ktrap sees the floor or this sees the trap
+// (design section 5.5). So no look shows less than an earlier look (kernel/
+// trap.s, tests/test_proc_times.py). A process's stretch is its hart's
+// while it runs.
 pub fn user_end(k: Word, ran: Word, now: Word) -> Word {
     let left = kdata::hart_left(k);
-    let ended = if left - ran > 0 && now - left >= 0 { left } else { now };
-    let end = later(ended, kdata::hart_seen(k));
-    kdata::set_hart_seen(k, end);
-    end
+    if left - ran > 0 && now - left >= 0 {
+        return later(left, kdata::hart_seen(k));
+    }
+    let floor = lock::raise(kdata::hart_seen_at(k), now);
+    let again = kdata::hart_left(k);
+    if again - ran > 0 && now - again >= 0 { later(again, floor) } else { floor }
 }
 
 // The same for hart k's idle under way: when its wfi ended (hart_woke), if
-// it has and that is no later than `now`, else `now`; kernel/sched.s's idle
-// counts it at least as far as hart_dozed.
+// it has and that is no later than `now`; kernel/sched.s's idle stores
+// hart_woke before it reads the floor hart_dozed.
 fn idle_end(k: Word, now: Word) -> Word {
     let woke = kdata::hart_woke(k);
-    let ended = if woke != 0 && now - woke >= 0 { woke } else { now };
-    let end = later(ended, kdata::hart_dozed(k));
-    kdata::set_hart_dozed(k, end);
-    end
+    if woke != 0 && now - woke >= 0 {
+        return later(woke, kdata::hart_dozed(k));
+    }
+    let floor = lock::raise(kdata::hart_dozed_at(k), now);
+    let again = kdata::hart_woke(k);
+    if again != 0 && now - again >= 0 { later(again, floor) } else { floor }
 }
 
 // The later of two of the clock's low words, right across the wrap.

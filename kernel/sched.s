@@ -70,7 +70,7 @@ idle:
         addi  t0, t0, IE_TIMER
 2:      csrw  sie, t0
         call  kflush                   # what this pass printed
-        call  htake                    # its counters, under its H
+        call  hopen                    # its counters, in its window
         addi  t1, tp, HART_MAX         # s2: its entry in the tables of
         shi   s2, t1, 1                # what harts do with their time
         la    t1, hart_waits           # it waits from now (hartinfo)
@@ -83,15 +83,16 @@ idle:
         li    t1, hart_dozed - hart_woke # and how far a look counted it
         add   t1, t6, t1               # (hart_dozed, info.tst's idle_end):
         sw    t2, 0(t1)                # from its start, so far
-        call  hgive
+        call  hclose
         call  klock_give               # on the kernel's page table (ktrap)
         wfi
         csrr  t5, time                 # it has work from now: re-taking the
         sw    t5, 0(t6)                # lock counts as waiting for it (HI_LOCK),
         call  klock_take               # and hartinfo ends its idle here, or
-        call  htake                    # where a look under its H counted
+        call  hopen                    # where a look counted it to
         li    t2, 0                    # (its lock waits are no process's)
         call  lfold
+        fence w, r                     # hart_woke, then the floor (5.5)
         li    t1, hart_dozed - hart_woke
         add   t1, t6, t1               # it to, if later: no later look may
         lw    t1, 0(t1)                # show less
@@ -109,7 +110,7 @@ idle:
         lw    t2, 0(t1)
         add   t2, t2, t0
         sw    t2, 0(t1)
-        call  hgive
+        call  hclose
         lw    t0, 0(s1)                # in case nobody woke it on purpose
         beqz  t0, 4f
         sw    zero, 0(s1)

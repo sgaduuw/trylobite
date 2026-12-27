@@ -329,17 +329,20 @@ processes in user mode: `ktrap` adds each stretch from `resume`, as it
 does to the process's `PI_CPU`) and `HI_IDLE` (ticks it has waited for
 work in `idle`, up to the moment its `wfi` ends) and `HI_LOCK` (ticks
 it has waited for the kernel's locks: `ltake` reads the clock only when
-it finds a lock held, and the hart adds what it waited once it holds its
-own `H` again, at `ktrap`, `resume` and after `idle`); the
+it finds a lock held, and the hart adds what it waited in its counters'
+window, at `ktrap`, `resume` and after `idle`); the
 rest of `HI_TIME - HI_STARTED` it spent in the kernel. A stretch of user
 mode or idle still under way counts up to `HI_TIME`, a lock wait only
-once it ends. Each hart writes only its own counters, under its own
-`H` (kernel/lock.s) as `hartinfo` and `proc` read them; before a trapped or woken hart
-holds the lock it only leaves the time it stopped (`hart_left`,
-`hart_woke`). A reading counts an open stretch up to that time, or up to
-its own clock if the time is later or not yet there, and leaves where it
-counted to (`hart_seen`, `hart_dozed`); the hart then counts the stretch
-at least that far. So no reading passes its own `HI_TIME` or shows less
+once it ends. Each hart writes only its own counters, in a window of
+its sequence count (`hart_seq`, kernel/lock.s), and `hartinfo` and
+`proc` read them between two looks at the count, again if a window
+overlapped; before a trapped or woken hart holds the lock it only leaves
+the time it stopped (`hart_left`, `hart_woke`). A reading counts an open
+stretch up to that time, or up to its own clock if the time is later or
+not yet there, and raises a floor to where it counted (`hart_seen`,
+`hart_dozed`, with `lr` and `sc`) before it looks at that time again;
+the hart stores the time before it reads the floor, and counts the
+stretch at least that far (design section 5.5). So no reading passes its own `HI_TIME` or shows less
 than an earlier one, and a tool that subtracts two readings gets each
 hart's shares of the time between them; an absent hart is `E_NOHART`.
 A process's stretch under way is its hart's, so `proc` ends it the same
@@ -442,7 +445,7 @@ goes past the largest word, +H27, after some 44 days at a microsecond a
 tick, as `PI_CPU` does. `PI_LOCK` is the part of `PI_SYS` the slot
 waited for the kernel's locks. A slot waits for the kernel lock only as
 it enters the kernel from user mode, and `ktrap` adds the wait once it
-holds the lock and its hart's `H` (`lfold`, kernel/lock.s); a wait for
+holds the lock, in its hart's window (`lfold`, kernel/lock.s); a wait for
 any other lock is added as its hart resumes a slot, so a wait under
 way counts as kernel time until it ends and neither word ever shows less
 than it did; kernel work is `PI_SYS` less `PI_LOCK`, which one reading
