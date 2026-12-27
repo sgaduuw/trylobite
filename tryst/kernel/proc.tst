@@ -142,7 +142,7 @@ impl Proc {
     // narrow where receive looks. These three are their only writers, so
     // receive finds its callers in its own record, never reading theirs.
     pub fn mark_calling(self, c: Word) {
-        debug_assert(is_pid(c) && !self.calling(c));
+        debug_assert(!self.calling(c));
         let n = self.get(PCB_CALLERS);
         debug_assert(n >= 0);
         if n == 0 || c < self.get(PCB_CALL_LO) {

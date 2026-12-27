@@ -619,7 +619,9 @@ speedup is expected from these PRs; their cost is measured (section 9).
   `make benchmark`. B4b (landed 2026-12-27): the calling set (Q-E),
   walked between the kept bounds; plain builds a few steps faster a
   call, checked ones some 100 slower for the set's asserts. B4c: `P[x]` itself,
-  with `PCB_LOCK`.
+  with `PCB_LOCK`; every way into `Proc::ready` from `ST_CALL`
+  (`signal::interrupt`, `thread::end`, `ipc::ended`) holds `P[peer]` as
+  well as `P[c]`, as it unmarks the caller in the server's set.
 - **B5. Descriptors, futexes, names, devices:** `D[x]`, `F[x]`,
   `NAMES`, `DEV`; the `amoadd` handle counts.
 - **B6. The cold paths:** `PROC` at spawn, ending, signals, wait, jobs,

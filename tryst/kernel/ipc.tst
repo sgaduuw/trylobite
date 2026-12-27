@@ -208,6 +208,8 @@ fn slot(n: Word) -> Word {
 // Server `p` holds the call of `c` from now on: receive's results.
 fn take(p: Proc, c: Proc) {
     let pid = c.pid();
+    // The set chose it: it must be calling p, or the set was kept wrong.
+    debug_assert(c.state() == ST_CALL && c.get(PCB_PEER) == p.pid());
     p.set(PCB_TURN, pid);
     p.unmark_calling(pid);
     c.enter(ST_REPLY);

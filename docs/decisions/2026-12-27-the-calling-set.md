@@ -40,8 +40,10 @@ clears from `addr() - 1`), so a tryte array must start at the first
 tryte of a word. The first draft put the set at `PCB_PINNED + 3`, one
 tryte in, and slot 242's tryte was the next record's first: the round
 robin test took process 242 as a caller. It is now `PCB_PINNED + 2`,
-with `include/layout.s` asserting both that it starts a word and that
-its last tryte is the record's last.
+with `include/layout.s` asserting that it starts a word and defining
+`PCB_SIZE` from it, so its last tryte is the record's last. `take`
+asserts the caller the set chose is calling, the other side of
+`Proc::enter`'s check.
 
 ## Cost (MEASURED, laptop, detrytus eaed8c1, 1 hart, against main 31b4d95)
 
