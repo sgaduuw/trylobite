@@ -111,6 +111,8 @@ hart_seq:   .words NHART               # H[h]: hart h's sequence count, around
                                        # its hart_ words but hart_left, hart_woke
                                        # and the floors (kernel/lock.s)
 lock_held:  .words NHART               # the ranks of the locks it holds, summed
+lock_plast: .words NHART               # the P it took last, while it holds
+                                       # any (ptake, checks only)
 lock_owed:  .words NHART               # ticks it waited for locks, not yet in
                                        # hart_lock (lfold)
 con_n:      .words NHART               # code points in its line, con_buf's

@@ -5,8 +5,8 @@
 # added under it, one subsystem at a time, each taken at every writer of
 # what it guards as if K were gone (docs/superpowers/specs/2026-12-26-
 # kernel-lock-split-design.md, phase B). So far SCHED and the leaves,
-# PAGES, CLOCK and C (kernel/data.s says what each guards); H[h] is a
-# sequence count, below.
+# PAGES, CLOCK and C (kernel/data.s says what each guards), and P's
+# routine, which nothing takes yet; H[h] is a sequence count, below.
 #
 # A lock word says which hart holds it, its tables entry plus one (1 to
 # NHART), or 0 when free, so a hart that gives a lock another holds
@@ -91,6 +91,75 @@ lgive_f:
         addi  t2, t2, -HART_MAX - 1
         bnez  t2, lock_not_ours
         amoswap.rl zero, zero, (t0)
+        ret
+
+# ptake, pgive: a P, a process record's lock (LOCK_P) at t0, as ltake and
+# lgive. A hart may hold several, up to four, but takes them in rising
+# address order, lowest process first (design section 6): with checks, a
+# take below the last P it took while it still holds one is out of order,
+# as is a take while it holds four or a lock of a later rank. P's two
+# trits in lock_held count the Ps it holds, as the earlier ranks' own two
+# trits each, -4 to 4, keep their sum from carrying into them. A walk
+# that holds one P while it visits others (ipc::ended, names::
+# wake_lookups) visits them in rising order, B4c. Giving one leaves lock_plast as it was, so a take after
+# that has to be above the highest taken, a stricter rule than the
+# design's but the only one a word can check. Clobbers as ltake, lgive.
+ptake_c:                               # with checks: the order
+        addi  t4, tp, HART_MAX
+        shi   t4, t4, 1                # t4: its entry in the hart tables
+        la    t2, lock_held
+        add   t2, t2, t4
+        lw    t3, 0(t2)
+        li    t1, 4 * LOCK_P
+        bge   t3, t1, lock_order       # four Ps, or a later rank
+        li    t1, LOCK_P
+        add   t1, t3, t1
+        sw    t1, 0(t2)                # only this hart reads it
+        la    t2, lock_plast
+        add   t2, t2, t4
+        tex   t3, t3, 12, 2            # the Ps it holds already
+        beqz  t3, 1f
+        lw    t3, 0(t2)
+        bge   t3, t0, lock_order       # not above the last it took
+1:      sw    t0, 0(t2)
+        j     ltake_f
+pgive_c:
+        li    t1, LOCK_P
+        j     lgive_c
+
+# ptry: take the P at a0 if it is free, without waiting, out of order or
+# not (receive, design section 6): a0 1 if it did, 0 if another hart holds
+# it. Ours already is a panic, as a take of it would be. Not on every
+# trap's path, so one entry, checking as its build says. Clobbers t0..t4.
+ptry:
+        addi  t4, tp, HART_MAX + 1     # this hart, as the word says it
+1:      lr    t1, (a0)
+        bnez  t1, 3f
+        sc.aq t1, t4, (a0)
+        bnez  t1, 1b
+        li    t1, KCHECKS
+        beqz  t1, 2f
+        addi  t4, tp, HART_MAX
+        shi   t4, t4, 1
+        la    t2, lock_held
+        add   t2, t2, t4
+        lw    t3, 0(t2)
+        li    t1, 4 * LOCK_P
+        bge   t3, t1, lock_order       # as ptake's: never more than four
+        li    t1, LOCK_P
+        add   t1, t3, t1
+        sw    t1, 0(t2)
+        la    t2, lock_plast           # the highest it holds, as a take
+        add   t2, t2, t4               # after this must be above it
+        tex   t3, t3, 12, 2
+        beqz  t3, 4f                   # it held none: this one
+        lw    t3, 0(t2)
+        bge   t3, a0, 2f
+4:      sw    a0, 0(t2)
+2:      li    a0, 1
+        ret
+3:      beq   t1, t4, lock_order       # ours already
+        li    a0, 0
         ret
 
 # klock_take, klock_give: K. As ltake and lgive.
@@ -266,6 +335,18 @@ lheld:
         beqz  t0, 1f
         li    a0, 0
 1:      ret
+
+# ksched_take, ksched_give: SCHED, for the kernel's Tryst (sched::take
+# and give), with the lock and its rank built in: one call from Tryst to
+# ltake, as lock::take would be one more, and ltake_a's moves (B4a).
+ksched_take:
+        la    t0, sched_lk
+        li    t1, LOCK_SCHED
+        j     ltake
+ksched_give:
+        la    t0, sched_lk
+        li    t1, LOCK_SCHED
+        j     lgive
 
 # kunlock, krelock(thread): K given and taken again, for the kernel's
 # Tryst, around a copy made without it (ipc.tst, copy_call); krelock folds

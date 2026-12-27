@@ -478,7 +478,9 @@ later in the list, except as noted.
 4. `D[x]`, lowest process number first if two (in practice one at a
    time: `forget` takes and gives each in turn)
 5. `F[x]`
-6. `P[x]`, lowest number first when a path needs several
+6. `P[x]`, lowest number first when a path needs several (checked
+   builds hold a hart to rising order from the last it took, while it
+   holds any, which also refuses a take below one it has given since)
 7. `SCHED`
 8. `PAGES`
 9. (`H[h]`, a sequence count since B1: no lock, 5.5)
@@ -608,7 +610,13 @@ speedup is expected from these PRs; their cost is measured (section 9).
   the hold but keeps its table walk: the idle-list rule moves to C2. See
   docs/decisions/2026-12-27-the-scheduler-lock.md.
 - **B4. Records:** `P[x]` at all 43 state changes and every field of
-  3.3 it owns, `try`-or-restart in `receive`, burial's gone mark.
+  3.3 it owns, `try`-or-restart in `receive`, burial's gone mark. In
+  three PRs. B4a (landed 2026-12-27): the routine, `ptake`, `pgive` and
+  `ptry` (kernel/lock.s), checked builds holding a hart to four `P`s in
+  rising address order; and `SCHED` one Tryst call from `ltake`, which
+  measured 64 steps a call less on `receive_steps` and 0.56% on
+  `make benchmark`. B4b: the calling set (Q-E). B4c: `P[x]` itself,
+  with `PCB_LOCK`.
 - **B5. Descriptors, futexes, names, devices:** `D[x]`, `F[x]`,
   `NAMES`, `DEV`; the `amoadd` handle counts.
 - **B6. The cold paths:** `PROC` at spawn, ending, signals, wait, jobs,
