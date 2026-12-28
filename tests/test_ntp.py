@@ -39,6 +39,10 @@ def session(shell, typed: str, etc_init: str | None = None, disk=None) -> str:
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
 
 
+# One of ntpd -n's lines: the offset it measured and the delay, there and back.
+OFFSET = r"10\.0\.0\.2: offset ([+-]\d+\.\d{6}) s, delay \+(0\.\d{6}) s, stratum 2\n"
+
+
 def test_ntpd_asks_and_only_init_s_programs_set_the_clock(shell):
     out = session(
         shell,
@@ -52,15 +56,14 @@ def test_ntpd_asks_and_only_init_s_programs_set_the_clock(shell):
         "ntpctl\n"
         "date +%T\n",
     )
-    assert re.fullmatch(
+    m = re.fullmatch(
         r"\$ ntpsd 3600 \| ntpd -n 10\.0\.0\.2\n"
-        # Off by the server's hour, give or take half the way there and back.
-        r"10\.0\.0\.2: offset \+3600\.0\d{5} s, delay \+0\.\d{6} s, stratum 2\n"
+        f"{OFFSET}"
         # Behind, and further ahead than a word of µs (H27 µs is 44 days).
         r"\$ ntpsd -3600 \| ntpd -n 10\.0\.0\.2\n"
-        r"10\.0\.0\.2: offset -3599\.9\d{5} s, delay \+0\.\d{6} s, stratum 2\n"
+        f"{OFFSET}"
         r"\$ ntpsd 4000000 \| ntpd -n 10\.0\.0\.2\n"
-        r"10\.0\.0\.2: offset \+4000000\.0\d{5} s, delay \+0\.\d{6} s, stratum 2\n"
+        f"{OFFSET}"
         # What the shell runs may ask, but not set the clock.
         r"\$ ntpsd 60 \| ntpd -q 10\.0\.0\.2\n"
         r"ntpd: setting the clock: not allowed\nsh: exit 1\n"
@@ -73,7 +76,16 @@ def test_ntpd_asks_and_only_init_s_programs_set_the_clock(shell):
         r"\$ date \+%T\n01:30:\d\d\n"
         r"\$ \n",
         out,
-    ), out
+    )
+    assert m, out
+    # Off by what the server was set to, give or take half the way there and
+    # back: which way depends on which of the two ways was the longer, and
+    # either may be (measured 2026-12-28: -3,599.998971 s on main with checks
+    # at 3 harts, and -3,600.001810 s once each sleep looks at its signals
+    # under its lock, #234).
+    pairs = re.findall(OFFSET, out)
+    for ahead, (offset, delay) in zip((3600, -3600, 4000000), pairs, strict=True):
+        assert abs(float(offset) - ahead) <= float(delay) / 2, out
 
 
 def test_ntpd_from_etc_init_sets_the_clock(shell):

@@ -71,6 +71,7 @@ pub fn wait(p: Proc) -> bool {
             let sleeps = c.state() != ST_ZOMBIE;
             if sleeps {
                 p.enter(ST_WAIT);
+                signal::interrupt_sleeper(p);
             } else {
                 hand_over(c, p); // it has ended: reap it
             }

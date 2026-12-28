@@ -116,11 +116,15 @@ pub fn free_slot() -> Option[Proc] {
 // itself for a process): a zeroed record, whose translations no hart holds yet.
 // The next free_slot looks after it.
 pub fn claim(s: Proc, own: Proc) {
+    // Under its lock, which a hart that read the slot before it was freed may
+    // hold or wait on (design section 3.3): one that takes it next finds the new
+    // tenant whole. The lists' SCHED after it (design 6).
+    s.lock();
     sched::unlist(s); // its last tenant may still be on the lists
-    // All but its lock, the record's last word: a hart may hold it or wait on
-    // it, as one that read the slot before it was freed (design section 3.3).
+    // All but its lock, the record's last word.
     clear(s.addr() - 1, PCB_SIZE - 3);
     s.set(PCB_SPACE, own.pid()); // before anything reaches its descriptors
+    s.unlock();
     // The slot's last tenant had this ASID: a new epoch makes each hart drop its
     // translations before running the new one (see resume).
     let epoch = kdata::epochs_at() + 3 * s.pid();

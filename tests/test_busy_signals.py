@@ -83,13 +83,28 @@ SLEEPER = f"""li    a0, SYS_THREAD
         bne   t0, t1, 1b"""
 
 
-def client(a: str, sleeper: bool = False) -> str:
+# A child for A to wait for, made before the threads so that no trap of A's
+# comes between the signal and its call. It never ends.
+SPAWN_KID = """li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        sw    a0, k_kid"""
+KID = """
+        .gp   USER_GP
+1:      li    a0, SYS_RECV
+        sys
+        j     1b"""
+
+
+def client(a: str, sleeper: bool = False, child: bool = False) -> str:
     """Program 1, with thread A's code a (then it ends); with sleeper,
-    first a thread C that lets the signal in and sleeps in recv."""
+    first a thread C that lets the signal in and sleeps in recv; with
+    child, first a child, program 2, whose number is in k_kid."""
     return f"""
         .gp   USER_GP
         {catch("SIGUSR1", "k_h")}
         {sigmask("SIG_BLOCK", USR1)}
+        {SPAWN_KID if child else ""}
         {SLEEPER if sleeper else ""}
         li    a0, SYS_THREAD
         la    a1, k_b
@@ -211,7 +226,9 @@ k_who:  .word 0
 k_go:   .word 0
 k_ctid: .word 0
 k_cres: .word 0
+k_kid:  .word 0
 k_info: .words PROCINFO / 3
+k_nm:   .string "none"
 """
 
 
@@ -373,35 +390,42 @@ def test_a_busy_thread_that_gives_a_signal_up_wakes_a_sleeper(harts):
     ]
 
 
-@pytest.mark.parametrize("harts", [3])
-def test_a_busy_thread_does_not_go_to_sleep_on_a_signal(harts):
-    # A makes a call that would sleep, with the signal waiting and not yet taken: it
-    # gets E_INTR and runs the handler, where sleeping it would never hear of it.
-    recv = "\n        li    a0, SYS_RECV\n        sys\n        sw    a0, k_cres"
-    got = said(run_kernel(INIT, client(CALL_AND_SPIN + recv), harts=harts))
-    alarm, got[4] = got[4], 0
-    assert 0 < notice("NOTE_ALARM", 0) - alarm < L["NPROC"], got
-    assert got == [
-        *(1, 1, 2, L["KILL_CAUGHT"], 0),
-        *(0, 1000 + L["E_INTR"] * 100 + 12),
-    ]
+# Each call that sleeps, made by A with the signal waiting and not yet taken
+# (its a0 stored in k_cres): the sleep looks at its signals before its lock
+# goes (signal::interrupt_sleeper, design 5.2), so the call gives E_INTR and A
+# runs the handler, where sleeping it would never hear of it.
+SLEEPS = {
+    "recv": ["li    a0, SYS_RECV"],
+    # Queued at init (ST_CALL): readying it unmarks init's calling set, so the
+    # sleep holds init's lock as well as A's. Init's receive then finds no
+    # call of A's, only its alarm.
+    "call": ["li    a0, SYS_CALL", "li    a1, 0", "li    a2, 3", "li    a3, 0"],
+    "receive": ["li    a0, SYS_RECEIVE"],
+    # k_ctid is 0: there is no thread C.
+    "futex": [
+        "li    a0, SYS_FUTEX",
+        "la    a1, k_ctid",
+        "li    a2, FUTEX_WAIT_WORD",
+        "li    a3, 0",
+    ],
+    # B is held in init's call, so it has not ended.
+    "join": ["li    a0, SYS_JOIN", "lw    a1, k_btid", "li    a2, JOIN_WAIT"],
+    # The time's high word 1: far off.
+    "sleep": ["li    a0, SYS_SLEEP", "li    a1, 0", "li    a2, 1"],
+    # Its child never ends.
+    "wait": ["li    a0, SYS_WAIT", "lw    a1, k_kid"],
+    # Nobody registers "none".
+    "lookup": ["li    a0, SYS_LOOKUP", "la    a1, k_nm", "li    a2, LOOKUP_WAIT"],
+}
 
 
 @pytest.mark.parametrize("harts", [3])
-def test_a_busy_thread_does_not_queue_a_call_on_a_signal(harts):
-    # As test_a_busy_thread_does_not_go_to_sleep_on_a_signal, but the sleep
-    # is a call to init, queued (ST_CALL): syscall::blocks cuts it short,
-    # and readying a thread out of ST_CALL unmarks init's calling set, so
-    # it needs init's lock as well as A's (Proc::lock_peer). Init's
-    # receive then finds no call of A's, only its alarm.
-    call = """
-        li    a0, SYS_CALL
-        li    a1, 0
-        li    a2, 3
-        li    a3, 0
-        sys
-        sw    a0, k_cres"""
-    got = said(run_kernel(INIT, client(CALL_AND_SPIN + call), harts=harts))
+@pytest.mark.parametrize("sleep", SLEEPS)
+def test_a_busy_thread_does_not_go_to_sleep_on_a_signal(sleep, harts):
+    lines = [*SLEEPS[sleep], "sys", "sw    a0, k_cres"]
+    call = "".join(f"\n        {line}" for line in lines)
+    a = client(CALL_AND_SPIN + call, child=sleep == "wait")
+    got = said(run_kernel(INIT, a, KID, harts=harts))
     alarm, got[4] = got[4], 0
     assert 0 < notice("NOTE_ALARM", 0) - alarm < L["NPROC"], got
     assert got == [

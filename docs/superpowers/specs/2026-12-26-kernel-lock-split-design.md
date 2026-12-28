@@ -293,7 +293,10 @@ may wake it and run it. So:
   enters its blocked state and, still holding `P[x]`, looks at
   `SIGNOTE`; `post` sets `SIGNOTE` holding `P[t]` and then, under the
   same `P[t]`, interrupts a thread that is asleep. One of the two sees
-  the other (both under `P[t]`).
+  the other (both under `P[t]`). Without K, post's busy test looks at one
+  thread at a time: one it saw asleep may be ready by the time it wakes
+  another, which may then give `E_INTR` with no handler run. No signal is
+  lost and callers retry on `E_INTR`, so it is left so.
 - After the publish this hart touches only its own stack and the next
   thread it picks.
 

@@ -128,6 +128,7 @@ pub fn recv(p: Proc) -> bool {
     let sleeps = p.get(PCB_FULL) == 0;
     if sleeps {
         p.enter(ST_RECV);
+        signal::interrupt_sleeper(p);
     } else {
         p.set(PCB_FULL, 0);
         p.set(PCB_A1, p.get(PCB_MAIL));
@@ -162,6 +163,7 @@ pub fn call(p: Proc) -> bool {
     }
     p.lock_with(q);
     start_call(p, q);
+    signal::interrupt_sleeper(p);
     p.unlock_with(q);
     true
 }
@@ -175,6 +177,14 @@ fn start_call(p: Proc, q: Proc) {
     // the ways out, unmark it.
     q.mark_calling(p.pid());
     q.retry_if(ST_RECEIVE);
+}
+
+// receive's sleep, under p's lock, which goes: true, it sleeps.
+fn sleep_in_receive(p: Proc) -> bool {
+    p.enter(ST_RECEIVE);
+    signal::interrupt_sleeper(p);
+    p.unlock();
+    true
 }
 
 // receive(): a notice first (take_notice), else the next caller by slot after
@@ -195,9 +205,7 @@ pub fn receive(p: Proc) -> bool {
         }
         let callers = p.get(PCB_CALLERS);
         if callers == 0 {
-            p.enter(ST_RECEIVE);
-            p.unlock();
-            return true;
+            return sleep_in_receive(p);
         }
         // The next caller after the one it took last, that one's turn last, in its
         // calling set, between the slots mark_calling keeps every caller in: no
@@ -218,9 +226,7 @@ pub fn receive(p: Proc) -> bool {
             n = next_caller(p, after, 0, NPROC);
         }
         if n == NONE {
-            p.enter(ST_RECEIVE);
-            p.unlock();
-            return true;
+            return sleep_in_receive(p);
         }
         // A caller above p is taken in order. One below it would be a take out of
         // order (design 6): it is tried, and if another hart holds it, p's lock
@@ -503,11 +509,8 @@ fn pass_held(p: Proc, c: Proc, q: Proc) -> Word {
     c.set(PCB_A5, p.get(PCB_A4));
     start_call(c, q);
     // Queued now, as a call is: a caught signal that waits cuts it short, as it
-    // would have one made just now (syscall.tst). Nothing of it has
-    // happened at `to` yet.
-    if c.get(PCB_SIGNOTE) != 0 {
-        signal::interrupt_sleeper(c);
-    }
+    // would one made just now (call). Nothing of it has happened at `to` yet.
+    signal::interrupt_sleeper(c);
     0
 }
 
