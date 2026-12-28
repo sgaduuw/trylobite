@@ -125,6 +125,23 @@ impl Proc {
         took != 0
     }
 
+    // Take it and `o`'s, lowest first, and give both; `o` is another record.
+    pub fn lock_with(self, o: Proc) {
+        debug_assert(self != o);
+        if self.at < o.at {
+            self.lock();
+            o.lock();
+        } else {
+            o.lock();
+            self.lock();
+        }
+    }
+
+    pub fn unlock_with(self, o: Proc) {
+        self.unlock();
+        o.unlock();
+    }
+
     // Whether this hart holds it.
     pub fn held(self) -> bool {
         lock::held(self.at + PCB_LOCK)
