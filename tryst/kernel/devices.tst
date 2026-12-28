@@ -7,7 +7,8 @@
 // driver a NOTE_IRQ notice. irq_armed counts the armed sources, so that pick
 // waits for them instead of calling a client stuck while its server waits on
 // the device. Every source is routed to hart 0 (the controller's reset value),
-// and interrupts are taken there under the kernel lock.
+// and interrupts are taken there. All of it is DEV's, the entropy pool too
+// (design Q-L): one lock, as interrupts are rare beside calls.
 
 use kdata;
 use layout::DMAP;
@@ -18,6 +19,7 @@ use layout::IRQ_CLAIM;
 use layout::IRQ_COMPLETE;
 use layout::IRQ_ENABLE;
 use layout::LEAF_HALF;
+use layout::LOCK_DEV;
 use layout::NSRC;
 use layout::NWIN;
 use layout::PAGE;
@@ -34,6 +36,7 @@ use layout::P_CONSOLE;
 use layout::P_DISK;
 use layout::P_NET;
 use layout::V_IRQ;
+use lock;
 use proc::Proc;
 use space;
 use word::load;
@@ -41,6 +44,16 @@ use word::store;
 
 extern fn device_reset(registers: Word);
 extern fn rk_random_event(source: Word);
+// kernel/rust/trykern/src/random.rs: 32 random bits, 0 to 2^32 - 1.
+extern fn rk_random_u32() -> Word;
+
+fn lock() {
+    lock::take(kdata::dev_lk(), LOCK_DEV);
+}
+
+fn unlock() {
+    lock::give(kdata::dev_lk(), LOCK_DEV);
+}
 
 // What a leaf entry adds to its device's page to map it into the driver, to
 // read and write.
@@ -65,7 +78,7 @@ fn is_source(src: Word) -> bool {
     src >= 1 && src <= NSRC
 }
 
-// Mask source `src` if it is armed, and count it out.
+// Mask source `src` if it is armed, and count it out, under DEV.
 fn disarm(src: Word) {
     if load(irq(src) + IRQ_ENABLE) != 0 {
         store(irq(src) + IRQ_ENABLE, 0);
@@ -85,22 +98,26 @@ pub fn drive(p: Proc) -> Word {
     if p.get(PCB_FILE) != 0 || p.space() != p {
         return E_PERM;
     }
+    lock();
     let driver = kdata::driver(src);
-    if driver == p.addr() {
-        return 0; // its own already
-    }
-    if driver != 0 {
-        return E_BUSY;
-    }
-    kdata::set_driver(src, p.addr());
-    // Leaf entry NWIN - LEAF_HALF + source - 1, at V_DEVICE + PAGE * (source - 1).
-    let entry = NWIN - LEAF_HALF + src - 1;
-    space::map_device(p, entry, registers(src) + FLAGS);
-    0
+    let r = if driver == p.addr() {
+        0 // its own already
+    } else if driver != 0 {
+        E_BUSY
+    } else {
+        kdata::set_driver(src, p.addr());
+        // Leaf entry NWIN - LEAF_HALF + source - 1, at V_DEVICE + PAGE * (source - 1).
+        let entry = NWIN - LEAF_HALF + src - 1;
+        space::map_device(p, entry, registers(src) + FLAGS); // PAGES, after DEV
+        0
+    };
+    unlock();
+    r
 }
 
 // Whether `p` drives source `src` (1 to NSRC): its record, a process's
-// first thread, is the one drive gave it to.
+// first thread, is the one drive gave it to. Without DEV: only p's own
+// drive and end change whether it is.
 pub fn drives(p: Proc, src: Word) -> bool {
     kdata::driver(src) == p.addr()
 }
@@ -111,11 +128,24 @@ pub fn arm(p: Proc) -> Word {
     if !is_source(src) || !drives(p, src) {
         return E_PERM;
     }
+    lock();
     if load(irq(src) + IRQ_ENABLE) == 0 {
         store(irq(src) + IRQ_ENABLE, 1);
         kdata::set_irq_armed(kdata::irq_armed() + 1);
     }
+    unlock();
     0
+}
+
+// random(): 32 random bits, 0 to 2^32 - 1, from the entropy pool, for keys
+// (trystd::random). It cannot fail.
+pub fn random() -> Word {
+    lock();
+    // SAFETY: kernel/rust/trykern/src/random.rs's, under DEV: it changes its
+    // own pool.
+    let r = unsafe { rk_random_u32() };
+    unlock();
+    r
 }
 
 // Tell the driver of every device source that wants attention (on hart 0,
@@ -123,14 +153,15 @@ pub fn arm(p: Proc) -> Word {
 // driver's PCB_IRQS and wake the driver if it sleeps in receive. A source
 // nobody drives is only masked.
 pub fn interrupts() {
+    lock();
     loop {
         let src = load(V_IRQ + IRQ_CLAIM);
         if src == 0 {
-            return;
+            break;
         }
         disarm(src);
         // When it came is a little randomness.
-        // SAFETY: kernel/rust/trykern/src/random.rs's, under the kernel lock.
+        // SAFETY: kernel/rust/trykern/src/random.rs's, under DEV.
         unsafe { rk_random_event(src) };
         let driver = kdata::driver(src);
         if driver != 0 {
@@ -142,6 +173,7 @@ pub fn interrupts() {
         }
         store(V_IRQ + IRQ_COMPLETE, src);
     }
+    unlock();
 }
 
 // Process `p` has ended: it drives nothing now, what it armed is masked, and
@@ -150,6 +182,7 @@ pub fn interrupts() {
 // (wait::release). The console writes no RAM and ignores a reset. The
 // mapping goes with the page tables.
 pub fn ended(p: Proc) {
+    lock();
     for src in 1..NSRC + 1 {
         if kdata::driver(src) == p.addr() {
             kdata::set_driver(src, 0);
@@ -159,4 +192,5 @@ pub fn ended(p: Proc) {
             unsafe { device_reset(registers(src) + DMAP) };
         }
     }
+    unlock();
 }

@@ -432,8 +432,8 @@ and that a reader on hart `h` never finds its own count open.
 `bury` runs under `PROC`. It first marks the record gone under `P[p]`
 (`PCB_GONE`, a word of its own: Q-D; no state changes earlier than
 today), and every way to
-reach a live process (`call`, `send`, `notify`, `give`, `register`)
-tests liveness under the `P` (or `NAMES`) it already takes, so nothing
+reach a live process (`call`, `send`, `notify`, `give`)
+tests liveness under the `P` it already takes, so nothing
 new arrives; then `ipc::ended`, `names::ended` and `desc::ended` walk
 the table taking each record's lock in turn.
 
@@ -633,12 +633,23 @@ speedup is expected from these PRs; their cost is measured (section 9).
   get three times the steps (`CHECKED_STEPS`, tests/kernel.py) and bounds
   of their own. Plain builds are unchanged. `PCB_GONE` is set first in
   `bury`, under `P[p]`; `call`, `send`, `notify` and `pass` test
-  `reachable` under the lock they take, and `give`, `fill` and
-  `register` get it through `Proc::lives`, under their own locks in B5. Every way into `Proc::ready` from `ST_CALL`
+  `reachable` under the lock they take, and `give` and `fill` get it
+  through `Proc::lives`, under their own locks in B5. Every way into `Proc::ready` from `ST_CALL`
   (`signal::interrupt`, `thread::end`, `ipc::ended`) holds `P[peer]` as
   well as `P[c]`, as it unmarks the caller in the server's set.
 - **B5. Descriptors, futexes, names, devices:** `D[x]`, `F[x]`,
-  `NAMES`, `DEV`; the `amoadd` handle counts.
+  `NAMES`, `DEV`; the `amoadd` handle counts. In three PRs, the ranks 9^2
+  to 9^5 (9 stays `PROC`'s, B6). B5a (2026-12-29): `NAMES` at
+  `register`, `lookup` and `names::ended`, each copying the name in before
+  the take, to keep the hold short; `lookup` tests and
+  sleeps in one hold, and `LOOKUP_WHILE`'s test of the process it waits on
+  is `Proc::alive`'s gone mark, set before that process's `names::ended`
+  takes `NAMES`. `register` tests no gone mark, though 5.6 listed it: its caller is
+  running it, so nobody is burying it. `DEV` at `drive` (`PAGES` after it),
+  `arm`, `interrupts`, `devices::ended` and `random`, which moved into
+  devices.tst with the pool; idle calls `interrupts` after its `SCHED` hold.
+  `drives` reads its caller's own entry without `DEV`, and `stuck` reads
+  `irq_armed` so (5.4). B5b `D[x]` and the counts, B5c `F[x]`.
 - **B6. The cold paths:** `PROC` at spawn, ending, signals, wait, jobs,
   creds, shutdown.
 
@@ -731,7 +742,7 @@ is the author's choice (Q-H).
 | "p holds c's call" | `take` | `client_of`, `give`, `reserve`, `fill`, `pass`, pin asserts | `holds(p, c)` |
 | "c's call waits for q" | `call`, `pass` | `receive`, `ended`, `unpark`, `Proc::ready` | `mark_calling(q, c)`, `unmark_calling(q, c)`, `calling(q, c)`: the calling set's only access |
 | A pin | the copy | `thread::end`, `space::free`'s assert | `pin`, `unpin`, `pinned` |
-| "x is alive and can be reached" | `claim`, burial's gone mark | `call`, `send`, `notify`, `give`, `register` | `Proc::lives`, tested under the lock the caller holds |
+| "x is alive and can be reached" | `claim`, burial's gone mark | `call`, `send`, `notify`, `give` | `Proc::lives`, tested under the lock the caller holds |
 | A lock's rank | section 6 | the order check | names in `include/layout.s` |
 | Lock waits | every take | `PCB_TLOCK`, `hart_lock`, `ps -o lock`, `top` | one `count_wait` |
 

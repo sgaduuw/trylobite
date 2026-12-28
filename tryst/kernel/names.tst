@@ -12,7 +12,8 @@
 //
 // The records are `names` in kernel/data.s, NSRV of SRV trytes. One is free
 // while its SRV_VERSION is 0. Names are compared whole, zero-padded to
-// SRV_NAME_MAX + 1 trytes.
+// SRV_NAME_MAX + 1 trytes, under NAMES. A name is copied in from the caller
+// before NAMES is taken, to keep the hold short: a copy may grow the stack.
 
 use kdata;
 use layout::E_EXIST;
@@ -22,6 +23,7 @@ use layout::E_NAMETOOLONG;
 use layout::E_NOENT;
 use layout::E_NOPROC;
 use layout::E_NOSPC;
+use layout::LOCK_NAMES;
 use layout::LOOKUP_WAIT;
 use layout::LOOKUP_WHILE;
 use layout::NSRV;
@@ -35,6 +37,7 @@ use layout::SRV_NAME_MAX;
 use layout::SRV_PID;
 use layout::SRV_VERSION;
 use layout::ST_LOOKUP;
+use lock;
 use mem::page_left;
 use mem::user_at;
 use proc::Proc;
@@ -45,6 +48,14 @@ use word::store;
 use word::store_tryte;
 
 const KEY: Word = SRV_NAME_MAX + 1;
+
+fn lock() {
+    lock::take(kdata::names_lk(), LOCK_NAMES);
+}
+
+fn unlock() {
+    lock::give(kdata::names_lk(), LOCK_NAMES);
+}
 
 // Record `i`'s address.
 fn record(i: Word) -> Word {
@@ -62,6 +73,16 @@ pub fn register(p: Proc) -> Word {
     if bad != 0 {
         return bad;
     }
+    // ponytail: no gone test, though design 5.6 lists one: the caller is
+    // running this, so nobody is burying it.
+    lock();
+    let r = put(p, key, version);
+    unlock();
+    r
+}
+
+// register's work, under NAMES.
+fn put(p: Proc, key: [Tryte; KEY], version: Word) -> Word {
     let r = match find(key) {
         Some(r) => {
             if load(r + SRV_PID) != p.pid() {
@@ -92,7 +113,15 @@ pub fn register(p: Proc) -> Word {
 // was: init waits so for a server it has just started, which may end before
 // it registers.
 pub fn lookup(p: Proc) -> bool {
-    match found(p) {
+    let mut key: [Tryte; KEY] = [0; KEY];
+    let bad = key_in(p, p.get(PCB_A1), inout key);
+    if bad != 0 {
+        p.set(PCB_A0, bad);
+        return false;
+    }
+    // The test and the sleep in one hold, as register wakes under it.
+    lock();
+    let sleeps = match found(p, key) {
         Some(r) => {
             p.set(PCB_A0, r);
             false
@@ -101,16 +130,14 @@ pub fn lookup(p: Proc) -> bool {
             signal::sleep_alone(p, ST_LOOKUP);
             true
         }
-    }
+    };
+    unlock();
+    sleeps
 }
 
-// lookup's result, or None to sleep.
-fn found(p: Proc) -> Option[Word] {
-    let mut key: [Tryte; KEY] = [0; KEY];
-    let bad = key_in(p, p.get(PCB_A1), inout key);
-    if bad != 0 {
-        return Some(bad);
-    }
+// lookup's result, or None to sleep, under NAMES.
+fn found(p: Proc, key: [Tryte; KEY]) -> Option[Word] {
+    debug_assert(lock::held(kdata::names_lk()));
     if let Some(r) = find(key) {
         p.set(PCB_A1, load(r + SRV_VERSION));
         return Some(load(r + SRV_PID));
@@ -122,7 +149,9 @@ fn found(p: Proc) -> Option[Word] {
     if how != LOOKUP_WHILE {
         return Some(E_NOENT);
     }
-    // Is pid still there? Gone, a free slot or ended: no.
+    // Is pid still there? Gone, a free slot or ended: no. Its gone mark is set
+    // before its bury takes NAMES (names::ended), so either this sees the mark
+    // or that wakes this.
     match Proc::alive(p.get(PCB_A3)) {
         Some(_) => None,
         None => Some(E_NOPROC),
@@ -186,6 +215,7 @@ fn free() -> Option[Word] {
 // A name came or changed, or a process ended: every process asleep in lookup
 // looks again.
 fn wake_lookups() {
+    debug_assert(lock::held(kdata::names_lk()));
     let mut q = Proc::of(0);
     let end = Proc::end();
     while q.addr() < end {
@@ -202,10 +232,12 @@ fn wake_lookups() {
 // Process or thread `pid` has ended: its names go, and whoever waits in
 // lookup looks again, as one may wait only while it lives.
 pub fn ended(pid: Word) {
+    lock();
     for i in 0..NSRV {
         if load(record(i) + SRV_PID) == pid {
             store(record(i) + SRV_VERSION, 0);
         }
     }
     wake_lookups();
+    unlock();
 }

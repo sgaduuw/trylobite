@@ -95,7 +95,8 @@ static mut POOL: Pool = Pool {
 };
 
 fn pool() -> &'static mut Pool {
-    // The kernel lock makes this the only reference while it lives.
+    // DEV (devices.tst, which makes both calls in) makes this the only
+    // reference while it lives.
     unsafe { &mut *(&raw mut POOL) }
 }
 

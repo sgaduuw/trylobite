@@ -601,6 +601,8 @@ def lock_calls(op: str, locks: list[tuple[str, str]]) -> str:
         (("con_lk", "LOCK_C"), ("pages_lk", "LOCK_PAGES")),  # C is the last
         (("pages_lk", "LOCK_PAGES"), ("clock_lk", "LOCK_PAGES")),  # one rank, twice
         (("clock_lk", "LOCK_CLOCK"), ("clock_lk", "LOCK_CLOCK")),  # the same
+        (("dev_lk", "LOCK_DEV"), ("names_lk", "LOCK_NAMES")),  # NAMES first
+        (("sched_lk", "LOCK_SCHED"), ("dev_lk", "LOCK_DEV")),  # DEV before SCHED
     ],
 )
 @pytest.mark.skipif(not CHECKED, reason="the order check is in builds with checks")
@@ -620,10 +622,11 @@ def test_a_lock_taken_out_of_order_panics(first, second):
 
 
 def test_locks_taken_in_order_may_be_given_in_any():
-    # PAGES then C is in order; giving PAGES first must leave the hart
-    # holding C alone, and giving C nothing, or boot's own PAGES (pages.tst)
-    # would panic.
-    locks = [("pages_lk", "LOCK_PAGES"), ("con_lk", "LOCK_C")]
+    # NAMES, DEV, PAGES, C is in order; giving them first to last must
+    # leave the hart holding only the later ones each time, and nothing at
+    # the end, or boot's own PAGES (pages.tst) would panic.
+    locks = [("names_lk", "LOCK_NAMES"), ("dev_lk", "LOCK_DEV")]
+    locks += [("pages_lk", "LOCK_PAGES"), ("con_lk", "LOCK_C")]
     steps = lock_calls("ltake", locks) + lock_calls("lgive", locks)
     kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
     r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)
