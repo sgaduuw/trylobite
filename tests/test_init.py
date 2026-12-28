@@ -399,8 +399,10 @@ def test_init_ends_the_programs_last_named_first():
 # More steps than these runs take, unless init waits out the whole time it
 # gives a program to end (sys.tst, NAPS): 2.2 million with it, at most 1.5
 # without (2026-12-25). It is asleep for most of that time, so most of the steps
-# are those of the two calls it makes between naps.
-WAITED = 1_850_000
+# are those of the two calls it makes between naps. Measured 2026-12-28 in the
+# vi test (#234, B4c-2b-1; detrytus 2828e87): at most 1,919,713 (checks, one
+# hart); svcterm's, where init waits, at least 2,597,772 (no checks).
+WAITED = 2_250_000
 
 
 def test_init_kills_a_program_that_ignores_sigterm():

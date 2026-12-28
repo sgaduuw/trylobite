@@ -142,6 +142,43 @@ impl Proc {
         o.unlock();
     }
 
+    // Take its lock and, while it is in `state` (ST_CALL, its call queued at
+    // the server; ST_REPLY, its call held there), its peer's too, lowest first:
+    // what a ready out of ST_CALL needs, as it unmarks the server's set, and
+    // mark_held, as it marks the server (design 6). A peer below it is tried,
+    // and when another hart holds it both are taken in order and the state
+    // tested again, as receive does. The peer taken, or itself for none: give
+    // both with unlock_peer.
+    pub fn lock_peer(self, state: Word) -> Proc {
+        self.lock();
+        loop {
+            if self.state() != state {
+                return self;
+            }
+            let s = Proc::of(self.get(PCB_PEER));
+            if s.addr() > self.addr() {
+                s.lock();
+                return s;
+            }
+            if s.try_lock() {
+                return s;
+            }
+            self.unlock();
+            self.lock_with(s);
+            if self.state() == state && self.get(PCB_PEER) == s.pid() {
+                return s;
+            }
+            s.unlock();
+        }
+    }
+
+    pub fn unlock_peer(self, s: Proc) {
+        if s != self {
+            s.unlock();
+        }
+        self.unlock();
+    }
+
     // Whether this hart holds it.
     pub fn held(self) -> bool {
         lock::held(self.at + PCB_LOCK)
@@ -230,6 +267,7 @@ impl Proc {
     // by 3^27, negative even, as hartinfo's idle does. On every change of
     // state, so kept short.
     pub fn enter(self, st: Word) {
+        debug_assert(self.held()); // its state is P[x]'s (#234, design 4)
         // Out of a call only once its server's set no longer has it: take and
         // ready, the only ways out, unmark it first.
         debug_assert(
@@ -276,7 +314,9 @@ impl Proc {
     // often runs it itself, as the caller it blocks does a server.
     pub fn ready(self) {
         if self.state() == ST_CALL {
-            // Its call is off (its server ended, or it was interrupted).
+            // Its call is off (its server ended, or it was interrupted): the
+            // server's set is P[server]'s, held with this one (lock_call).
+            debug_assert(Proc::of(self.get(PCB_PEER)).held());
             Proc::of(self.get(PCB_PEER)).unmark_calling(self.pid());
         }
         self.enter(ST_READY);
@@ -305,12 +345,14 @@ impl Proc {
     // notification, an ending): note that receive should look, and wake it if it
     // sleeps in receive.
     pub fn rouse(self) {
+        debug_assert(self.held()); // its notices are P[x]'s
         self.set(PCB_PENDING, 1);
         self.retry_if(ST_RECEIVE);
     }
 
     // Wake it if it sleeps in `state`, to run its system call again.
     pub fn retry_if(self, state: Word) {
+        debug_assert(self.held());
         if self.state() == state {
             self.set(PCB_RETRY, 1);
             self.ready();

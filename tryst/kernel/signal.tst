@@ -254,9 +254,16 @@ fn any_lets_in(q: Proc, sig: Word) -> bool {
 fn wake_one(q: Proc, sig: Word) -> bool {
     let mut t = q;
     loop {
-        if !blocks(t, sig) && interruptible(t) {
-            interrupt(t);
-            return true;
+        if !blocks(t, sig) {
+            let s = t.lock_peer(ST_CALL);
+            let woke = interruptible(t);
+            if woke {
+                interrupt(t);
+            }
+            t.unlock_peer(s);
+            if woke {
+                return true;
+            }
         }
         t = thread::after(t, q);
         if t == q {
@@ -328,12 +335,13 @@ fn tell_servers(q: Proc, sig: Word) {
 // NOTE_INTR if it should still be answered (should_answer). Each mark names the
 // call at most once.
 fn mark_held(t: Proc) {
-    if t.state() == ST_REPLY {
+    let s = t.lock_peer(ST_REPLY); // the mark is P[server]'s, with the call
+    if s != t {
         t.set(PCB_INTR, 1);
-        let s = Proc::of(t.get(PCB_PEER));
         s.set(PCB_INTRS, 1);
         s.rouse();
     }
+    t.unlock_peer(s);
 }
 
 // Whether held thread `t`'s server should answer its call now (ipc.tst,
@@ -354,7 +362,8 @@ fn interruptible(t: Proc) -> bool {
     s < 0 && s != ST_REPLY && s != ST_STOPPED && s != ST_LOADING
 }
 
-// Cut the call thread `t` waits in short: it gives E_INTR.
+// Cut the call thread `t` waits in short: it gives E_INTR. The caller holds
+// t's lock, and its server's if it is calling (Proc::lock_peer).
 fn interrupt(t: Proc) {
     debug_assert(t.get(PCB_RETRY) == 0); // what sets it makes it ready
     t.set(PCB_A0, E_INTR);
@@ -403,10 +412,18 @@ pub fn unpark(q: Proc) {
     }
     let mut t = q;
     loop {
+        t.lock();
+        let mut server = t; // none to wake
         if t.state() == ST_STOPPED {
             t.ready();
         } else if t.state() == ST_CALL {
-            Proc::of(t.get(PCB_PEER)).retry_if(ST_RECEIVE);
+            server = Proc::of(t.get(PCB_PEER));
+        }
+        t.unlock();
+        if server != t {
+            server.lock(); // t's given first: retry_if needs the server's alone
+            server.retry_if(ST_RECEIVE);
+            server.unlock();
         }
         renote(t);
         t = thread::after(t, q);
@@ -419,7 +436,8 @@ pub fn unpark(q: Proc) {
 // Thread `t` has just gone to sleep in a system call with PCB_SIGNOTE set
 // (syscall.tst, and ipc.tst's pass): if a signal it lets in waits, and the
 // sleep is one a signal may cut short, wake it with E_INTR, so it takes the signal
-// rather than sleeping on with it.
+// rather than sleeping on with it. The caller holds t's lock, and its server's if
+// it is calling, as interrupt needs.
 pub fn interrupt_sleeper(t: Proc) {
     if waits_for(t) && interruptible(t) {
         interrupt(t);
@@ -456,7 +474,9 @@ pub fn take(t: Proc) -> bool {
         return false;
     }
     if q.halted() {
+        t.lock();
         t.enter(ST_STOPPED);
+        t.unlock();
         return true;
     }
     let open = waiting(t);
@@ -475,7 +495,9 @@ pub fn take(t: Proc) -> bool {
         Action::Stop => {
             // One blocked until now: it stops the process here.
             stop(q, sig);
+            t.lock();
             t.enter(ST_STOPPED);
+            t.unlock();
             return true;
         }
         Action::Catch => {

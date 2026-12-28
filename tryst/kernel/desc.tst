@@ -363,8 +363,10 @@ fn unref(p: Proc, server: Word, handle: Word) {
     }
     let s = Proc::of(server - 1);
     if s != p && s.is_alive() {
+        s.lock();
         s.flag_on(PCB_CLOSED + handle);
         s.rouse();
+        s.unlock();
     }
 }
 

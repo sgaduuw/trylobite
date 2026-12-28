@@ -240,7 +240,11 @@ def disk_steps(rounds: int) -> int:
 # look, 4,980 with a call that finds the disk idle and no other waiting
 # started at once. The bound sits about halfway between the last two.
 # 3,500 in Tryst (2026-12-23), where the assembly server took 3,452.
-STEPS_PER_DISK_CALL = 6_300
+# Measured 2026-12-28 with the records' locks at every state change (#234,
+# B4c-2b-1; detrytus 2828e87): 4,680, and 6,603 with checks (FSD_CHECKS); with
+# diskd looking through every entry, its count unread, 8,088 and 10,011. The
+# bound sits about halfway between the second and the third.
+STEPS_PER_DISK_CALL = 7_300
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)

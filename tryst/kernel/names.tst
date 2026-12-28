@@ -97,7 +97,9 @@ pub fn lookup(p: Proc) -> bool {
             false
         }
         None => {
+            p.lock();
             p.enter(ST_LOOKUP);
+            p.unlock();
             true
         }
     }
@@ -188,7 +190,12 @@ fn wake_lookups() {
     let mut q = Proc::of(0);
     let end = Proc::end();
     while q.addr() < end {
-        q.retry_if(ST_LOOKUP);
+        if q.state() == ST_LOOKUP {
+            // retry_if tests it again, under the lock.
+            q.lock();
+            q.retry_if(ST_LOOKUP);
+            q.unlock();
+        }
         q = q.next();
     }
 }

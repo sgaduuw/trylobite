@@ -197,7 +197,9 @@ fn spawn(par: Option[Proc], image: Word, above: Word, args: Args) -> Word {
     s.set(PCB_SP, USER_SP - up_to(USER_SP - argv_at, SP_ALIGN));
     s.set(PCB_GP, USER_GP); // programs address their data from gp
     if image != 0 {
+        s.lock();
         s.ready(); // a hart waiting for work can run it
+        s.unlock();
     }
     s.pid()
 }
@@ -399,7 +401,9 @@ fn from_windows(p: Proc, as_record: bool) -> Word {
         ids.give(c);
         c.set(PCB_IMGSIZE, size);
         c.set(PCB_LOADER, p.space().pid());
+        c.lock();
         c.enter(ST_LOADING);
+        c.unlock();
         load_part(p, c, w, EXEC_HEAD);
     }
     pid
@@ -434,7 +438,9 @@ fn load_part(p: Proc, s: Proc, w: Word, skip: Word) -> Word {
     s.set(PCB_LOADED, done + n);
     if n == left {
         s.set(PCB_LOADER, 0);
+        s.lock();
         s.ready(); // a hart waiting for work can run it
+        s.unlock();
     }
     left - n
 }
