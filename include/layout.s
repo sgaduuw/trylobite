@@ -1679,11 +1679,14 @@
                                           # once it holds the lock (lock.s)
         .equ  PCB_PINNED, PCB_TLOCK + 3   # 1 while its server copies to or from
                                           # it without the kernel lock (ipc.tst)
-        .equ  PCB_CALLING, PCB_PINNED + 2 # its calling set: tryte c is 1 while
+        .equ  PCB_GONE,   PCB_PINNED + 3  # 1 from the start of its burial: no
+                                          # call, send or notice reaches it
+                                          # (wait.tst, bury; Proc::lives)
+        .equ  PCB_CALLING, PCB_GONE + 2   # its calling set: tryte c is 1 while
                                           # process c waits in ST_CALL for it
                                           # (proc.tst, Proc::mark_calling),
                                           # from the first tryte of the word
-                                          # after PCB_PINNED's
+                                          # after PCB_GONE's
         .equ  PCB_LOCK,   PCB_CALLING + NPROC + 1 # P[x], its lock (kernel/lock.s,
                                           # ptake): the hart that holds it, as
                                           # every lock word; the record's last

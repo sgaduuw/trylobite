@@ -94,12 +94,12 @@ const NONE: Word = -1;
 // is E_INTR only when a signal cut the wait short.
 pub fn send(p: Proc) -> Word {
     let pid = p.get(PCB_A1);
-    if !Proc::lives(pid) {
+    if !is_pid(pid) {
         return E_NOPROC;
     }
     let q = Proc::of(pid);
     q.lock(); // its state and mailbox, which recv tests under it (design 5.1)
-    let r = deliver(q, p.get(PCB_A2));
+    let r = if q.reachable() { deliver(q, p.get(PCB_A2)) } else { E_NOPROC };
     q.unlock();
     r
 }
@@ -152,7 +152,7 @@ pub fn user_call(p: Proc) -> bool {
 // sleeps in ST_CALL until the server replies, unless there is no such server.
 pub fn call(p: Proc) -> bool {
     let pid = p.get(PCB_A1);
-    if !Proc::lives(pid) {
+    if !is_pid(pid) {
         p.set(PCB_A0, E_NOPROC);
         return false;
     }
@@ -162,6 +162,11 @@ pub fn call(p: Proc) -> bool {
         return false;
     }
     p.lock_with(q);
+    if !q.reachable() {
+        p.unlock_with(q);
+        p.set(PCB_A0, E_NOPROC);
+        return false;
+    }
     start_call(p, q);
     signal::interrupt_sleeper(p);
     p.unlock_with(q);
@@ -481,7 +486,7 @@ pub fn reply(p: Proc) -> Word {
 pub fn pass(p: Proc) -> Word {
     let pid = p.get(PCB_A1);
     let to = p.get(PCB_A2);
-    if !is_pid(pid) || !Proc::lives(to) {
+    if !is_pid(pid) || !is_pid(to) {
         return E_NOPROC;
     }
     let c = Proc::of(pid);
@@ -491,7 +496,7 @@ pub fn pass(p: Proc) -> Word {
     }
     // The call moves from p to q under c's lock and q's, as a call is made.
     c.lock_with(q);
-    let r = pass_held(p, c, q);
+    let r = if q.reachable() { pass_held(p, c, q) } else { E_NOPROC };
     c.unlock_with(q);
     r
 }
@@ -584,7 +589,7 @@ fn copy_call(p: Proc, c: Proc, src: Proc, at: Word, dst: Proc, to: Word, n: Word
 // and the server may notify a process that is calling it.
 pub fn notify(p: Proc) -> Word {
     let pid = p.get(PCB_A1);
-    if !Proc::lives(pid) {
+    if !is_pid(pid) {
         return E_NOPROC;
     }
     let q = Proc::of(pid);
@@ -592,6 +597,10 @@ pub fn notify(p: Proc) -> Word {
         return E_SELF;
     }
     q.lock();
+    if !q.reachable() {
+        q.unlock();
+        return E_NOPROC;
+    }
     q.flag_on(PCB_SIGNALS + p.pid());
     q.rouse();
     q.unlock();
@@ -600,7 +609,7 @@ pub fn notify(p: Proc) -> Word {
 
 // client_of, with the client's lock taken, under which it is tested: a client
 // leaves p's hold only under its own lock. None, holding nothing, if it is not.
-fn lock_client(p: Proc, pid: Word) -> Option[Proc] {
+pub fn lock_client(p: Proc, pid: Word) -> Option[Proc] {
     if !is_pid(pid) {
         return None;
     }
@@ -629,7 +638,6 @@ pub fn client_of(p: Proc, pid: Word) -> Option[Proc] {
 // calls made to it, freeing what it reserved for those it held.
 pub fn ended(p: Proc) {
     let pid = p.pid();
-    p.clear_alarm(); // nobody to ring for now
     let parent = p.get(PCB_PARENT); // below 0 for none, so nobody's number
     let mut q = Proc::of(0);
     let end = Proc::end();

@@ -153,7 +153,7 @@ holds that record's lock too (section 6).
 | Saved registers while running (`PCB_SP`..`PCB_PC`) | own hart (`ktrap`, `resume`, the system call) | none: the record is this hart's alone while `ST_RUNNING` |
 | Saved `PCB_A0`..`A5` while blocked | the waker: `take`, `reply`, `ipc::ended`, `send`, futex `wake`, `interrupt`, `hand_over`, `bury`, `join_now`, `jobs::stopped`; and `thread::start`, `deliver`/`sigreturn` | `P[x]` (they are part of the wait) |
 | `PCB_QUEUED` | `enqueue`, `pick`, `unlist` | `SCHED` |
-| `PCB_LISTED`, `PCB_ALARM`, `PCB_ALARMH` | `sleeps_until`, `wake_sleepers`, `unlist`; `alarm`, `ipc::ended` | `LISTED` under `SCHED`; the alarm's time under `P[x]` (`alarm` holds `P[x]`, then `SCHED`) |
+| `PCB_LISTED`, `PCB_ALARM`, `PCB_ALARMH` | `sleeps_until`, `wake_sleepers`, `unlist`; `alarm`, both `bury`s | `LISTED` under `SCHED`; the alarm's time under `P[x]` (`alarm` sets it under `P[x]`, then lists it under `SCHED`; its kind, `PCB_SIGALRM`, is `PROC`'s) |
 | `PCB_PEER` | `call`, `pass` | `P[x]`, and the server's `P` as the call is queued (6.1) |
 | Server side: `CALLERS`, the calling set `PCB_CALLING`, `TURN`, `SERVES`, `RETRY` | `call`, `receive`, `take`, `Proc::ready`, `retry_if` | `P[server]` |
 | Notices: `PENDING`, `IRQS`, `RANG`, `CLOSED`, `SIGNALS`, `NOTES`, `NFLAGS`, `INTRS` | `rouse` and callers, `mark_held`, `take_notice` | `P[x]` |
@@ -626,7 +626,15 @@ speedup is expected from these PRs; their cost is measured (section 9).
   clear leaves it, `Proc::lock`, `unlock`, `try_lock` and `held`, and
   checked builds panicking at a give of `K` while any other lock is
   held; B4c-2 `P[x]` at the 43 state changes; B4c-3 the fields and the
-  gone mark. Every way into `Proc::ready` from `ST_CALL`
+  gone mark. B4c-3 (2026-12-28): checked builds assert each write to a
+  field `P[x]` owns in `Proc::set` and `set_tryte` (`may_write`), which
+  stops their being copied into callers: a call costs some three times a
+  plain one there (5,928 steps against 1,953, measured), so checked runs
+  get three times the steps (`CHECKED_STEPS`, tests/kernel.py) and bounds
+  of their own. Plain builds are unchanged. `PCB_GONE` is set first in
+  `bury`, under `P[p]`; `call`, `send`, `notify` and `pass` test
+  `reachable` under the lock they take, and `give`, `fill` and
+  `register` get it through `Proc::lives`, under their own locks in B5. Every way into `Proc::ready` from `ST_CALL`
   (`signal::interrupt`, `thread::end`, `ipc::ended`) holds `P[peer]` as
   well as `P[c]`, as it unmarks the caller in the server's set.
 - **B5. Descriptors, futexes, names, devices:** `D[x]`, `F[x]`,

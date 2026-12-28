@@ -146,9 +146,9 @@ fn up_to(n: Word, unit: Word) -> Word {
 // Its stack starts as Unix's exec lays one out: its environment, a copy of its
 // parent's, just below USER_SP; below that its arguments, which the caller found
 // in the parent's memory; below those a word per argument holding its address and
-// a 0 word (argv); and sp below all of it. It starts with a0 = argc, a1 = argv
-// and a2 = the environment.
-fn spawn(par: Option[Proc], image: Word, above: Word, args: Args) -> Word {
+// a 0 word (argv); and sp below all of it. It starts with a0 = `first` (argc,
+// but init's `how`), a1 = argv and a2 = the environment.
+fn spawn(par: Option[Proc], image: Word, above: Word, args: Args, first: Word) -> Word {
     let nenv = match par {
         Some(par) => env_len(par, par.get(PCB_ENVP)),
         None => 1, // a lone 0: an empty one
@@ -194,7 +194,7 @@ fn spawn(par: Option[Proc], image: Word, above: Word, args: Args) -> Word {
         }
     } // init leads group 0, its own, as its cleared record says
     s.set(PCB_ENVP, env_at);
-    s.set(PCB_A0, args.count);
+    s.set(PCB_A0, first); // argc, but init's `how`
     s.set(PCB_A1, argv_at);
     s.set(PCB_A2, env_at);
     s.set(PCB_PC, V_USER);
@@ -294,12 +294,7 @@ pub fn environ(p: Proc) -> Word {
 pub fn init(how: Word) -> bool {
     kdata::set_next_slot(kdata::procs_at()); // spawn starts with slot 0
     let image = pages::image(0);
-    let pid = spawn(None, image.page, image.above, Args { at: 0, len: 0, count: 0 });
-    if pid < 0 {
-        return false;
-    }
-    Proc::of(pid).set(PCB_A0, how);
-    true
+    spawn(None, image.page, image.above, Args { at: 0, len: 0, count: 0 }, how) >= 0
 }
 
 // spawn(program): start program image a1 as the caller's child. Its process
@@ -311,7 +306,7 @@ pub fn program(p: Proc) -> Word {
     }
     let image = pages::image(n);
     // A thread's are its process's.
-    spawn(Some(p.space()), image.page, image.above, Args { at: 0, len: 0, count: 0 })
+    spawn(Some(p.space()), image.page, image.above, Args { at: 0, len: 0, count: 0 }, 0)
 }
 
 // spawnw(window, for, args, n, uid): start the program file the caller has read
@@ -399,7 +394,7 @@ fn from_windows(p: Proc, as_record: bool) -> Word {
     if refused != 0 {
         return refused;
     }
-    let pid = spawn(Some(par), 0, above, Args { at: at, len: len, count: count });
+    let pid = spawn(Some(par), 0, above, Args { at: at, len: len, count: count }, count);
     if pid >= 0 {
         let c = Proc::of(pid);
         ids.give(c);

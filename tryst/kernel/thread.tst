@@ -38,8 +38,10 @@ use layout::PCB_A1;
 use layout::PCB_A2;
 use layout::PCB_A3;
 use layout::PCB_A4;
+use layout::PCB_CALLERS;
 use layout::PCB_CODE;
 use layout::PCB_ENDING;
+use layout::PCB_GONE;
 use layout::PCB_GP;
 use layout::PCB_HOW;
 use layout::PCB_KILLED;
@@ -281,7 +283,9 @@ pub fn end(own: Proc, how: Word, code: Word) {
 // `end` said. Its process says so once, when a kill ended it rather than an exit or a
 // fault in a thread.
 pub fn on_kill(p: Proc) {
+    p.lock(); // end sets it under the lock, the thread running or not
     p.set(PCB_KILLED, 0);
+    p.unlock();
     let own = p.space();
     debug_assert(own.get(PCB_ENDING) != 0); // only end marks one killed
     if p == own && own.get(PCB_HOW) == WAIT_KILLED {
@@ -299,7 +303,12 @@ pub fn on_kill(p: Proc) {
 pub fn bury(t: Proc) {
     let own = t.space();
     let tid = t.pid();
+    t.lock(); // as wait.tst's bury: gone first, so no call reaches it now
+    t.set(PCB_GONE, 1);
+    t.clear_alarm(); // nobody to ring for now
+    t.unlock();
     ipc::ended(t);
+    debug_assert(t.get(PCB_CALLERS) == 0); // each call to it has failed
     names::ended(tid);
     debug_assert(own.get(PCB_THREADS) > 0);
     own.set(PCB_THREADS, own.get(PCB_THREADS) - 1);

@@ -1,6 +1,5 @@
 """Boot, isolation, preemption, faults and messages."""
 
-import os
 import re
 import tempfile
 from pathlib import Path
@@ -10,6 +9,7 @@ import pytest
 from tests.kernel import (
     _WORK,
     BREAKPOINT,
+    CHECKED,
     DONE,
     EXIT,
     GETPID_LOOP,
@@ -29,10 +29,6 @@ from tests.kernel import (
     start,
 )
 from tools import room
-
-# A build with checks: the Tryst's debug asserts and kernel/lock.s's order
-# check (FSD_CHECKS, as conftest builds the kernel).
-CHECKED = bool(os.environ.get("FSD_CHECKS"))
 
 
 def test_demo_boots_spawns_passes_messages_and_powers_off():

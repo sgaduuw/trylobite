@@ -2,13 +2,14 @@
 and copyout while a server holds a call, notices of processes that end,
 and the several block windows a server keeps its blocks in."""
 
-import os
 import re
 from pathlib import Path
 
 import pytest
 
 from tests.kernel import (
+    CHECKED,
+    CHECKED_STEPS,
     EXIT,
     OPEN_DISK,
     TABLE_PAGES,
@@ -26,7 +27,6 @@ from tests.test_spawnw import BIG, disk_blocks, loadw, read_into, spawnw_from_wi
 from tools.fs import program_file
 
 E_NOPROC, E_SELF, E_FAULT, E_INVAL = -2, -3, -12, -10  # include/layout.s
-CHECKED = bool(os.environ.get("FSD_CHECKS"))  # ptry_fails is a check
 
 
 def spawn(program: int, into: str) -> str:
@@ -129,7 +129,7 @@ def test_a_server_takes_calls_one_at_a_time_from_many():
     assert result.code_of(0) == 1002 + 1003
 
 
-@pytest.mark.skipif(not os.environ.get("FSD_CHECKS"), reason="ptry_fails is a check")
+@pytest.mark.skipif(not CHECKED, reason="ptry_fails is a check")
 def test_a_receive_that_finds_a_caller_below_it_held_takes_both_in_order():
     # receive takes a caller above it in order, and tries one below it, as a
     # take would be out of order (ipc.tst, design 6). ptry_fails makes each
@@ -843,7 +843,7 @@ def test_a_waiting_caller_killed_is_never_received():
     assert said(result) == [1, 3, -1], result.console
 
 
-@pytest.mark.skipif(not os.environ.get("FSD_CHECKS"), reason="ptry_fails is a check")
+@pytest.mark.skipif(not CHECKED, reason="ptry_fails is a check")
 @pytest.mark.parametrize(
     ("sig", "program", "then", "served", "heard"),
     [
@@ -1079,7 +1079,11 @@ def receive_steps(calls: int) -> int:
 # with the records' locks on the call path (B4c-2a; detrytus 2828e87, whose
 # tail calls make each lock one call): 1,961 and 2,834, and 4,600 and 6,673
 # with PCB_CALL_HI never reset.
-STEPS_PER_CALL = 3_700
+# Measured 2026-12-28 with every write to a record asserting its lock in
+# checked builds (#234, B4c-3; detrytus 2828e87), plain and with checks:
+# 1,953 and 5,928, and 4,592 and 9,709 with PCB_CALL_HI never reset. Checks
+# now cost more than the walk, so each build has its bound, between its two.
+STEPS_PER_CALL = 7_800 if CHECKED else 3_700
 
 
 # It runs at one hart whatever the suite's count: a second copy would
@@ -1130,7 +1134,10 @@ def notice_steps(rounds: int) -> int:
 # the record's lock (B4c-2b-1): 3,193 and 4,507, and with the walk back
 # 4,675 and 5,989. Checks now cost more than the walk
 # saves, so each build has its bound, about halfway between its two.
-STEPS_PER_NOTICE = 5_300 if os.environ.get("FSD_CHECKS") else 3_900
+# Measured 2026-12-28 with every write to a record asserting its lock in
+# checked builds (#234, B4c-3; detrytus 2828e87), 3,159 and 7,997, and with
+# the walk back 4,641 and 9,533.
+STEPS_PER_NOTICE = 8_800 if CHECKED else 3_900
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)
@@ -1219,10 +1226,11 @@ def signal(sig: str, pid: str) -> str:
 
 # A receive with an alarm set a little ahead, passing over endings: a0 =
 # what it gave, as caller * 1000 + its first word (so -996 for the
-# alarm's notice).
-ALARMED_RECEIVE = """
+# alarm's notice). Further ahead with checks, as slower (CHECKED_STEPS): a
+# notice due first came after it there (#234, B4c-3).
+ALARMED_RECEIVE = f"""
         csrr  a1, time
-        li    t0, 3000
+        li    t0, {3000 * CHECKED_STEPS}
         add   a1, a1, t0
         li    a0, SYS_ALARM
         li    a2, 0                    # the time's high word
@@ -1407,7 +1415,10 @@ def idle_receive_steps(rouses: int, stopped: bool) -> int:
 # table, 1,799 with it skipping the lap. The bound sits between.
 # Measured 2026-12-28 with the records' locks (B4c-2a; detrytus 2828e87),
 # plain and with checks: 2,294 and 2,974, and with the lap 4,981 and 6,905.
-STEPS_PER_IDLE_ROUSE = 3_900
+# Measured 2026-12-28 with every write to a record asserting its lock in
+# checked builds (#234, B4c-3; detrytus 2828e87), 2,318 and 5,247, and with
+# the lap 5,005 and 9,178: a bound for each build, between its two.
+STEPS_PER_IDLE_ROUSE = 7_200 if CHECKED else 3_900
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)

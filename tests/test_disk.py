@@ -7,7 +7,15 @@ mapped into it, and its interrupts come to it as notices."""
 
 import pytest
 
-from tests.kernel import EXIT, OPEN_DISK, disk_io, exit_with, new_disk, wait_for
+from tests.kernel import (
+    CHECKED,
+    EXIT,
+    OPEN_DISK,
+    disk_io,
+    exit_with,
+    new_disk,
+    wait_for,
+)
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
 from tests.test_spawnw import disk_with, program, start_from
@@ -243,8 +251,11 @@ def disk_steps(rounds: int) -> int:
 # Measured 2026-12-28 with the records' locks at every state change (#234,
 # B4c-2b-1; detrytus 2828e87): 4,680, and 6,603 with checks (FSD_CHECKS); with
 # diskd looking through every entry, its count unread, 8,088 and 10,011. The
-# bound sits about halfway between the second and the third.
-STEPS_PER_DISK_CALL = 7_300
+# bound sits about halfway between the second and the third. Measured
+# 2026-12-28 with every write to a record asserting its lock in checked
+# builds (#234, B4c-3): 4,650 and 11,308, and 8,058 and 14,716 with diskd
+# looking through every entry: a bound for each build, between its two.
+STEPS_PER_DISK_CALL = 13_000 if CHECKED else 7_300
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)

@@ -170,7 +170,9 @@ pub fn name(p: Proc) -> Word {
     if at == 0 {
         return E_FAULT;
     }
+    p.lock(); // procinfo reads it from other harts
     set_name(p, at, page_left(p.get(PCB_A1)));
+    p.unlock();
     0
 }
 
@@ -222,11 +224,17 @@ pub fn alarm(p: Proc) -> Word {
         return E_INVAL;
     }
     p.set(PCB_SIGALRM, how);
-    if p.until() < (Time { high: 0, low: 0 }) {
+    let cancel = p.until() < (Time { high: 0, low: 0 });
+    p.lock(); // wake_sleepers tests and clears it under the lock
+    if cancel {
         p.clear_alarm();
     } else {
         p.set_alarm(p.until());
-        sched::sleeps_until(p, p.alarm());
+    }
+    let at = p.alarm();
+    p.unlock();
+    if !cancel {
+        sched::sleeps_until(p, at);
     }
     0
 }

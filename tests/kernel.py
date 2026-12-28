@@ -877,6 +877,18 @@ def bin_disk(
     return path, blocks
 
 
+# A build with checks: the Tryst's debug asserts and kernel/lock.s's order
+# check (FSD_CHECKS, as conftest builds the kernel).
+CHECKED = bool(os.environ.get("FSD_CHECKS"))
+# How many times the steps a run may take there: each write to a process
+# record asserts its lock (#234, B4c-3, proc.tst's may_write), and a call
+# costs some three times a plain one's (measured 2026-12-28: 5,928 steps
+# against 1,953, PERCALL). A limit is a hang's bound, not a cost's, so one
+# factor serves every run; a test whose limit is its bound
+# (test_wide_time.py's) asserts that bound itself.
+CHECKED_STEPS = 3 if CHECKED else 1
+
+
 def run_image(
     image: Image,
     ram_pages: int | None = None,
@@ -904,6 +916,7 @@ def run_image(
     RAM image.ram_pages names unless ram_pages says otherwise."""
     harts = HARTS if harts is None else harts
     ram_pages = image.ram_pages if ram_pages is None else ram_pages
+    max_steps *= CHECKED_STEPS
     hotplug = hotplug_options(plug, unplug)
     inputs = input_options(input)
     disks = disk_options(disk)

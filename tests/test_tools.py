@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.kernel import CHECKED, ROOT, assemble_file, bin_disk, run_image
 from tools import fs
 
 
@@ -295,7 +295,11 @@ def test_sleep_waits_real_time(shell):
     ups = [int(n) for n in re.findall(r"(\d+) ticks", out)]
     ticks, seconds, millis = (ups[k + 1] - ups[k] for k in range(3))
     assert seconds >= 1_500_000 and millis >= 1_500_000
-    assert abs(seconds - ticks) < 100_000 and abs(millis - ticks) < 100_000
+    # With checks, starting each sleep costs more and varies more: as much
+    # as 117,454 apart (measured 2026-12-28 at three harts, #234, B4c-3),
+    # against 59,866 without.
+    off = 200_000 if CHECKED else 100_000
+    assert abs(seconds - ticks) < off and abs(millis - ticks) < off
     usage = "usage: sleep TICKS | sleep NUMBER{s|ms|us}\nsh: exit 2\n"
     assert out.endswith(f"$ sleep 2x\n{usage}$ sleep .5s\n{usage}$ \n"), out
 
@@ -312,11 +316,16 @@ def test_sleep_takes_a_fraction_of_any_unit(shell):
         max_steps=30_000_000,
     )
     ups = [int(n) for n in re.findall(r"(\d+) ticks", out)]
+    # Starting sleep and uptime takes some 450,000 more, and with checks at
+    # three harts as much as 653,004: measured 2026-12-28 with the records'
+    # locks (#234, B4c-2a), against 608,312 on main. With every write to a
+    # record asserting its lock (B4c-3, measured the same day): at most
+    # 552,361, and with checks 695,801 to 1,065,746. A whole unit too many,
+    # 2 s, would take at least 2,695,801 there (reasoned from that least):
+    # the bound with checks sits between.
+    longest = 2_500_000 if CHECKED else 2_000_000
     for k in range(3):
-        # Starting sleep and uptime takes some 450,000 more, and with checks
-        # at three harts as much as 653,004: measured 2026-12-28 with the
-        # records' locks (#234, B4c-2a), against 608,312 on main.
-        assert 1_249_999 <= ups[k + 1] - ups[k] < 2_000_000, ups
+        assert 1_249_999 <= ups[k + 1] - ups[k] < longest, ups
     usage = "usage: sleep TICKS | sleep NUMBER{s|ms|us}\nsh: exit 2\n"
     assert out.endswith("".join(f"$ sleep {t}\n{usage}" for t in bad) + "$ \n"), out
 

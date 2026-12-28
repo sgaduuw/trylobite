@@ -245,7 +245,12 @@ def test_a_sleep_across_and_past_h27_lasts_its_length():
         sleep(4_000_000),
     )
     # Short of +H27 at first, so the first sleep is across it.
-    assert said(run(program, max_steps=3_000_000)) == [0, 0, 1, 0]
+    result = run(program, max_steps=3_000_000)
+    assert said(result) == [0, 0, 1, 0]
+    # The limit is the bound, so it holds with checks too, whose runs get
+    # more steps (CHECKED_STEPS): 189,357 there and 110,633 without
+    # (measured 2026-12-28), and a hart that spins takes 5,000,000.
+    assert result.steps is not None and result.steps < 3_000_000
 
 
 def test_an_alarm_set_past_h27_rings_on_time():
@@ -367,6 +372,8 @@ def test_the_ip_servers_time_limits_hold_past_h27():
         ),
         max_steps=6_000_000,
     )
+    # As the sleep's, above: 533,393 with checks and 315,336 without.
+    assert result.steps is not None and result.steps < 6_000_000
     timedout = L["E_TIMEDOUT"]
     assert said(result) == [0, 4000, timedout, 0, 1, 1, timedout, timedout, 1], (
         result.console
