@@ -38,6 +38,7 @@ use layout::ST_LOOKUP;
 use mem::page_left;
 use mem::user_at;
 use proc::Proc;
+use signal;
 use word::load;
 use word::load_tryte;
 use word::store;
@@ -97,7 +98,7 @@ pub fn lookup(p: Proc) -> bool {
             false
         }
         None => {
-            p.enter_alone(ST_LOOKUP);
+            signal::sleep_alone(p, ST_LOOKUP);
             true
         }
     }

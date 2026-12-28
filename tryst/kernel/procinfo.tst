@@ -2,7 +2,6 @@
 // for the clock (sleep, alarm). The kernel keeps a name and a count of
 // user-mode ticks in each record for this; the tools format.
 
-use kdata;
 use layout::ALARM_NOTICE;
 use layout::ALARM_SIGNAL;
 use layout::E_FAULT;
@@ -67,6 +66,7 @@ use proc::Proc;
 use proc::is_pid;
 use proc::time_word;
 use sched;
+use signal;
 use word::Time;
 use word::load_tryte;
 use word::store;
@@ -207,6 +207,7 @@ pub fn sleep(p: Proc) -> bool {
     p.lock();
     p.enter(ST_SLEEP); // its saved a1 and a2 keep the time
     sched::sleeps_until(p, p.until()); // SCHED, after P (design 6)
+    signal::interrupt_sleeper(p);
     p.unlock();
     true
 }

@@ -218,10 +218,13 @@ pub fn post(q: Proc, sig: Word) -> Word {
     let mut t = q;
     loop {
         if !blocks(t, sig) {
+            // Note and state in one hold of t's lock (interrupt_sleeper).
+            t.lock();
             t.set(PCB_SIGNOTE, 1);
             if t.state() == ST_READY || t.state() == ST_RUNNING {
                 busy = true;
             }
+            t.unlock();
         }
         t = thread::after(t, q);
         if t == q {
@@ -378,7 +381,9 @@ fn stop(q: Proc, sig: Word) {
     q.set(PCB_STOPWAIT, 1);
     let mut t = q;
     loop {
+        t.lock(); // as post sets it
         t.set(PCB_SIGNOTE, 1);
+        t.unlock();
         mark_held(t); // its server ends the call; it parks as it leaves
         t = thread::after(t, q);
         if t == q {
@@ -424,15 +429,29 @@ pub fn unpark(q: Proc) {
     }
 }
 
-// Thread `t` has just gone to sleep in a system call with PCB_SIGNOTE set
-// (syscall.tst, and ipc.tst's pass): if a signal it lets in waits, and the
-// sleep is one a signal may cut short, wake it with E_INTR, so it takes the signal
-// rather than sleeping on with it. The caller holds t's lock, and its server's if
-// it is calling, as interrupt needs.
+// Thread `t` has just gone to sleep in a system call, or been passed to another
+// server (ipc.tst's pass), and the caller still holds t's lock, and its server's
+// if it is calling: if its PCB_SIGNOTE is set and a signal it lets in waits, and
+// the sleep is one a signal may cut short, wake it with E_INTR. post sets the
+// note under t's lock and then, under it again, wakes a thread asleep
+// (wake_one), so one of the two sees the other (design 5.2): after t's lock
+// goes, its hart reads nothing of it.
 pub fn interrupt_sleeper(t: Proc) {
-    if waits_for(t) && interruptible(t) {
+    // A call that said it sleeps and left the thread running would lose it:
+    // nothing queues it again.
+    debug_assert(t.state() != ST_RUNNING);
+    if t.get(PCB_SIGNOTE) != 0 && waits_for(t) && interruptible(t) {
         interrupt(t);
     }
+}
+
+// Thread `t`, the caller, sleeps in `state` under its own lock alone (join, futex
+// and lookup): interrupt_sleeper before the lock goes.
+pub fn sleep_alone(t: Proc, state: Word) {
+    t.lock();
+    t.enter(state);
+    interrupt_sleeper(t);
+    t.unlock();
 }
 
 // The signals waiting for thread `t`: its process's that it lets in.

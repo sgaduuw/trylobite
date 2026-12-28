@@ -23,13 +23,10 @@ use layout::PCB_HART;
 use layout::PCB_PARENT;
 use layout::PCB_RGID;
 use layout::PCB_RUID;
-use layout::PCB_SIGNOTE;
 use layout::POWER_CLOCK;
 use layout::POWER_CLOCK_US;
 use layout::POWER_MONO;
 use layout::POWER_MONO_NS;
-use layout::ST_CALL;
-use layout::ST_RUNNING;
 use layout::SYS_ALARM;
 use layout::SYS_ARM;
 use layout::SYS_BRK;
@@ -135,7 +132,7 @@ pub fn run(p: Proc) -> Word {
             0
         }
         SYS_SEND => ipc::send(p),
-        SYS_RECV => return blocks(p, ipc::recv(p)),
+        SYS_RECV => return blocks(ipc::recv(p)),
         SYS_YIELD => {
             p.set(PCB_A0, 0);
             return YIELD;
@@ -148,7 +145,7 @@ pub fn run(p: Proc) -> Word {
         SYS_PUTS => console::user_puts(p),
         SYS_SPAWN => spawn::program(p),
         SYS_HART => p.get(PCB_HART),
-        SYS_WAIT => return blocks(p, wait::wait(p)),
+        SYS_WAIT => return blocks(wait::wait(p)),
         SYS_KILL => wait::kill(p),
         SYS_SPAWNW => {
             spawn::file(p); // its results are in a0 and a1
@@ -157,17 +154,17 @@ pub fn run(p: Proc) -> Word {
         SYS_CLOSE => desc::close(p),
         SYS_GIVE => desc::give(p),
         SYS_DUP2 => desc::dup2(p),
-        SYS_IOCALL => return blocks(p, desc::iocall(p)),
-        SYS_READ => return blocks(p, desc::io(p, IO_READ, p.get(PCB_A2), p.get(PCB_A3))),
-        SYS_WRITE => return blocks(p, desc::io(p, IO_WRITE, p.get(PCB_A2), p.get(PCB_A3))),
+        SYS_IOCALL => return blocks(desc::iocall(p)),
+        SYS_READ => return blocks(desc::io(p, IO_READ, p.get(PCB_A2), p.get(PCB_A3))),
+        SYS_WRITE => return blocks(desc::io(p, IO_WRITE, p.get(PCB_A2), p.get(PCB_A3))),
         SYS_FDFLAGS => desc::fdflags(p),
-        SYS_CALL => return blocks(p, ipc::user_call(p)),
-        SYS_RECEIVE => return blocks(p, ipc::receive(p)),
+        SYS_CALL => return blocks(ipc::user_call(p)),
+        SYS_RECEIVE => return blocks(ipc::receive(p)),
         SYS_REPLY => ipc::reply(p),
         SYS_COPYIN => ipc::copyin(p),
         SYS_COPYOUT => ipc::copyout(p),
         SYS_REGISTER => names::register(p),
-        SYS_LOOKUP => return blocks(p, names::lookup(p)),
+        SYS_LOOKUP => return blocks(names::lookup(p)),
         SYS_WINDOW => space::window(p),
         SYS_DRIVE => devices::drive(p),
         SYS_ARM => devices::arm(p),
@@ -176,7 +173,7 @@ pub fn run(p: Proc) -> Word {
         SYS_INFO => info::info(p),
         SYS_PROC => procinfo::info(p),
         SYS_NAME => procinfo::name(p),
-        SYS_SLEEP => return blocks(p, procinfo::sleep(p)),
+        SYS_SLEEP => return blocks(procinfo::sleep(p)),
         SYS_NOTIFY => ipc::notify(p),
         SYS_ALARM => procinfo::alarm(p),
         SYS_BRK => space::brk(p),
@@ -189,8 +186,8 @@ pub fn run(p: Proc) -> Word {
             }
             E_PERM
         }
-        SYS_JOIN => return blocks(p, thread::join(p)),
-        SYS_FUTEX => return blocks(p, thread::futex(p)),
+        SYS_JOIN => return blocks(thread::join(p)),
+        SYS_FUTEX => return blocks(thread::futex(p)),
         SYS_GETTID => p.pid(),
         SYS_HARTINFO => info::hartinfo(p),
         SYS_SIGACTION => signal::sigaction(p),
@@ -201,7 +198,7 @@ pub fn run(p: Proc) -> Word {
         }
         SYS_MONOTONIC => monotonic(p),
         SYS_ENVIRON => spawn::environ(p),
-        SYS_WAITPID => return blocks(p, wait::waitpid(p)),
+        SYS_WAITPID => return blocks(wait::waitpid(p)),
         SYS_SETPGRP => jobs::setpgrp(p),
         SYS_GETPGRP => jobs::getpgrp(p),
         SYS_KILLPG => jobs::killpg(p),
@@ -226,24 +223,10 @@ pub fn run(p: Proc) -> Word {
     RESUME
 }
 
-// What comes after a call that left `p` asleep, or did not.
-fn blocks(p: Proc, asleep: bool) -> Word {
-    if !asleep {
-        return RESUME;
-    }
-    if p.get(PCB_SIGNOTE) != 0 {
-        // A signal came while it ran, and now it would sleep: cut the call short
-        // now, as post would have if it had slept already.
-        let s = p.lock_peer(ST_CALL);
-        signal::interrupt_sleeper(p);
-        p.unlock_peer(s);
-    }
-    // A call that said it sleeps and left the thread running would lose it:
-    // nothing queues it again. The one read of a sleeper's record after its
-    // call, safe while the kernel lock holds it: B4 moves it inside the sleep,
-    // under the record's own lock, before the lock is split (#234).
-    debug_assert(p.state() != ST_RUNNING);
-    BLOCKED
+// What comes after a call that left its caller asleep, or did not.
+fn blocks(asleep: bool) -> Word {
+    // Asleep, another hart may run it: nothing of it is read here (design 5.2).
+    if asleep { BLOCKED } else { RESUME }
 }
 
 // exit(code): say so, and end the process, every thread of it, with

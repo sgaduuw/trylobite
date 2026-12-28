@@ -138,7 +138,7 @@ pub fn exit(p: Proc) -> bool {
 pub fn join(p: Proc) -> bool {
     let r = join_now(p, p.get(PCB_A1), p.get(PCB_A2));
     if r == E_BUSY && p.get(PCB_A2) == JOIN_WAIT {
-        p.enter_alone(ST_JOIN);
+        signal::sleep_alone(p, ST_JOIN);
         return true;
     }
     p.set(PCB_A0, r);
@@ -180,7 +180,7 @@ pub fn futex(p: Proc) -> bool {
     let r = if op == FUTEX_WAIT || op == FUTEX_WAIT_WORD {
         let r = if op == FUTEX_WAIT { u32_is(p, at, value) } else { word_is(p, at, value) };
         if r == 0 {
-            p.enter_alone(ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
+            signal::sleep_alone(p, ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
             return true;
         }
         r
