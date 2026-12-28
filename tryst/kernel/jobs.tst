@@ -35,7 +35,6 @@ use layout::PCB_HELD;
 use layout::PCB_PARENT;
 use layout::PCB_PGRP;
 use layout::PCB_SIGNOTE;
-use layout::PCB_SPACE;
 use layout::PCB_STOP;
 use layout::PCB_STOPWAIT;
 use layout::PGRP_CHILDREN;

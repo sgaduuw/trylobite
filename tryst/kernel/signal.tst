@@ -64,7 +64,6 @@ use layout::PCB_HELD;
 use layout::PCB_INTR;
 use layout::PCB_INTRS;
 use layout::PCB_PC;
-use layout::PCB_PEER;
 use layout::PCB_RETRY;
 use layout::PCB_SIGCATCH;
 use layout::PCB_SIGENTRY;

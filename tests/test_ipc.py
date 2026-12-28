@@ -26,6 +26,7 @@ from tests.test_spawnw import BIG, disk_blocks, loadw, read_into, spawnw_from_wi
 from tools.fs import program_file
 
 E_NOPROC, E_SELF, E_FAULT, E_INVAL = -2, -3, -12, -10  # include/layout.s
+CHECKED = bool(os.environ.get("FSD_CHECKS"))  # ptry_fails is a check
 
 
 def spawn(program: int, into: str) -> str:
@@ -1432,10 +1433,17 @@ ONE_CALL_SERVER = f"""
 """
 
 
-def test_sigcont_wakes_a_server_asleep_with_only_a_stopped_caller():
+@pytest.mark.parametrize(
+    "fails",
+    [0, pytest.param(1, marks=pytest.mark.skipif(not CHECKED, reason="a check"))],
+)
+def test_sigcont_wakes_a_server_asleep_with_only_a_stopped_caller(fails):
     # The server receives while its one caller is stopped: it sleeps in
     # receive (not ending, which would mean it took the call). SIGCONT
-    # wakes it, and it takes the call.
+    # wakes it, and it takes the call. With ptry_fails, unpark's try of the
+    # server's lock (the server, 1, is below the caller, 2) finds it held:
+    # lock_peer gives the caller's, takes both lowest first and tests the
+    # call again, and the count left at 0 shows the try was made.
     init = report(
         spawn(2, "s1"),
         spawn(1, "s2"),
@@ -1446,11 +1454,15 @@ def test_sigcont_wakes_a_server_asleep_with_only_a_stopped_caller():
         f"{wait_for('s2')}\n        mv a0, a1",
         f"{wait_for('s1')}\n        mv a0, a1",
     )
-    result = run(init, QUEUED_CALLER, ONE_CALL_SERVER)
+    kernel = kernel_with("data.s", "ptry_fails: .word 0", f"ptry_fails: .word {fails}")
+    image = build(init, QUEUED_CALLER, ONE_CALL_SERVER, kernel=str(kernel))
+    result = run_image(image)
     assert said(result) == [
         *(1, 2, 0, L["ST_CALL"], L["KILL_STOPPED"], 0, L["ST_RECEIVE"]),
         *(L["KILL_CAUGHT"], 42, taken(2)),
     ], result.console
+    (left,) = result.words([image.labels["ptry_fails"] + image.symbols["KOFF"]])
+    assert left == 0
 
 
 def test_a_stopped_callers_server_ending_fails_the_call_once():
