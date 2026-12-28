@@ -98,16 +98,24 @@ pub fn send(p: Proc) -> Word {
         return E_NOPROC;
     }
     let q = Proc::of(pid);
+    q.lock(); // its state and mailbox, which recv tests under it (design 5.1)
+    let r = deliver(q, p.get(PCB_A2));
+    q.unlock();
+    r
+}
+
+// send's delivery of `value` to `q`, whose lock the caller holds.
+fn deliver(q: Proc, value: Word) -> Word {
     if q.state() == ST_RECV {
         q.set(PCB_A0, 0); // its recv returns the value
-        q.set(PCB_A1, p.get(PCB_A2));
+        q.set(PCB_A1, value);
         q.ready();
         return 0;
     }
     if q.get(PCB_FULL) != 0 {
         return E_FULL;
     }
-    q.set(PCB_MAIL, p.get(PCB_A2));
+    q.set(PCB_MAIL, value);
     q.set(PCB_FULL, 1);
     0
 }
@@ -116,14 +124,17 @@ pub fn send(p: Proc) -> Word {
 // a1 = the value, or a0 = E_INTR if a caught signal cut the wait short. Whether
 // it sleeps.
 pub fn recv(p: Proc) -> bool {
-    if p.get(PCB_FULL) == 0 {
+    p.lock(); // send's test and this one's are the same lock's
+    let sleeps = p.get(PCB_FULL) == 0;
+    if sleeps {
         p.enter(ST_RECV);
-        return true;
+    } else {
+        p.set(PCB_FULL, 0);
+        p.set(PCB_A1, p.get(PCB_MAIL));
+        p.set(PCB_A0, 0);
     }
-    p.set(PCB_FULL, 0);
-    p.set(PCB_A1, p.get(PCB_MAIL));
-    p.set(PCB_A0, 0);
-    false
+    p.unlock();
+    sleeps
 }
 
 // call(pid, w1, w2, w3, w4). A negative w1 is an IO_ operation, which only a
@@ -149,55 +160,93 @@ pub fn call(p: Proc) -> bool {
         p.set(PCB_A0, E_SELF);
         return false;
     }
-    p.set(PCB_PEER, pid);
+    p.lock_with(q);
+    start_call(p, q);
+    p.unlock_with(q);
+    true
+}
+
+// `p` calls `q`: the caller holds both their locks, as `q`'s receive tests its
+// calling set under its own (design 5.1).
+fn start_call(p: Proc, q: Proc) {
+    p.set(PCB_PEER, q.pid());
     p.enter(ST_CALL);
     // Here is the only place a process starts to call; take and Proc::ready,
     // the ways out, unmark it.
     q.mark_calling(p.pid());
     q.retry_if(ST_RECEIVE);
-    true
 }
 
 // receive(): a notice first (take_notice), else the next caller by slot after
 // the last one taken, wrapping (round robin, which tests/test_ipc.py pins), else
 // sleep until rouse wakes it. Whether it sleeps.
 pub fn receive(p: Proc) -> bool {
-    p.set(PCB_SERVES, 1);
-    if p.get(PCB_PENDING) != 0 {
-        if take_notice(p) {
+    // What it chooses from is its own, and call's test is under its lock, which
+    // it gives only to wait for a caller it chose.
+    p.lock();
+    loop {
+        p.set(PCB_SERVES, 1);
+        if p.get(PCB_PENDING) != 0 {
+            if take_notice(p) {
+                p.unlock();
+                return false;
+            }
+            p.set(PCB_PENDING, 0); // none left
+        }
+        let callers = p.get(PCB_CALLERS);
+        if callers == 0 {
+            p.enter(ST_RECEIVE);
+            p.unlock();
+            return true;
+        }
+        // The next caller after the one it took last, that one's turn last, in its
+        // calling set, between the slots mark_calling keeps every caller in: no
+        // slot outside them calls, so it is the caller a lap of the whole set would
+        // find. One is marked there, as PCB_CALLERS counts.
+        let after = p.get(PCB_TURN) + 1;
+        // Clamped to the table's slots: mark_calling only ever stores a slot's
+        // number, but a wrong one must cost time, never walk past the set.
+        let lo = slot(p.get(PCB_CALL_LO));
+        let hi = slot(p.get(PCB_CALL_HI)) + 1;
+        let mut n = next_caller(p, after, lo, hi);
+        if n == NONE && callers_in(p, lo, hi) < callers {
+            // None to take there, and not every caller counted is one passed over
+            // there (halted): the slots were kept wrong. The lap of the whole set,
+            // which serves the caller anyway, so a mistake in them costs time,
+            // never a call. When every caller counted is halted in them, there is
+            // nothing to take anywhere, and no lap.
+            n = next_caller(p, after, 0, NPROC);
+        }
+        if n == NONE {
+            p.enter(ST_RECEIVE);
+            p.unlock();
+            return true;
+        }
+        // A caller above p is taken in order. One below it would be a take out of
+        // order (design 6): it is tried, and if another hart holds it, p's lock
+        // goes and both are taken lowest first, and the caller is tested again,
+        // as it may have halted or left the call meanwhile; if it has, p chooses
+        // again. A notice that came while p's lock was given waits for the next
+        // receive, as one coming just after the take would. Under K nothing can
+        // come in that window, so the test again is always true for now and its
+        // false way untested: the step that takes K off receive must test it.
+        let c = Proc::of(n);
+        let mut got = true;
+        if c.addr() > p.addr() {
+            c.lock();
+        } else if !c.try_lock() {
+            p.unlock();
+            p.lock_with(c);
+            got = may_take(p, n);
+        }
+        if got {
+            take(p, c);
+            c.unlock();
+            p.unlock();
             return false;
         }
-        p.set(PCB_PENDING, 0); // none left
+        c.unlock();
     }
-    let callers = p.get(PCB_CALLERS);
-    if callers == 0 {
-        p.enter(ST_RECEIVE);
-        return true;
-    }
-    // The next caller after the one it took last, that one's turn last, in its
-    // calling set, between the slots mark_calling keeps every caller in: no slot
-    // outside them calls, so it is the caller a lap of the whole set would find.
-    // One is marked there, as PCB_CALLERS counts.
-    let after = p.get(PCB_TURN) + 1;
-    // Clamped to the table's slots: mark_calling only ever stores a slot's
-    // number, but a wrong one must cost time, never walk past the set.
-    let lo = slot(p.get(PCB_CALL_LO));
-    let hi = slot(p.get(PCB_CALL_HI)) + 1;
-    let mut c = next_caller(p, after, lo, hi);
-    if c == NONE && callers_in(p, lo, hi) < callers {
-        // None to take there, and not every caller counted is one passed over
-        // there (halted): the slots were kept wrong. The lap of the whole set,
-        // which serves the caller anyway, so a mistake in them costs time, never
-        // a call. When every caller counted is halted in them, there is nothing
-        // to take anywhere, and no lap.
-        c = next_caller(p, after, 0, NPROC);
-    }
-    if c == NONE {
-        p.enter(ST_RECEIVE);
-        return true;
-    }
-    take(p, Proc::of(c));
-    false
 }
 
 // The slot nearest to `n`.
@@ -205,7 +254,8 @@ fn slot(n: Word) -> Word {
     builtin::min(builtin::max(n, 0), NPROC - 1)
 }
 
-// Server `p` holds the call of `c` from now on: receive's results.
+// Server `p` holds the call of `c` from now on: receive's results. It holds
+// both their locks.
 fn take(p: Proc, c: Proc) {
     let pid = c.pid();
     // The set chose it: it must be calling p, or the set was kept wrong.
@@ -315,8 +365,9 @@ fn next_caller(p: Proc, after: Word, start: Word, end: Word) -> Word {
 // not halted (stopped or held), or NONE. A halted caller's call stays queued, whole,
 // until it goes on: taken now, it could be handed what comes for whoever runs
 // next (console input typed after Ctrl-Z). signal.tst's unpark wakes the server
-// when it does. The test is here, so that the bounded walk and receive's fallback
-// lap both make it. It reads the caller's note and process, never its state.
+// when it does. The test is may_take's, so that the bounded walk, receive's
+// fallback lap and receive's test again once it holds the caller's lock all make
+// it. It reads the caller's note and process, never its state.
 //
 // The caller's own PCB_SIGNOTE filters first, one load, and only a caller with
 // its note set is asked about its process: while a process is halted, each of its
@@ -332,15 +383,25 @@ fn next_caller(p: Proc, after: Word, start: Word, end: Word) -> Word {
 fn first_caller(p: Proc, start: Word, end: Word) -> Word {
     let mut n = start;
     while n < end {
-        if p.calling(n) {
-            let c = Proc::of(n);
-            if c.get(PCB_SIGNOTE) == 0 || !c.space().halted() {
-                return n;
-            }
+        // may_take's two tests, calling first: most slots are not, and a call
+        // for each would cost the walk some 3 steps a slot (8 with checks).
+        if p.calling(n) && not_halted(Proc::of(n)) {
+            return n;
         }
         n += 1;
     }
     NONE
+}
+
+// Whether slot `n` is a caller of p's that receive may take: first_caller's test,
+// and receive's again once it holds the caller's lock.
+fn may_take(p: Proc, n: Word) -> bool {
+    p.calling(n) && not_halted(Proc::of(n))
+}
+
+// may_take's second test, of a caller: its process is not halted.
+fn not_halted(c: Proc) -> bool {
+    c.get(PCB_SIGNOTE) == 0 || !c.space().halted()
 }
 
 // How many slots from `start` up to `end` are in p's calling set. receive asks
@@ -387,7 +448,7 @@ fn first_flag(at: Word, n: Word) -> Word {
 // reply(pid, w1, w2, w3, w4): the caller's call returns them. What the server
 // reserved for the call and did not fill is free again.
 pub fn reply(p: Proc) -> Word {
-    let c = match client_of(p, p.get(PCB_A1)) {
+    let c = match lock_client(p, p.get(PCB_A1)) {
         Some(c) => c,
         None => return E_NOPROC,
     };
@@ -397,6 +458,7 @@ pub fn reply(p: Proc) -> Word {
     c.set(PCB_A2, p.get(PCB_A4));
     c.set(PCB_A3, p.get(PCB_A5));
     c.ready();
+    c.unlock();
     0
 }
 
@@ -411,25 +473,35 @@ pub fn reply(p: Proc) -> Word {
 // The caller's a1..a5 become the passed call's, as a descriptor call's are
 // rewritten (desc.tst, io): its a4 and a5 come back as x and y.
 pub fn pass(p: Proc) -> Word {
-    let c = match client_of(p, p.get(PCB_A1)) {
-        Some(c) => c,
-        None => return E_NOPROC,
-    };
+    let pid = p.get(PCB_A1);
     let to = p.get(PCB_A2);
-    if !Proc::lives(to) {
+    if !is_pid(pid) || !Proc::lives(to) {
         return E_NOPROC;
     }
+    let c = Proc::of(pid);
     let q = Proc::of(to);
     if q == p || q == c {
-        return E_SELF;
+        return if client_of(p, pid).is_some() { E_SELF } else { E_NOPROC };
+    }
+    // The call moves from p to q under c's lock and q's, as a call is made.
+    c.lock_with(q);
+    let r = pass_held(p, c, q);
+    c.unlock_with(q);
+    r
+}
+
+// pass, holding the locks of `c` and of `q`, the server the call goes to.
+fn pass_held(p: Proc, c: Proc, q: Proc) -> Word {
+    if client_of(p, c.pid()).is_none() {
+        return E_NOPROC;
     }
     desc::release(p, c);
-    c.set(PCB_A1, to);
+    c.set(PCB_A1, q.pid());
     c.set(PCB_A2, PASSED);
     c.set(PCB_A3, p.space().pid());
     c.set(PCB_A4, p.get(PCB_A3));
     c.set(PCB_A5, p.get(PCB_A4));
-    call(c);
+    start_call(c, q);
     // Queued now, as a call is: a caught signal that waits cuts it short, as it
     // would have one made just now (syscall.tst). Nothing of it has
     // happened at `to` yet.
@@ -441,16 +513,24 @@ pub fn pass(p: Proc) -> Word {
 
 // copyin(pid, from, to, n): from the caller's memory to the server's.
 pub fn copyin(p: Proc) -> Word {
-    match client_of(p, p.get(PCB_A1)) {
-        Some(c) => copy_call(p, c, c, p.get(PCB_A2), p, p.get(PCB_A3), p.get(PCB_A4)),
+    match lock_client(p, p.get(PCB_A1)) {
+        Some(c) => {
+            let r = copy_call(p, c, c, p.get(PCB_A2), p, p.get(PCB_A3), p.get(PCB_A4));
+            c.unlock();
+            r
+        }
         None => E_NOPROC,
     }
 }
 
 // copyout(pid, from, to, n): from the server's memory to the caller's.
 pub fn copyout(p: Proc) -> Word {
-    match client_of(p, p.get(PCB_A1)) {
-        Some(c) => copy_call(p, c, p, p.get(PCB_A2), c, p.get(PCB_A3), p.get(PCB_A4)),
+    match lock_client(p, p.get(PCB_A1)) {
+        Some(c) => {
+            let r = copy_call(p, c, p, p.get(PCB_A2), c, p.get(PCB_A3), p.get(PCB_A4));
+            c.unlock();
+            r
+        }
         None => E_NOPROC,
     }
 }
@@ -473,7 +553,9 @@ extern fn krelock(thread: Proc);
 // copies, and thread::end leaves a pinned thread for the unpin to ready. The
 // copy's walk finds only pages the check found, as a page, once mapped, stays
 // while its process lives (space.tst). `p`'s own pages stay as `p` is a live
-// thread of its space.
+// thread of its space. The caller holds `c`'s lock, which it gives for the
+// bytes, as every lock is given with the kernel lock (kernel/lock.s,
+// klock_give), and takes again to unpin.
 fn copy_call(p: Proc, c: Proc, src: Proc, at: Word, dst: Proc, to: Word, n: Word) -> Word {
     if n <= COPY_UNLOCKED {
         return copy_mem(src, at, dst, to, n);
@@ -482,9 +564,11 @@ fn copy_call(p: Proc, c: Proc, src: Proc, at: Word, dst: Proc, to: Word, n: Word
         return E_FAULT;
     }
     c.set(PCB_PINNED, 1);
+    c.unlock();
     unsafe { kunlock() };
     chunks(src, at, dst, to, n, true);
     unsafe { krelock(p) }; // p's wait, as ktrap counts its own
+    c.lock();
     c.set(PCB_PINNED, 0);
     if c.get(PCB_KILLED) != 0 && c.state() == ST_REPLY {
         c.ready(); // its process ended while pinned: thread::end left it
@@ -507,6 +591,21 @@ pub fn notify(p: Proc) -> Word {
     q.flag_on(PCB_SIGNALS + p.pid());
     q.rouse();
     0
+}
+
+// client_of, with the client's lock taken, under which it is tested: a client
+// leaves p's hold only under its own lock. None, holding nothing, if it is not.
+fn lock_client(p: Proc, pid: Word) -> Option[Proc] {
+    if !is_pid(pid) {
+        return None;
+    }
+    let c = Proc::of(pid);
+    c.lock();
+    let is = client_of(p, pid);
+    if is.is_none() {
+        c.unlock();
+    }
+    is
 }
 
 // Process `pid`, any word, if it is waiting for `p`'s reply (ST_REPLY, its

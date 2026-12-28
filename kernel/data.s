@@ -28,6 +28,7 @@ clock_secs: .word 0                    # the time of day's offset from the real-
 clock_us:   .word 0                    # clock: seconds, then 0..999,999 µs (SYS_STEPCLOCK)
 
 copy_hold: .word 0                     # kernel/lock.s, kunlock: 0 but in tests
+ptry_fails: .word 0                    # kernel/lock.s, ptry: 0 but in tests
 klock:  .word 0                        # the kernel lock, K: 0 while free, else the
                                        # hart holding it, from 1 (kernel/lock.s)
 sched_lk:   .word 0                    # SCHED: the run queue, the sleepers' list,

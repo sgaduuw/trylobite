@@ -140,7 +140,15 @@ ptry:
         bnez  t1, 1b
         li    t1, KCHECKS
         beqz  t1, 2f
-        addi  t4, tp, HART_MAX
+        la    t2, ptry_fails           # 0 but in tests: as many tries as it
+        lw    t1, 0(t2)                # says find the P held, after taking
+        blez  t1, 5f                   # it, so that receive's way round
+        addi  t1, t1, -1               # runs (ipc.tst)
+        sw    t1, 0(t2)
+        amoswap.rl zero, zero, (a0)
+        li    a0, 0
+        ret
+5:      addi  t4, tp, HART_MAX
         shi   t4, t4, 1
         la    t2, lock_held
         add   t2, t2, t4

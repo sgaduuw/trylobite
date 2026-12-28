@@ -76,10 +76,13 @@ pub fn pick() -> Word {
         kdata::set_nrun(n - 1);
         q.set(PCB_QUEUED, 0);
         give();
+        q.lock(); // its state is P[q]'s, taken after SCHED as it comes before it
         if q.state() == ST_READY {
             q.enter(ST_RUNNING);
+            q.unlock();
             return q.addr();
         }
+        q.unlock();
         take();
     }
 }
@@ -114,8 +117,10 @@ pub fn enqueue(p: Proc) {
 // requeue (lib.tst): `p` goes behind those already ready.
 pub fn requeue(p: Proc) {
     due(); // a sleeper whose time has come goes before it
+    p.lock();
     p.enter(ST_READY);
     enqueue(p);
+    p.unlock();
 }
 
 // Fold the processes ready or running into the load averages, once for each
@@ -192,10 +197,13 @@ fn wake_sleepers() {
         }
         let q = Proc::at(a);
         let now = Time::now();
+        q.lock(); // what it found is tested again under it
         if q.has_alarm() && q.alarm() <= now {
             q.clear_alarm(); // it rings
             if q.get(PCB_SIGALRM) == ALARM_SIGNAL {
+                q.unlock(); // post takes the locks of the process's threads
                 signal::post(q.space(), SIGALRM);
+                q.lock();
             } else {
                 q.set(PCB_RANG, 1);
                 q.rouse();
@@ -204,6 +212,7 @@ fn wake_sleepers() {
         if q.state() == ST_SLEEP && q.until() <= now {
             q.ready(); // an idle hart can run it
         }
+        q.unlock();
     }
     if kdata::down() != 0 {
         let end = kdata::down_end();

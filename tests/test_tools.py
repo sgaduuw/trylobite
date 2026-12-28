@@ -313,8 +313,10 @@ def test_sleep_takes_a_fraction_of_any_unit(shell):
     )
     ups = [int(n) for n in re.findall(r"(\d+) ticks", out)]
     for k in range(3):
-        # Starting sleep and uptime takes some 450,000 more.
-        assert 1_249_999 <= ups[k + 1] - ups[k] < 1_900_000, ups
+        # Starting sleep and uptime takes some 450,000 more, and with checks
+        # at three harts as much as 653,004: measured 2026-12-28 with the
+        # records' locks (#234, B4c-2a), against 608,312 on main.
+        assert 1_249_999 <= ups[k + 1] - ups[k] < 2_000_000, ups
     usage = "usage: sleep TICKS | sleep NUMBER{s|ms|us}\nsh: exit 2\n"
     assert out.endswith("".join(f"$ sleep {t}\n{usage}" for t in bad) + "$ \n"), out
 
@@ -475,7 +477,9 @@ def test_dmesg_ends_after_the_log_has_wrapped(shell):
     size = fs.L["LOG_SIZE"]
     n = size // len("trylobite: process 9 exited with code 3\n") + 20
     on = bin_disk()
-    said(shell, "fail\n" * n + "dmesg > out\n", on, max_steps=100_000_000)
+    # 102,362,533 steps with checks at three harts, measured 2026-12-28 with
+    # the records' locks (#234, B4c-2a); 96,235,892 on main.
+    said(shell, "fail\n" * n + "dmesg > out\n", on, max_steps=150_000_000)
     log = fs.Filesystem.load(on[0]).read("out")
     assert size - 200 < len(log) < size + 200
     assert log.count("exited with code 3\n") > 400

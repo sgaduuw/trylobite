@@ -2,6 +2,7 @@
 and copyout while a server holds a call, notices of processes that end,
 and the several block windows a server keeps its blocks in."""
 
+import os
 import re
 from pathlib import Path
 
@@ -125,6 +126,35 @@ def test_a_server_takes_calls_one_at_a_time_from_many():
 """
     result = run(init, ADDER, client, max_steps=5_000_000)
     assert result.code_of(0) == 1002 + 1003
+
+
+@pytest.mark.skipif(not os.environ.get("FSD_CHECKS"), reason="ptry_fails is a check")
+def test_a_receive_that_finds_a_caller_below_it_held_takes_both_in_order():
+    # receive takes a caller above it in order, and tries one below it, as a
+    # take would be out of order (ipc.tst, design 6). ptry_fails makes each
+    # try find the caller's P held, as another hart's would: receive gives its
+    # own, takes both lowest first and tests the caller again. init, process
+    # 0, calls the server, process 1, once per forced failure; every call is
+    # still answered, and the count left at 0 shows each was a try receive made.
+    fails = 3
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        li    s2, {fails}
+        li    s3, 0
+1:      {call("s1", 1, 2, 3, 4)}
+        add   s3, s3, a1               # each reply's w1: 1 + 2
+        addi  s2, s2, -1
+        bnez  s2, 1b
+        mv    a1, s3
+        {EXIT}
+"""
+    kernel = kernel_with("data.s", "ptry_fails: .word 0", f"ptry_fails: .word {fails}")
+    image = build(init, ADDER, kernel=str(kernel))
+    result = run_image(image, max_steps=5_000_000)
+    assert result.code_of(0) == 3 * fails  # every call answered
+    (left,) = result.words([image.labels["ptry_fails"] + image.symbols["KOFF"]])
+    assert left == 0
 
 
 def test_calls_and_replies_that_cannot_be_made():
@@ -702,9 +732,16 @@ def serve(n: int, *words: str) -> str:
 # Then nobody else calls: with an alarm set, receive gives the alarm, not
 # a call (endings of the callers it served are passed over). Prints -1,
 # FROM_KERNEL, or the caller that did call.
+# The alarm is well after the callers' exits. With checks once the records
+# have locks (#234, B4c-2a), the retry that
+# test_a_system_call_on_a_process_page_table_panics needs comes from it,
+# most likely as the exits now run before init's last receive at one hart
+# (not traced). Measured 2026-12-28 with checks: that
+# test fails with the alarm up to 70,000 ticks away and passes from 90,000;
+# on main, whose retry came from an ending, it passes from 1,000.
 QUIET = """
         csrr  a1, time
-        li    t0, 20000
+        li    t0, 200000
         add   a1, a1, t0
         li    a0, SYS_ALARM
         li    a2, 0                    # the time's high word
@@ -987,8 +1024,11 @@ def receive_steps(calls: int) -> int:
 # call path gains moves the first up, so measure all four again when either
 # has moved much. Measured again 2026-12-27 with the calling set (B4b),
 # walked where it was the records: 1,778 and 2,409, and 4,417 and 6,248
-# with PCB_CALL_HI never reset, so the bound stands.
-STEPS_PER_CALL = 3_000
+# with PCB_CALL_HI never reset, so the bound stands. Measured 2026-12-28
+# with the records' locks on the call path (B4c-2a; detrytus 2828e87, whose
+# tail calls make each lock one call): 1,961 and 2,834, and 4,600 and 6,673
+# with PCB_CALL_HI never reset.
+STEPS_PER_CALL = 3_700
 
 
 # It runs at one hart whatever the suite's count: a second copy would
@@ -1033,8 +1073,10 @@ def notice_steps(rounds: int) -> int:
 # Measured 2026-12-27 with the calling set (#234, B4b; detrytus eaed8c1):
 # 2,972, and 3,729 with checks (FSD_CHECKS), whose asserts on the set
 # cost some 100; with the walk back, 4,454 and 5,211. The bound sits
-# about halfway between the second and the third.
-STEPS_PER_NOTICE = 4_100
+# about halfway between the second and the third. Measured 2026-12-28
+# with the records' locks (B4c-2a; detrytus 2828e87): 3,149 and 4,186, and
+# with the walk back 4,631 and 5,668.
+STEPS_PER_NOTICE = 4_400
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)
@@ -1309,7 +1351,9 @@ def idle_receive_steps(rouses: int, stopped: bool) -> int:
 # waiting. Measured 2026-12-25: 1,699 with no caller; with a stopped one,
 # 3,990 when an idle receive walked the calling slots and then the whole
 # table, 1,799 with it skipping the lap. The bound sits between.
-STEPS_PER_IDLE_ROUSE = 2_900
+# Measured 2026-12-28 with the records' locks (B4c-2a; detrytus 2828e87),
+# plain and with checks: 2,294 and 2,974, and with the lap 4,981 and 6,905.
+STEPS_PER_IDLE_ROUSE = 3_900
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)
