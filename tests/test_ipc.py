@@ -1126,8 +1126,8 @@ def notice_steps(rounds: int) -> int:
 # about halfway between the second and the third. Measured 2026-12-28
 # with the records' locks (B4c-2a; detrytus 2828e87): 3,149 and 4,186, and
 # with the walk back 4,631 and 5,668. Measured 2026-12-28 with notify taking
-# the record's lock and rouse asserting it (B4c-2b-1): 3,193 and 4,534, and
-# with the walk back 4,675 and 6,016. Checks now cost more than the walk
+# the record's lock (B4c-2b-1): 3,193 and 4,507, and with the walk back
+# 4,675 and 5,989. Checks now cost more than the walk
 # saves, so each build has its bound, about halfway between its two.
 STEPS_PER_NOTICE = 5_300 if os.environ.get("FSD_CHECKS") else 3_900
 
