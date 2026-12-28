@@ -191,9 +191,7 @@ pub fn release(p: Proc) {
             return;
         }
     } else if own.get(PCB_THREADS) != 0 {
-        own.lock();
-        own.enter(ST_DYING); // its last thread frees it
-        own.unlock();
+        own.enter_alone(ST_DYING); // its last thread frees it
         return;
     }
     debug_assert(own.get(PCB_THREADS) == 0); // none runs on in what goes back
@@ -226,30 +224,29 @@ fn bury(p: Proc) {
     leave(p);
     let parent = p.get(PCB_PARENT);
     if parent < 0 {
-        p.lock();
-        p.enter(ST_EXITED); // nobody to tell
-        p.unlock();
+        p.enter_alone(ST_EXITED); // nobody to tell
         return;
     }
     // waiter looks without the records' locks: the one it finds is tested again
-    // with both, lowest first.
-    let handed = match waiter(parent, pid) {
-        Some(w) => {
-            w.lock_with(p);
-            let still = waits(w, parent, pid);
-            if still {
-                hand_over(p, w);
-                w.ready(); // a hart waiting for work can run it
+    // with both, lowest first, and one that waits no longer sends it looking
+    // for another.
+    loop {
+        match waiter(parent, pid) {
+            Some(w) => {
+                w.lock_with(p);
+                if w.waits_in(ST_WAIT, parent, pid) {
+                    hand_over(p, w);
+                    w.ready(); // a hart waiting for work can run it
+                    w.unlock_with(p);
+                    break;
+                }
+                w.unlock_with(p);
             }
-            w.unlock_with(p);
-            still
+            None => {
+                p.enter_alone(ST_ZOMBIE); // it waits for another, or none
+                break;
+            }
         }
-        None => false,
-    };
-    if !handed {
-        p.lock();
-        p.enter(ST_ZOMBIE); // it waits for another, or none
-        p.unlock();
     }
     signal::post(Proc::of(parent), SIGCHLD); // nothing, unless it catches it
 }
@@ -288,17 +285,12 @@ fn free_zombie(q: Proc) -> bool {
     was
 }
 
-// Whether `q` is a thread of process number `parent` waiting for `pid`.
-fn waits(q: Proc, parent: Word, pid: Word) -> bool {
-    q.state() == ST_WAIT && q.get(PCB_SPACE) == parent && q.get(PCB_A1) == pid
-}
-
 // Whichever of the threads of process `parent` waits for `pid`: any may.
 fn waiter(parent: Word, pid: Word) -> Option[Proc] {
     let mut q = Proc::of(0);
     let end = Proc::end();
     while q.addr() < end {
-        if waits(q, parent, pid) {
+        if q.waits_in(ST_WAIT, parent, pid) {
             return Some(q);
         }
         q = q.next();

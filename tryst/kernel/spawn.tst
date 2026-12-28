@@ -401,9 +401,7 @@ fn from_windows(p: Proc, as_record: bool) -> Word {
         ids.give(c);
         c.set(PCB_IMGSIZE, size);
         c.set(PCB_LOADER, p.space().pid());
-        c.lock();
-        c.enter(ST_LOADING);
-        c.unlock();
+        c.enter_alone(ST_LOADING);
         load_part(p, c, w, EXEC_HEAD);
     }
     pid

@@ -138,9 +138,7 @@ pub fn exit(p: Proc) -> bool {
 pub fn join(p: Proc) -> bool {
     let r = join_now(p, p.get(PCB_A1), p.get(PCB_A2));
     if r == E_BUSY && p.get(PCB_A2) == JOIN_WAIT {
-        p.lock();
-        p.enter(ST_JOIN);
-        p.unlock();
+        p.enter_alone(ST_JOIN);
         return true;
     }
     p.set(PCB_A0, r);
@@ -182,9 +180,7 @@ pub fn futex(p: Proc) -> bool {
     let r = if op == FUTEX_WAIT || op == FUTEX_WAIT_WORD {
         let r = if op == FUTEX_WAIT { u32_is(p, at, value) } else { word_is(p, at, value) };
         if r == 0 {
-            p.lock();
-            p.enter(ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
-            p.unlock();
+            p.enter_alone(ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
             return true;
         }
         r
@@ -206,9 +202,9 @@ fn wake(me: Word, at: Word, most: Word) -> Word {
     while q.addr() < end && woken < most {
         // Looked at first without its lock, as most records are not, then again
         // with it.
-        if sleeps_at(q, me, at) {
+        if q.waits_in(ST_FUTEX, me, at) {
             q.lock();
-            if sleeps_at(q, me, at) {
+            if q.waits_in(ST_FUTEX, me, at) {
                 q.set(PCB_A0, 0);
                 q.ready();
                 woken += 1;
@@ -218,11 +214,6 @@ fn wake(me: Word, at: Word, most: Word) -> Word {
         q = q.next();
     }
     woken
-}
-
-// Whether `q` is a thread of process number `me` asleep in FUTEX_WAIT at `at`.
-fn sleeps_at(q: Proc, me: Word, at: Word) -> bool {
-    q.state() == ST_FUTEX && q.get(PCB_A1) == at && q.get(PCB_SPACE) == me
 }
 
 const U32_MAX: Word = 4294967295;
@@ -313,9 +304,7 @@ pub fn bury(t: Proc) {
     debug_assert(own.get(PCB_THREADS) > 0);
     own.set(PCB_THREADS, own.get(PCB_THREADS) - 1);
     if own.get(PCB_ENDING) != 0 {
-        t.lock();
-        t.enter(ST_EXITED);
-        t.unlock();
+        t.enter_alone(ST_EXITED);
         return;
     }
     let mut taken = false;
@@ -324,9 +313,9 @@ pub fn bury(t: Proc) {
     let end = Proc::end();
     while q.addr() < end {
         // As wake does: without its lock first, then again with it.
-        if joins(q, me, tid) {
+        if q.waits_in(ST_JOIN, me, tid) {
             q.lock();
-            if joins(q, me, tid) {
+            if q.waits_in(ST_JOIN, me, tid) {
                 if taken {
                     q.set(PCB_A0, E_NOCHILD); // another join had it
                 } else {
@@ -340,12 +329,5 @@ pub fn bury(t: Proc) {
         }
         q = q.next();
     }
-    t.lock();
-    t.enter(if taken { ST_EXITED } else { ST_ZOMBIE });
-    t.unlock();
-}
-
-// Whether `q` is a thread of process number `me` waiting in join for `tid`.
-fn joins(q: Proc, me: Word, tid: Word) -> bool {
-    q.state() == ST_JOIN && q.get(PCB_A1) == tid && q.get(PCB_SPACE) == me
+    t.enter_alone(if taken { ST_EXITED } else { ST_ZOMBIE });
 }

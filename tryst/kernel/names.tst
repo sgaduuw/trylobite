@@ -97,9 +97,7 @@ pub fn lookup(p: Proc) -> bool {
             false
         }
         None => {
-            p.lock();
-            p.enter(ST_LOOKUP);
-            p.unlock();
+            p.enter_alone(ST_LOOKUP);
             true
         }
     }

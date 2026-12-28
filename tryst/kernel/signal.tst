@@ -256,14 +256,12 @@ fn wake_one(q: Proc, sig: Word) -> bool {
     loop {
         if !blocks(t, sig) {
             let s = t.lock_peer(ST_CALL);
-            let woke = interruptible(t);
-            if woke {
+            if interruptible(t) {
                 interrupt(t);
-            }
-            t.unlock_peer(s);
-            if woke {
+                t.unlock_peer(s);
                 return true;
             }
+            t.unlock_peer(s);
         }
         t = thread::after(t, q);
         if t == q {
@@ -412,19 +410,13 @@ pub fn unpark(q: Proc) {
     }
     let mut t = q;
     loop {
-        t.lock();
-        let mut server = t; // none to wake
+        let s = t.lock_peer(ST_CALL);
         if t.state() == ST_STOPPED {
             t.ready();
-        } else if t.state() == ST_CALL {
-            server = Proc::of(t.get(PCB_PEER));
+        } else if s != t {
+            s.retry_if(ST_RECEIVE); // t's call is queued at s
         }
-        t.unlock();
-        if server != t {
-            server.lock(); // t's given first: retry_if needs the server's alone
-            server.retry_if(ST_RECEIVE);
-            server.unlock();
-        }
+        t.unlock_peer(s);
         renote(t);
         t = thread::after(t, q);
         if t == q {
@@ -474,9 +466,7 @@ pub fn take(t: Proc) -> bool {
         return false;
     }
     if q.halted() {
-        t.lock();
-        t.enter(ST_STOPPED);
-        t.unlock();
+        t.enter_alone(ST_STOPPED);
         return true;
     }
     let open = waiting(t);
@@ -495,9 +485,7 @@ pub fn take(t: Proc) -> bool {
         Action::Stop => {
             // One blocked until now: it stops the process here.
             stop(q, sig);
-            t.lock();
-            t.enter(ST_STOPPED);
-            t.unlock();
+            t.enter_alone(ST_STOPPED);
             return true;
         }
         Action::Catch => {

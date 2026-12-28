@@ -260,17 +260,15 @@ pub fn stopped(c: Proc) {
         // Without its lock first, as most records are not, then again with it.
         if waits_untraced(q, parent, c) {
             q.lock();
-            let still = waits_untraced(q, parent, c);
-            if still {
+            if waits_untraced(q, parent, c) {
                 q.set(PCB_A0, WAIT_STOPPED);
                 q.set(PCB_A1, c.get(PCB_STOP));
                 q.ready();
                 c.set(PCB_STOPWAIT, 0);
-            }
-            q.unlock();
-            if still {
+                q.unlock();
                 break;
             }
+            q.unlock();
         }
         q = q.next();
     }
@@ -280,9 +278,7 @@ pub fn stopped(c: Proc) {
 // Whether `q` is a thread of process number `parent` in waitpid for `c` with
 // WAIT_UNTRACED.
 fn waits_untraced(q: Proc, parent: Word, c: Proc) -> bool {
-    q.state() == ST_WAIT
-        && q.get(PCB_SPACE) == parent
-        && q.get(PCB_A1) == c.pid()
+    q.waits_in(ST_WAIT, parent, c.pid())
         && q.get(PCB_A0) == SYS_WAITPID
         && q.get(PCB_A2) == WAIT_UNTRACED
 }

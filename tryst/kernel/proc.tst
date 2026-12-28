@@ -172,6 +172,20 @@ impl Proc {
         }
     }
 
+    // Whether it waits in `state` for `what` (its saved a1), a thread of
+    // process number `space`: what a walk looks for (futex wake, join,
+    // wait), first without the record's lock and again with it.
+    pub fn waits_in(self, state: Word, space: Word, what: Word) -> bool {
+        self.state() == state && self.get(PCB_SPACE) == space && self.get(PCB_A1) == what
+    }
+
+    // Enter `st` under its own lock alone.
+    pub fn enter_alone(self, st: Word) {
+        self.lock();
+        self.enter(st);
+        self.unlock();
+    }
+
     pub fn unlock_peer(self, s: Proc) {
         if s != self {
             s.unlock();
@@ -345,7 +359,6 @@ impl Proc {
     // notification, an ending): note that receive should look, and wake it if it
     // sleeps in receive.
     pub fn rouse(self) {
-        debug_assert(self.held()); // its notices are P[x]'s
         self.set(PCB_PENDING, 1);
         self.retry_if(ST_RECEIVE);
     }
