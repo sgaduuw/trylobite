@@ -54,6 +54,7 @@ use layout::PCB_TEXIT;
 use layout::PCB_THREADS;
 use layout::PCB_TP;
 use layout::PROC_NAME;
+use layout::ST_CALL;
 use layout::ST_DYING;
 use layout::ST_EXITED;
 use layout::ST_FUTEX;
@@ -112,7 +113,9 @@ pub fn start(p: Proc) -> Word {
     t.set(PCB_GP, p.get(PCB_GP));
     signal::inherit_mask(t, p);
     own.set(PCB_THREADS, own.get(PCB_THREADS) + 1);
+    t.lock();
     t.ready(); // a hart waiting for work can run it
+    t.unlock();
     t.pid()
 }
 
@@ -135,7 +138,7 @@ pub fn exit(p: Proc) -> bool {
 pub fn join(p: Proc) -> bool {
     let r = join_now(p, p.get(PCB_A1), p.get(PCB_A2));
     if r == E_BUSY && p.get(PCB_A2) == JOIN_WAIT {
-        p.enter(ST_JOIN);
+        p.enter_alone(ST_JOIN);
         return true;
     }
     p.set(PCB_A0, r);
@@ -152,15 +155,18 @@ fn join_now(p: Proc, tid: Word, how: Word) -> Word {
         return E_NOCHILD;
     }
     let t = Proc::of(tid);
-    if t.state() == ST_EXITED || !t.is_thread() || t.space() != p.space() {
-        return E_NOCHILD;
-    }
-    if t.state() != ST_ZOMBIE {
-        return E_BUSY;
-    }
-    p.set(PCB_A1, t.get(PCB_A1));
-    t.enter(ST_EXITED); // the slot is free
-    0
+    t.lock(); // its state, which bury sets under it
+    let r = if t.state() == ST_EXITED || !t.is_thread() || t.space() != p.space() {
+        E_NOCHILD
+    } else if t.state() != ST_ZOMBIE {
+        E_BUSY
+    } else {
+        p.set(PCB_A1, t.get(PCB_A1));
+        t.enter(ST_EXITED); // the slot is free
+        0
+    };
+    t.unlock();
+    r
 }
 
 // futex(address, op, value): FUTEX_WAIT sleeps while the u32 at address is value,
@@ -174,7 +180,7 @@ pub fn futex(p: Proc) -> bool {
     let r = if op == FUTEX_WAIT || op == FUTEX_WAIT_WORD {
         let r = if op == FUTEX_WAIT { u32_is(p, at, value) } else { word_is(p, at, value) };
         if r == 0 {
-            p.enter(ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
+            p.enter_alone(ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
             return true;
         }
         r
@@ -194,10 +200,16 @@ fn wake(me: Word, at: Word, most: Word) -> Word {
     let mut q = Proc::of(0);
     let end = Proc::end();
     while q.addr() < end && woken < most {
-        if q.state() == ST_FUTEX && q.get(PCB_A1) == at && q.get(PCB_SPACE) == me {
-            q.set(PCB_A0, 0);
-            q.ready();
-            woken += 1;
+        // Looked at first without its lock, as most records are not, then again
+        // with it.
+        if q.waits_in(ST_FUTEX, me, at) {
+            q.lock();
+            if q.waits_in(ST_FUTEX, me, at) {
+                q.set(PCB_A0, 0);
+                q.ready();
+                woken += 1;
+            }
+            q.unlock();
         }
         q = q.next();
     }
@@ -252,10 +264,12 @@ pub fn end(own: Proc, how: Word, code: Word) {
     loop {
         // What has ended is not in the ring, or was ending already.
         debug_assert(t.is_alive() && t.state() != ST_DYING);
+        let s = t.lock_peer(ST_CALL); // its server's too, which ready unmarks
         t.set(PCB_KILLED, 1);
         if t.state() < 0 && t.get(PCB_PINNED) == 0 {
             t.ready(); // nothing else would wake it; a pinned one, its server's
         } // copy (ipc.tst, copy_call), once its pages are done with
+        t.unlock_peer(s);
         t = after(t, own);
         if t == own {
             return;
@@ -290,7 +304,7 @@ pub fn bury(t: Proc) {
     debug_assert(own.get(PCB_THREADS) > 0);
     own.set(PCB_THREADS, own.get(PCB_THREADS) - 1);
     if own.get(PCB_ENDING) != 0 {
-        t.enter(ST_EXITED);
+        t.enter_alone(ST_EXITED);
         return;
     }
     let mut taken = false;
@@ -298,17 +312,22 @@ pub fn bury(t: Proc) {
     let mut q = Proc::of(0);
     let end = Proc::end();
     while q.addr() < end {
-        if q.state() == ST_JOIN && q.get(PCB_A1) == tid && q.get(PCB_SPACE) == me {
-            if taken {
-                q.set(PCB_A0, E_NOCHILD); // another join had it
-            } else {
-                q.set(PCB_A0, 0);
-                q.set(PCB_A1, t.get(PCB_A1));
-                taken = true;
+        // As wake does: without its lock first, then again with it.
+        if q.waits_in(ST_JOIN, me, tid) {
+            q.lock();
+            if q.waits_in(ST_JOIN, me, tid) {
+                if taken {
+                    q.set(PCB_A0, E_NOCHILD); // another join had it
+                } else {
+                    q.set(PCB_A0, 0);
+                    q.set(PCB_A1, t.get(PCB_A1));
+                    taken = true;
+                }
+                q.ready();
             }
-            q.ready();
+            q.unlock();
         }
         q = q.next();
     }
-    t.enter(if taken { ST_EXITED } else { ST_ZOMBIE });
+    t.enter_alone(if taken { ST_EXITED } else { ST_ZOMBIE });
 }

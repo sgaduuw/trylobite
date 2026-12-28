@@ -35,7 +35,6 @@ use layout::PCB_HELD;
 use layout::PCB_PARENT;
 use layout::PCB_PGRP;
 use layout::PCB_SIGNOTE;
-use layout::PCB_SPACE;
 use layout::PCB_STOP;
 use layout::PCB_STOPWAIT;
 use layout::PGRP_CHILDREN;
@@ -257,21 +256,30 @@ pub fn stopped(c: Proc) {
     let mut q = Proc::of(0);
     let end = Proc::end();
     while q.addr() < end {
-        if q.state() == ST_WAIT
-            && q.get(PCB_SPACE) == parent
-            && q.get(PCB_A1) == c.pid()
-            && q.get(PCB_A0) == SYS_WAITPID
-            && q.get(PCB_A2) == WAIT_UNTRACED
-        {
-            q.set(PCB_A0, WAIT_STOPPED);
-            q.set(PCB_A1, c.get(PCB_STOP));
-            q.ready();
-            c.set(PCB_STOPWAIT, 0);
-            break;
+        // Without its lock first, as most records are not, then again with it.
+        if waits_untraced(q, parent, c) {
+            q.lock();
+            if waits_untraced(q, parent, c) {
+                q.set(PCB_A0, WAIT_STOPPED);
+                q.set(PCB_A1, c.get(PCB_STOP));
+                q.ready();
+                c.set(PCB_STOPWAIT, 0);
+                q.unlock();
+                break;
+            }
+            q.unlock();
         }
         q = q.next();
     }
     signal::post(Proc::of(parent), SIGCHLD);
+}
+
+// Whether `q` is a thread of process number `parent` in waitpid for `c` with
+// WAIT_UNTRACED.
+fn waits_untraced(q: Proc, parent: Word, c: Proc) -> bool {
+    q.waits_in(ST_WAIT, parent, c.pid())
+        && q.get(PCB_A0) == SYS_WAITPID
+        && q.get(PCB_A2) == WAIT_UNTRACED
 }
 
 // orphaned(pgrp): 1 if group a1 is orphaned, else 0; E_NOPROC for a group with

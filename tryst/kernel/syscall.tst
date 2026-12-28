@@ -28,6 +28,7 @@ use layout::POWER_CLOCK;
 use layout::POWER_CLOCK_US;
 use layout::POWER_MONO;
 use layout::POWER_MONO_NS;
+use layout::ST_CALL;
 use layout::ST_RUNNING;
 use layout::SYS_ALARM;
 use layout::SYS_ARM;
@@ -233,7 +234,9 @@ fn blocks(p: Proc, asleep: bool) -> Word {
     if p.get(PCB_SIGNOTE) != 0 {
         // A signal came while it ran, and now it would sleep: cut the call short
         // now, as post would have if it had slept already.
+        let s = p.lock_peer(ST_CALL);
         signal::interrupt_sleeper(p);
+        p.unlock_peer(s);
     }
     // A call that said it sleeps and left the thread running would lose it:
     // nothing queues it again. The one read of a sleeper's record after its

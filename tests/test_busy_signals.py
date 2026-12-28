@@ -387,6 +387,29 @@ def test_a_busy_thread_does_not_go_to_sleep_on_a_signal(harts):
     ]
 
 
+@pytest.mark.parametrize("harts", [3])
+def test_a_busy_thread_does_not_queue_a_call_on_a_signal(harts):
+    # As test_a_busy_thread_does_not_go_to_sleep_on_a_signal, but the sleep
+    # is a call to init, queued (ST_CALL): syscall::blocks cuts it short,
+    # and readying a thread out of ST_CALL unmarks init's calling set, so
+    # it needs init's lock as well as A's (Proc::lock_peer). Init's
+    # receive then finds no call of A's, only its alarm.
+    call = """
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 3
+        li    a3, 0
+        sys
+        sw    a0, k_cres"""
+    got = said(run_kernel(INIT, client(CALL_AND_SPIN + call), harts=harts))
+    alarm, got[4] = got[4], 0
+    assert 0 < notice("NOTE_ALARM", 0) - alarm < L["NPROC"], got
+    assert got == [
+        *(1, 1, 2, L["KILL_CAUGHT"], 0),
+        *(0, 1000 + L["E_INTR"] * 100 + 12),
+    ]
+
+
 def test_blocking_again_tells_no_server_again():
     # One notice per signal. The first thread already blocks the signal,
     # so the kill tells the server holding the second thread's call; the

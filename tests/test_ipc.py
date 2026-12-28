@@ -26,6 +26,7 @@ from tests.test_spawnw import BIG, disk_blocks, loadw, read_into, spawnw_from_wi
 from tools.fs import program_file
 
 E_NOPROC, E_SELF, E_FAULT, E_INVAL = -2, -3, -12, -10  # include/layout.s
+CHECKED = bool(os.environ.get("FSD_CHECKS"))  # ptry_fails is a check
 
 
 def spawn(program: int, into: str) -> str:
@@ -842,6 +843,56 @@ def test_a_waiting_caller_killed_is_never_received():
     assert said(result) == [1, 3, -1], result.console
 
 
+@pytest.mark.skipif(not os.environ.get("FSD_CHECKS"), reason="ptry_fails is a check")
+@pytest.mark.parametrize(
+    ("sig", "program", "then", "served", "heard"),
+    [
+        ("SIGKILL", 1, wait_for("s2"), serve(2), [1, 3]),  # thread::end readies it
+        (  # wake_one does
+            "SIGUSR1",
+            2,
+            calling("s2"),
+            serve(3, "a1", "a2"),
+            [1, 0, 0, 2, 2, L["E_INTR"], 3, 0, 0],
+        ),
+    ],
+)
+def test_a_queued_caller_cut_short_takes_its_servers_lock_in_order(
+    sig, program, then, served, heard
+):
+    # A caller queued at a server below it (init, process 0) is made ready
+    # by a kill or a caught signal, which unmarks the server's calling set
+    # and so needs both locks (Proc::lock_peer). ptry_fails makes the try of
+    # the server's find it held, as another hart's would: lock_peer gives
+    # the caller's, takes both lowest first and tests the call again. The
+    # count left at 0 shows the try was made.
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(program, "s2")}
+        {spawn(1, "s3")}
+        {go("s1")}
+        {go("s2")}
+        {go("s3")}
+        {calling("s1", "s2", "s3")}
+        li    a0, SYS_KILL
+        mv    a1, s2
+        li    a2, FOR_SELF
+        li    a3, {sig}
+        sys
+        {then}
+        {served}
+        {QUIET}
+{SERVER_DATA}
+"""
+    kernel = kernel_with("data.s", "ptry_fails: .word 0", "ptry_fails: .word 1")
+    image = build(init, CALLER, CATCHER, kernel=str(kernel))
+    result = run_image(image)
+    assert said(result) == [*heard, -1], result.console
+    (left,) = result.words([image.labels["ptry_fails"] + image.symbols["KOFF"]])
+    assert left == 0
+
+
 def test_a_call_cut_short_by_a_signal_is_received_once_when_made_again():
     # Slot 2 catches SIGUSR1: its waiting call gets E_INTR, and it calls
     # again. Init receives that second call once, in slot order, and
@@ -1075,8 +1126,11 @@ def notice_steps(rounds: int) -> int:
 # cost some 100; with the walk back, 4,454 and 5,211. The bound sits
 # about halfway between the second and the third. Measured 2026-12-28
 # with the records' locks (B4c-2a; detrytus 2828e87): 3,149 and 4,186, and
-# with the walk back 4,631 and 5,668.
-STEPS_PER_NOTICE = 4_400
+# with the walk back 4,631 and 5,668. Measured 2026-12-28 with notify taking
+# the record's lock (B4c-2b-1): 3,193 and 4,507, and with the walk back
+# 4,675 and 5,989. Checks now cost more than the walk
+# saves, so each build has its bound, about halfway between its two.
+STEPS_PER_NOTICE = 5_300 if os.environ.get("FSD_CHECKS") else 3_900
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)
@@ -1379,10 +1433,17 @@ ONE_CALL_SERVER = f"""
 """
 
 
-def test_sigcont_wakes_a_server_asleep_with_only_a_stopped_caller():
+@pytest.mark.parametrize(
+    "fails",
+    [0, pytest.param(1, marks=pytest.mark.skipif(not CHECKED, reason="a check"))],
+)
+def test_sigcont_wakes_a_server_asleep_with_only_a_stopped_caller(fails):
     # The server receives while its one caller is stopped: it sleeps in
     # receive (not ending, which would mean it took the call). SIGCONT
-    # wakes it, and it takes the call.
+    # wakes it, and it takes the call. With ptry_fails, unpark's try of the
+    # server's lock (the server, 1, is below the caller, 2) finds it held:
+    # lock_peer gives the caller's, takes both lowest first and tests the
+    # call again, and the count left at 0 shows the try was made.
     init = report(
         spawn(2, "s1"),
         spawn(1, "s2"),
@@ -1393,11 +1454,15 @@ def test_sigcont_wakes_a_server_asleep_with_only_a_stopped_caller():
         f"{wait_for('s2')}\n        mv a0, a1",
         f"{wait_for('s1')}\n        mv a0, a1",
     )
-    result = run(init, QUEUED_CALLER, ONE_CALL_SERVER)
+    kernel = kernel_with("data.s", "ptry_fails: .word 0", f"ptry_fails: .word {fails}")
+    image = build(init, QUEUED_CALLER, ONE_CALL_SERVER, kernel=str(kernel))
+    result = run_image(image)
     assert said(result) == [
         *(1, 2, 0, L["ST_CALL"], L["KILL_STOPPED"], 0, L["ST_RECEIVE"]),
         *(L["KILL_CAUGHT"], 42, taken(2)),
     ], result.console
+    (left,) = result.words([image.labels["ptry_fails"] + image.symbols["KOFF"]])
+    assert left == 0
 
 
 def test_a_stopped_callers_server_ending_fails_the_call_once():

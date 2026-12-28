@@ -135,8 +135,10 @@ pub fn interrupts() {
         let driver = kdata::driver(src);
         if driver != 0 {
             let driver = Proc::at(driver);
+            driver.lock();
             driver.set_tryte(PCB_IRQS - 1 + src, 1);
             driver.rouse();
+            driver.unlock();
         }
         store(V_IRQ + IRQ_COMPLETE, src);
     }

@@ -66,18 +66,24 @@ pub fn child(pid: Word, parent: Word) -> Option[Proc] {
 pub fn wait(p: Proc) -> bool {
     match child(p.get(PCB_A1), p.space().pid()) {
         Some(c) => {
-            if c.state() != ST_ZOMBIE {
+            // c's state, which its bury sets under c's lock, and p's own.
+            p.lock_with(c);
+            let sleeps = c.state() != ST_ZOMBIE;
+            if sleeps {
                 p.enter(ST_WAIT);
-                return true;
+            } else {
+                hand_over(c, p); // it has ended: reap it
             }
-            hand_over(c, p); // it has ended: reap it
+            p.unlock_with(c);
+            return sleeps;
         }
         None => p.set(PCB_A0, E_NOCHILD),
     }
     false
 }
 
-// Hand how `c` ended to `p`, which waits for it: its slot is free.
+// Hand how `c` ended to `p`, which waits for it: its slot is free. The caller
+// holds both locks.
 fn hand_over(c: Proc, p: Proc) {
     p.set(PCB_A0, c.get(PCB_A0));
     p.set(PCB_A1, c.get(PCB_A1));
@@ -185,7 +191,7 @@ pub fn release(p: Proc) {
             return;
         }
     } else if own.get(PCB_THREADS) != 0 {
-        own.enter(ST_DYING); // its last thread frees it
+        own.enter_alone(ST_DYING); // its last thread frees it
         return;
     }
     debug_assert(own.get(PCB_THREADS) == 0); // none runs on in what goes back
@@ -218,15 +224,29 @@ fn bury(p: Proc) {
     leave(p);
     let parent = p.get(PCB_PARENT);
     if parent < 0 {
-        p.enter(ST_EXITED); // nobody to tell
+        p.enter_alone(ST_EXITED); // nobody to tell
         return;
     }
-    match waiter(parent, pid) {
-        Some(w) => {
-            hand_over(p, w);
-            w.ready(); // a hart waiting for work can run it
+    // waiter looks without the records' locks: the one it finds is tested again
+    // with both, lowest first, and one that waits no longer sends it looking
+    // for another.
+    loop {
+        match waiter(parent, pid) {
+            Some(w) => {
+                w.lock_with(p);
+                if w.waits_in(ST_WAIT, parent, pid) {
+                    hand_over(p, w);
+                    w.ready(); // a hart waiting for work can run it
+                    w.unlock_with(p);
+                    break;
+                }
+                w.unlock_with(p);
+            }
+            None => {
+                p.enter_alone(ST_ZOMBIE); // it waits for another, or none
+                break;
+            }
         }
-        None => p.enter(ST_ZOMBIE), // it waits for another, or none
     }
     signal::post(Proc::of(parent), SIGCHLD); // nothing, unless it catches it
 }
@@ -243,17 +263,26 @@ fn leave(p: Proc) {
         if q.get(PCB_PARENT) == pid {
             if !keep {
                 q.set(PCB_PARENT, NO_PARENT);
-                if q.state() == ST_ZOMBIE {
-                    q.enter(ST_EXITED);
-                } else if !q.is_thread() {
+                if !free_zombie(q) && !q.is_thread() {
                     jobs::orphaned(q);
                 }
             }
         } else if q.state() == ST_ZOMBIE && q != p && q.get(PCB_SPACE) == pid {
-            q.enter(ST_EXITED);
+            free_zombie(q);
         }
         q = q.next();
     }
+}
+
+// Free `q`'s slot if it is a zombie, under its lock: whether it was.
+fn free_zombie(q: Proc) -> bool {
+    q.lock();
+    let was = q.state() == ST_ZOMBIE;
+    if was {
+        q.enter(ST_EXITED);
+    }
+    q.unlock();
+    was
 }
 
 // Whichever of the threads of process `parent` waits for `pid`: any may.
@@ -261,7 +290,7 @@ fn waiter(parent: Word, pid: Word) -> Option[Proc] {
     let mut q = Proc::of(0);
     let end = Proc::end();
     while q.addr() < end {
-        if q.state() == ST_WAIT && q.get(PCB_SPACE) == parent && q.get(PCB_A1) == pid {
+        if q.waits_in(ST_WAIT, parent, pid) {
             return Some(q);
         }
         q = q.next();

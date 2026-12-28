@@ -588,8 +588,10 @@ pub fn notify(p: Proc) -> Word {
     if q == p {
         return E_SELF;
     }
+    q.lock();
     q.flag_on(PCB_SIGNALS + p.pid());
     q.rouse();
+    q.unlock();
     0
 }
 
@@ -630,18 +632,25 @@ pub fn ended(p: Proc) {
     let end = Proc::end();
     let mut n = 0; // q's number
     while q.addr() < end {
-        let state = q.state();
-        if q != p && state != ST_EXITED {
-            if q.get(PCB_SERVES) != 0 || n == parent {
-                q.flag_on(PCB_NOTES + pid);
-                q.flag_off(PCB_SIGNALS + pid); // a notification from it is stale
-                q.rouse();
+        // Most records are neither: looked at first without their locks, then
+        // again with q's and p's, lowest first, which a ready out of ST_CALL
+        // needs, as it unmarks p's set.
+        if q != p && (q.get(PCB_SERVES) != 0 || n == parent || q.get(PCB_PEER) == pid) {
+            q.lock_with(p);
+            let state = q.state();
+            if state != ST_EXITED {
+                if q.get(PCB_SERVES) != 0 || n == parent {
+                    q.flag_on(PCB_NOTES + pid);
+                    q.flag_off(PCB_SIGNALS + pid); // a notification from it is stale
+                    q.rouse();
+                }
+                if (state == ST_CALL || state == ST_REPLY) && q.get(PCB_PEER) == pid {
+                    desc::release(p, q);
+                    q.set(PCB_A0, E_NOPROC); // its call fails
+                    q.ready();
+                }
             }
-            if (state == ST_CALL || state == ST_REPLY) && q.get(PCB_PEER) == pid {
-                desc::release(p, q);
-                q.set(PCB_A0, E_NOPROC); // its call fails
-                q.ready();
-            }
+            q.unlock_with(p);
         }
         q = q.next();
         n += 1;
