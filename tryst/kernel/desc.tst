@@ -23,6 +23,7 @@
 
 use ipc;
 use ipc::client_of;
+use ipc::lock_client;
 use layout::DESC;
 use layout::E_BADF;
 use layout::E_BUSY;
@@ -240,7 +241,8 @@ pub fn give(p: Proc) -> Word {
 // reserve(pid): reserve process pid's lowest free descriptor for the caller,
 // which holds pid's call, to fill before it answers.
 pub fn reserve(p: Proc) -> Word {
-    let c = match client_of(p, p.get(PCB_A1)) {
+    // Held under the lock, as release counts it off under it (ipc.tst).
+    let c = match lock_client(p, p.get(PCB_A1)) {
         Some(c) => c,
         None => return E_NOPROC,
     };
@@ -249,6 +251,7 @@ pub fn reserve(p: Proc) -> Word {
         Desc::of(c, fd).reserve(Held::of(p, c));
         c.set(PCB_RESV, c.get(PCB_RESV) + 1);
     }
+    c.unlock();
     fd
 }
 
@@ -261,21 +264,26 @@ pub fn fill(p: Proc) -> Word {
     if !is_handle(handle) {
         return E_INVAL;
     }
-    let c = match client_of(p, p.get(PCB_A1)) {
+    let c = match lock_client(p, p.get(PCB_A1)) {
         Some(c) => c,
         None => return E_NOPROC,
     };
     let fd = p.get(PCB_A2);
     let d = match in_range(c, fd) {
         Some(d) => d,
-        None => return E_BADF,
+        None => {
+            c.unlock();
+            return E_BADF;
+        }
     };
     if !d.reserved_for(Held::of(p, c)) {
+        c.unlock();
         return E_BADF;
     }
     debug_assert(c.get(PCB_RESV) > 0);
     c.set(PCB_RESV, c.get(PCB_RESV) - 1);
-    put(p, d, handle);
+    c.unlock();
+    put(p, d, handle); // ponytail: past the lock, so a release may free d first: D's, B5
     fd
 }
 
@@ -301,7 +309,9 @@ fn put(p: Proc, d: Desc, handle: Word) {
     d.set(s.pid() + 1, handle, 0);
     named(s.pid() + 1, handle);
     // A descriptor names it again: a notice not yet taken is stale.
+    s.lock();
     s.flag_off(PCB_CLOSED + handle);
+    s.unlock();
 }
 
 // The call server `s` held for thread `c` has ended (the reply, `s` ending):

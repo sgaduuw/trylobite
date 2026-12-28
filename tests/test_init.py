@@ -6,6 +6,7 @@ import re
 import pytest
 
 from tests.kernel import (
+    CHECKED,
     ROOT,
     _assemble,
     assemble_file,
@@ -402,7 +403,12 @@ def test_init_ends_the_programs_last_named_first():
 # are those of the two calls it makes between naps. Measured 2026-12-28 in the
 # vi test (#234, B4c-2b-1; detrytus 2828e87): at most 1,919,713 (checks, one
 # hart); svcterm's, where init waits, at least 2,597,772 (no checks).
-WAITED = 2_250_000
+# Measured 2026-12-28 with every write to a record asserting its lock in
+# checked builds (#234, B4c-3): the vi test at most 1,607,030, and 2,704,017
+# with checks; svcterm's at least 2,594,789, and 3,796,789 with checks; and
+# the vi test with init waiting out NAPS at least 3,077,402 and 4,697,924. A
+# bound for each build, between its two.
+WAITED = 3_250_000 if CHECKED else 2_250_000
 
 
 def test_init_kills_a_program_that_ignores_sigterm():

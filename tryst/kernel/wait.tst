@@ -25,7 +25,9 @@ use layout::PCB_A0;
 use layout::PCB_A1;
 use layout::PCB_A2;
 use layout::PCB_A3;
+use layout::PCB_CALLERS;
 use layout::PCB_CODE;
+use layout::PCB_GONE;
 use layout::PCB_HOW;
 use layout::PCB_PARENT;
 use layout::PCB_PINNED;
@@ -215,10 +217,17 @@ pub fn release(p: Proc) {
 // does. A process with no parent simply goes.
 fn bury(p: Proc) {
     let pid = p.pid();
+    p.lock();
+    // First: what reaches a live process tests the mark under this lock, so
+    // nothing new arrives while the walks below run (design 5.6).
+    p.set(PCB_GONE, 1);
+    p.clear_alarm(); // nobody to ring for now
     // How it ended, as thread::end recorded it.
     p.set(PCB_A0, p.get(PCB_HOW));
     p.set(PCB_A1, p.get(PCB_CODE));
+    p.unlock();
     ipc::ended(p);
+    debug_assert(p.get(PCB_CALLERS) == 0); // each call to it has failed
     names::ended(pid);
     desc::ended(p);
     spawn::loader_ended(p);

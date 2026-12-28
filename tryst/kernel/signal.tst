@@ -469,7 +469,15 @@ fn waits_for(t: Proc) -> bool {
 // stop came may reach here first, in sigmask or sigreturn, or start a thread
 // (inherit_mask).
 fn renote(t: Proc) {
+    t.lock(); // the note is t's lock's, as post sets it (design 3.3)
     t.set(PCB_SIGNOTE, if t.space().halted() || waits_for(t) { 1 } else { 0 });
+    t.unlock();
+}
+
+fn clear_note(t: Proc) {
+    t.lock();
+    t.set(PCB_SIGNOTE, 0);
+    t.unlock();
 }
 
 // Thread `t` is about to run and its PCB_SIGNOTE is set: take one signal it does
@@ -480,7 +488,7 @@ fn renote(t: Proc) {
 pub fn take(t: Proc) -> bool {
     let q = t.space();
     if q.get(PCB_ENDING) != 0 {
-        t.set(PCB_SIGNOTE, 0);
+        clear_note(t);
         return false;
     }
     if q.halted() {
@@ -489,7 +497,7 @@ pub fn take(t: Proc) -> bool {
     }
     let open = waiting(t);
     if open == 0 {
-        t.set(PCB_SIGNOTE, 0);
+        clear_note(t);
         return false;
     }
     let mut sig = 1;
