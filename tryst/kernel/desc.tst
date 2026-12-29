@@ -20,9 +20,14 @@
 // the handle word the reserving server plus 1 and the flags word the client
 // thread whose call it holds: the server word stays 0, so every test for an open
 // descriptor passes over it. Only Desc's functions know this.
+//
+// A process's descriptors are its D's (PCB_DLOCK, design 3.3): every write
+// holds it, and so does io between finding the server and calling it. The
+// counts of the descriptors naming each server's handles (PCB_REFS, PCB_NAMED)
+// change from every process under its own D only, so they are moved in one
+// step (word::add) and take no lock.
 
 use ipc;
-use ipc::client_of;
 use ipc::lock_client;
 use layout::DESC;
 use layout::E_BADF;
@@ -32,6 +37,7 @@ use layout::E_MFILE;
 use layout::E_NOPROC;
 use layout::FD_NOINHERIT;
 use layout::IO_FIRST;
+use layout::LOCK_D;
 use layout::NDESC;
 use layout::NHANDLE;
 use layout::PCB_A0;
@@ -42,12 +48,68 @@ use layout::PCB_A4;
 use layout::PCB_A5;
 use layout::PCB_CLOSED;
 use layout::PCB_DESCS;
+use layout::PCB_DLOCK;
+use layout::PCB_GONE;
 use layout::PCB_NAMED;
 use layout::PCB_REFS;
 use layout::PCB_RESV;
+use layout::PCB_SIZE;
+use layout::ST_EXITED;
+use lock;
 use proc::Proc;
+use proc::is_pid;
+use word::add;
 use word::load;
 use word::store;
+
+// D[s]: the lock on process `s`'s descriptors, `s` a process, not a thread.
+// A hart holds one at a time: forget takes and gives each in turn.
+pub fn lock(s: Proc) {
+    lock::take(s.addr() + PCB_DLOCK, LOCK_D);
+}
+
+pub fn unlock(s: Proc) {
+    lock::give(s.addr() + PCB_DLOCK, LOCK_D);
+}
+
+fn held(s: Proc) -> bool {
+    lock::held(s.addr() + PCB_DLOCK)
+}
+
+// Take the D of the process whose descriptors thread or process `c` has; that
+// process. `c`'s PCB_SPACE is read before its lock is held, so it is read again
+// under it: a record that changed hands in between is taken again.
+fn lock_of(c: Proc) -> Proc {
+    loop {
+        let s = c.space();
+        lock(s);
+        if c.space() == s {
+            return s;
+        }
+        unlock(s);
+    }
+}
+
+// Before a reply, a pass or a server's end frees what the server reserved for
+// thread `pid`'s call (release): take D of its process first, as D comes before
+// P, if `pid` is a number and its PCB_RESV, read before P, says there is
+// anything. Only the thread holding the call reserves for it, and that thread,
+// or its server's end, when no thread of it runs, is what frees, so the count
+// cannot rise from 0 between. The process taken, by number, or -1 for none (an
+// Option goes through memory, and reply is hot).
+pub fn lock_reserved(pid: Word) -> Word {
+    if !is_pid(pid) || Proc::of(pid).get(PCB_RESV) == 0 {
+        return -1;
+    }
+    lock_of(Proc::of(pid)).pid()
+}
+
+// The D lock_reserved took, if any.
+pub fn unlock_reserved(s: Word) {
+    if s >= 0 {
+        unlock(Proc::of(s));
+    }
+}
 
 // A descriptor, by address.
 #[derive(Copy, Clone, Eq)]
@@ -81,13 +143,28 @@ impl Desc {
         load(self.at + 6)
     }
 
+    // The record it is in. Only checked builds ask, so a division is cheap
+    // enough.
+    fn record(self) -> Proc {
+        Proc::of((self.at - Proc::of(0).addr()) / PCB_SIZE)
+    }
+
+    // Every write holds its process's D, but inherit's into a record nothing
+    // can reach yet, a free slot's.
+    fn may_write(self) -> bool {
+        let r = self.record();
+        held(r) || r.state() == ST_EXITED
+    }
+
     fn set(self, server: Word, handle: Word, flags: Word) {
+        debug_assert(self.may_write());
         store(self.at, server);
         store(self.at + 3, handle);
         store(self.at + 6, flags);
     }
 
     fn set_flags(self, flags: Word) {
+        debug_assert(self.may_write());
         store(self.at + 6, flags);
     }
 
@@ -133,8 +210,9 @@ impl Held {
 }
 
 // Process `p`'s descriptor `fd`, any word, if it is in range, naming something
-// or not; None is E_BADF.
+// or not; None is E_BADF. What is read of it then is the D's, held.
 fn in_range(p: Proc, fd: Word) -> Option[Desc] {
+    debug_assert(held(p.space()));
     if fd >= 0 && fd < NDESC { Some(Desc::of(p, fd)) } else { None }
 }
 
@@ -160,8 +238,13 @@ pub fn iocall(p: Proc) -> bool {
 // descriptor in the caller's a1 with the IO_ operation, the handle, and the two
 // arguments. The call goes on as ipc::call, from the rewritten saved registers,
 // so the caller sees what a call leaves. Whether it blocks.
+// The call is made under the caller's D, so a close in another of its threads
+// cannot come between: its server would get a call on a handle it was told had
+// gone, which it may have given out again.
 pub fn io(p: Proc, op: Word, x: Word, y: Word) -> bool {
-    match opened(p, p.get(PCB_A1)) {
+    let s = p.space();
+    lock(s);
+    let blocks = match opened(p, p.get(PCB_A1)) {
         Some(d) => {
             p.set(PCB_A5, y);
             p.set(PCB_A4, x);
@@ -174,11 +257,21 @@ pub fn io(p: Proc, op: Word, x: Word, y: Word) -> bool {
             p.set(PCB_A0, E_BADF);
             false
         }
-    }
+    };
+    unlock(s);
+    blocks
 }
 
 // close(fd)
 pub fn close(p: Proc) -> Word {
+    let s = p.space();
+    lock(s);
+    let r = closes(p);
+    unlock(s);
+    r
+}
+
+fn closes(p: Proc) -> Word {
     let d = match opened(p, p.get(PCB_A1)) {
         Some(d) => d,
         None => return E_BADF,
@@ -194,6 +287,14 @@ pub fn close(p: Proc) -> Word {
 // flags; what to held is closed. A reserved `to` is E_BUSY, and stays as it is:
 // it is the server's to fill.
 pub fn dup2(p: Proc) -> Word {
+    let s = p.space();
+    lock(s);
+    let r = dups(p);
+    unlock(s);
+    r
+}
+
+fn dups(p: Proc) -> Word {
     let old = match opened(p, p.get(PCB_A1)) {
         Some(d) => d,
         None => return E_BADF,
@@ -227,10 +328,25 @@ pub fn give(p: Proc) -> Word {
     if !is_handle(handle) {
         return E_INVAL;
     }
-    let c = match client_of(p, p.get(PCB_A1)) {
+    let pid = p.get(PCB_A1);
+    if !is_pid(pid) {
+        return E_NOPROC;
+    }
+    let s = lock_of(Proc::of(pid));
+    let r = if is_gone(s) { E_NOPROC } else { gives(p, pid, handle) };
+    unlock(s);
+    r
+}
+
+fn gives(p: Proc, pid: Word, handle: Word) -> Word {
+    // Tested under its lock, as reserve's and fill's are: a client leaves p's
+    // hold only under it. Given before put, which takes the server's P, maybe
+    // below c's; the descriptors stay the D's.
+    let c = match lock_client(p, pid) {
         Some(c) => c,
         None => return E_NOPROC,
     };
+    c.unlock();
     let fd = free(c);
     if fd >= 0 {
         put(p, Desc::of(c, fd), handle);
@@ -238,11 +354,33 @@ pub fn give(p: Proc) -> Word {
     fd
 }
 
+// Process `s`'s burial has begun (wait.tst, bury), tested under its D. Under K
+// no client is in one, as a burial follows the end of every thread; but the
+// client test is a moment's, and once K goes a client's process may be buried
+// after it. A descriptor put then, after desc::ended cleared the table, would
+// keep its count forever and go to the record's next tenant. bury marks the
+// process gone before desc::ended takes this D, so a D held here either sees
+// the mark or comes before that walk, which clears what was put.
+fn is_gone(s: Proc) -> bool {
+    s.get(PCB_GONE) != 0
+}
+
 // reserve(pid): reserve process pid's lowest free descriptor for the caller,
 // which holds pid's call, to fill before it answers.
 pub fn reserve(p: Proc) -> Word {
+    let pid = p.get(PCB_A1);
+    if !is_pid(pid) {
+        return E_NOPROC;
+    }
+    let s = lock_of(Proc::of(pid));
+    let r = reserves(p, pid);
+    unlock(s);
+    r
+}
+
+fn reserves(p: Proc, pid: Word) -> Word {
     // Held under the lock, as release counts it off under it (ipc.tst).
-    let c = match lock_client(p, p.get(PCB_A1)) {
+    let c = match lock_client(p, pid) {
         Some(c) => c,
         None => return E_NOPROC,
     };
@@ -264,7 +402,18 @@ pub fn fill(p: Proc) -> Word {
     if !is_handle(handle) {
         return E_INVAL;
     }
-    let c = match lock_client(p, p.get(PCB_A1)) {
+    let pid = p.get(PCB_A1);
+    if !is_pid(pid) {
+        return E_NOPROC;
+    }
+    let s = lock_of(Proc::of(pid));
+    let r = if is_gone(s) { E_NOPROC } else { fills(p, pid, handle) };
+    unlock(s);
+    r
+}
+
+fn fills(p: Proc, pid: Word, handle: Word) -> Word {
+    let c = match lock_client(p, pid) {
         Some(c) => c,
         None => return E_NOPROC,
     };
@@ -283,7 +432,7 @@ pub fn fill(p: Proc) -> Word {
     debug_assert(c.get(PCB_RESV) > 0);
     c.set(PCB_RESV, c.get(PCB_RESV) - 1);
     c.unlock();
-    put(p, d, handle); // ponytail: past the lock, so a release may free d first: D's, B5
+    put(p, d, handle); // past P[c], still under D: no release frees d first
     fd
 }
 
@@ -317,10 +466,12 @@ fn put(p: Proc, d: Desc, handle: Word) {
 // The call server `s` held for thread `c` has ended (the reply, `s` ending):
 // what `s` reserved for it and did not fill is free again. Most calls reserve
 // nothing, and PCB_RESV says so without a walk.
+// The caller took c's process's D first if there was any (lock_reserved).
 pub fn release(s: Proc, c: Proc) {
     if c.get(PCB_RESV) == 0 {
         return;
     }
+    debug_assert(held(c.space()));
     c.set(PCB_RESV, 0);
     let k = Held::of(s, c);
     let mut d = Desc::of(c, 0);
@@ -334,6 +485,14 @@ pub fn release(s: Proc, c: Proc) {
 
 // fdflags(fd, flags): FD_NOINHERIT, or 0 for none.
 pub fn fdflags(p: Proc) -> Word {
+    let s = p.space();
+    lock(s);
+    let r = sets_flags(p);
+    unlock(s);
+    r
+}
+
+fn sets_flags(p: Proc) -> Word {
     let d = match opened(p, p.get(PCB_A1)) {
         Some(d) => d,
         None => return E_BADF,
@@ -353,14 +512,14 @@ fn named(server: Word, handle: Word) {
 }
 
 // Add `by` to the descriptors naming `handle` of server `server` - 1; how many
-// are left.
+// are left. Each add is one step, as two processes' Ds can move one count at
+// once; the old value tells unref whether its was the last.
 fn count(server: Word, handle: Word, by: Word) -> Word {
     debug_assert(is_handle(handle));
     let s = Proc::of(server - 1);
-    let n = s.get(PCB_REFS + 3 * handle) + by;
+    let n = add(s.addr() + PCB_REFS + 3 * handle, by) + by;
     debug_assert(n >= 0);
-    s.set(PCB_REFS + 3 * handle, n);
-    s.set(PCB_NAMED, s.get(PCB_NAMED) + by);
+    add(s.addr() + PCB_NAMED, by);
     n
 }
 
@@ -383,48 +542,60 @@ fn unref(p: Proc, server: Word, handle: Word) {
 // Process `p` has ended (wait.tst, bury). Its descriptors close, and those
 // reserved in it are free (its calls ended with it); and those naming it, which
 // no call can reach now, go: a later process with its number never sees calls
-// for handles it did not give. PCB_NAMED says how many those are, so the search
-// stops at the last: it must count every one, or some would stay.
+// for handles it did not give. The walk stops where PCB_NAMED, which forget
+// counts down, is 0, read again at each record: read once, it would miss a dup2
+// elsewhere that raised it meanwhile (design 5.6). At 0 none is left anywhere,
+// and none can come: a new one is a copy of one (a dup2 in its process, under
+// that D, which the walk waits for; inherit, under PROC as this is), or the
+// running server's own (give, fill), and `p` runs no more.
 pub fn ended(p: Proc) {
+    lock(p);
     let mut d = Desc::of(p, 0);
     for _ in 0..NDESC {
-        let server = d.server();
-        let handle = d.handle();
-        d.clear();
-        if server != 0 {
-            unref(p, server, handle);
+        if !d.is_free() {
+            // Most are: clearing one costs a checked build's assert.
+            let server = d.server();
+            let handle = d.handle();
+            d.clear();
+            if server != 0 {
+                unref(p, server, handle);
+            }
         }
         d = d.next();
     }
-    let mut left = p.get(PCB_NAMED);
+    unlock(p);
     let it = p.pid() + 1;
     let mut q = Proc::of(0);
     let end = Proc::end();
-    while left > 0 && q.addr() < end {
-        left -= forget(q, it);
+    while p.get(PCB_NAMED) > 0 && q.addr() < end {
+        forget(q, it);
         q = q.next();
     }
-    debug_assert(left == 0);
+    debug_assert(p.get(PCB_NAMED) == 0);
 }
 
-// Free each descriptor of record `q` that names server `it` - 1; how many. A
-// thread's record has none: its space's has them.
-fn forget(q: Proc, it: Word) -> Word {
-    let mut n = 0;
+// Free each descriptor of record `q` that names server `it` - 1, counting each
+// off. A thread's record has none: its space's has them.
+fn forget(q: Proc, it: Word) {
+    lock(q);
     let mut d = Desc { at: q.addr() + PCB_DESCS };
     for _ in 0..NDESC {
         if d.server() == it {
+            let handle = d.handle();
             d.clear();
-            n += 1;
+            count(it, handle, -1);
         }
         d = d.next();
     }
-    n
+    unlock(q);
 }
 
 // Give `child`, a record of all zeros, copies of the descriptors of process
-// `parent`: those without FD_NOINHERIT, each at its own number (spawn).
+// `parent`: those without FD_NOINHERIT, each at its own number (spawn). Under
+// the parent's D, as its other threads may change them; the child's need none,
+// as nothing reaches it yet (Desc::may_write).
 pub fn inherit(child: Proc, parent: Proc) {
+    lock(parent);
     let mut to = Desc { at: child.addr() + PCB_DESCS };
     let mut old = Desc::of(parent, 0);
     for _ in 0..NDESC {
@@ -435,4 +606,5 @@ pub fn inherit(child: Proc, parent: Proc) {
         old = old.next();
         to = to.next();
     }
+    unlock(parent);
 }

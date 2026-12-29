@@ -437,19 +437,24 @@ tests liveness under the `P` it already takes, so nothing
 new arrives; then `ipc::ended`, `names::ended` and `desc::ended` walk
 the table taking each record's lock in turn.
 
-`desc::ended` walks **every** process, not until its count of names
-reaches 0 as today (`desc.tst`, the `left` count read once). TRACED
-by the review: with `dup2` and `close` in other processes changing
-`PCB_NAMED` by `amoadd` under their own `D` only, a `dup2` in an
-early process raises the count after it was read, the walk stops
-early, and a later process keeps a descriptor naming the slot, which
-a new tenant would then receive calls on. Walked whole, each process
-is cleared under its own `D`, and after that it can gain a descriptor
-naming the dead server only by copying one: `dup2` needs one in the
-same process (gone), `inherit` runs under `PROC` (serialised with
-`bury`), and `give` and `fill` test the gone mark. The debug check
-becomes `PCB_NAMED == 0` after the walk. Cost: 243 records on a cold
-path.
+`desc::ended` must not stop at a count of names read once, as it did
+(`desc.tst`, the `left` count). TRACED by the review: with `dup2` and
+`close` in other processes changing `PCB_NAMED` by `amoadd` under
+their own `D` only, a `dup2` in an early process raises the count
+after it was read, the walk stops early, and a later process keeps a
+descriptor naming the slot, which a new tenant would then receive
+calls on. This design first had the walk take every record; B5b
+measured that too dear (MEASURED: a server's end that once ran in
+under 200,000 steps took 496,332, and a test that fills the table
+with processes failed), and has the walk re-read
+`PCB_NAMED` at each record instead, which `forget` counts down, and
+stop at 0. At 0 no descriptor names the server, and none can come: a
+new one is a copy of one (`dup2` in its process, under that `D`,
+which the walk's `forget` waits for, the copied one counted all the
+while), `inherit` runs under `PROC` (serialised with `bury`), and
+`give` and `fill` name the running server and test the client's gone
+mark (REASONED). Each record is cleared under its own `D`; the debug
+check is `PCB_NAMED == 0` after the walk.
 
 ### 5.7 Page tables and the kernel's table (3.4.9)
 
@@ -531,7 +536,7 @@ REASONED. Hot paths first.
 | `reply(p, c)` | `D[c's process]` if `c` has reservations, `P[p]`, `P[c]`, `SCHED` |
 | `pass(p, c, to)` | `D[c's process]` if reservations, `P` of the three lowest first, `SCHED` if `to` was receiving |
 | copies | `P[p]`, `P[c]`, `PAGES` if a stack grows (either or both); none during the bytes; `P[c]` to unpin |
-| `give`, `reserve`, `fill` | `D[c's process]`, then `P[p]`, `P[c]` and, when the server `p` is a thread, `P[p's process]` (`put` clears `PCB_CLOSED` there, `desc.tst`), lowest first |
+| `give`, `reserve`, `fill` | `D[c's process]`, then `P[c]` to test the hold, given before `put` takes `P[p's process]` (it clears `PCB_CLOSED` there, `desc.tst`): one `P` at a time (B5b) |
 | `close`, `dup2`, `fdflags` | `D[own]`; `unref` then takes `P[server]` for the closed notice |
 | futex wait | `F[own]`, `P[p]`; a page that must grow first gives both, grows under `PAGES`, and starts again in order (Q-G) |
 | futex wake | `F[own]`, each waiter's `P` in turn, `SCHED` |
@@ -649,7 +654,18 @@ speedup is expected from these PRs; their cost is measured (section 9).
   `arm`, `interrupts`, `devices::ended` and `random`, which moved into
   devices.tst with the pool; idle calls `interrupts` after its `SCHED` hold.
   `drives` reads its caller's own entry without `DEV`, and `stuck` reads
-  `irq_armed` so (5.4). B5b `D[x]` and the counts, B5c `F[x]`.
+  `irq_armed` so (5.4). B5b (2026-12-29): `D[x]`, `PCB_DLOCK`, the
+  word before `PCB_LOCK`, which `claim` leaves with it; `close`,
+  `dup2`, `fdflags` and `io` (across its call) under the caller's,
+  `give`, `reserve` and `fill` under the client's, through
+  `lock_of`, which reads `PCB_SPACE` again under the lock; `fill`'s
+  `put` inside it. `give` tests its client under `P[c]` as the
+  other two do, and gives it before `put`. `reply`, `pass` and
+  `ipc::ended` peek `PCB_RESV` and take the client's `D` first when it
+  is not 0 (`lock_reserved`). The counts by `amoadd`
+  (`word::add`). `desc::ended`'s walk as 5.6 now says. Checked builds
+  assert `D` at every read and write of a table but `inherit`'s writes
+  into the new child. B5c `F[x]`.
 - **B6. The cold paths:** `PROC` at spawn, ending, signals, wait, jobs,
   creds, shutdown.
 

@@ -194,7 +194,9 @@
         .equ  LOCK_NAMES, 81              # 9^2: the server names (names.tst)
         .equ  LOCK_DEV, 729               # 9^3: drivers, armed sources and
                                           # the entropy pool (devices.tst)
-                                          # 9^4 and 9^5 are D's and F's (B5)
+        .equ  LOCK_D, 6561                # 9^4: a process's descriptors
+                                          # (desc.tst); one at a time
+                                          # 9^5 is F's (B5c)
         .equ  LOCK_P, 531441              # 9^6: a process record's (ptake); a
                                           # hart holds up to four, in rising
                                           # address order
@@ -1692,10 +1694,14 @@
                                           # (proc.tst, Proc::mark_calling),
                                           # from the first tryte of the word
                                           # after PCB_GONE's
-        .equ  PCB_LOCK,   PCB_CALLING + NPROC + 1 # P[x], its lock (kernel/lock.s,
+        .equ  PCB_DLOCK,  PCB_CALLING + NPROC + 1 # D[x], its descriptors'
+                                          # lock (desc.tst), in a process's
+                                          # record; with PCB_LOCK the two
+                                          # words claim leaves (spawn.tst)
+        .equ  PCB_LOCK,   PCB_DLOCK + 3   # P[x], its lock (kernel/lock.s,
                                           # ptake): the hart that holds it, as
                                           # every lock word; the record's last
-                                          # word, which claim leaves (spawn.tst)
+                                          # word
         .equ  PCB_SIZE,   PCB_LOCK + 3
         .assert (PCB_RUID - CR_RUID == PCB_EGID - CR_EGID) * (PCB_RUID - CR_RUID == PCB_GROUPS - CR_GROUPS), "getcred copies the record's ids in CR_ order"
         .assert PCB_SIZE % 3 == 0, "PCB_SIZE is not whole words"
