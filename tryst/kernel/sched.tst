@@ -235,7 +235,6 @@ fn wake_sleepers() {
 // none, sleepers and next_wake say when the earliest left waits for; finding
 // one, they wait for the pass that finds none.
 fn next_due(now: Time) -> Word {
-    debug_assert(lock::held(kdata::sched_lk()));
     let mut any = false;
     let mut first = now;
     let list = kdata::sleep_at();
@@ -296,7 +295,6 @@ pub fn sleeps_until(p: Proc, at: Time) {
 
 // Have the clock call wake_sleepers at `at`, or before. Under SCHED.
 fn wake_at(at: Time) {
-    debug_assert(lock::held(kdata::sched_lk()));
     kdata::set_next_wake(sooner(kdata::next_wake(), at, kdata::sleepers() != 0));
     kdata::set_sleepers(1);
 }

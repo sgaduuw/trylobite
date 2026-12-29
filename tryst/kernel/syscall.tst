@@ -99,6 +99,8 @@ use layout::WAIT_EXITED;
 use lock;
 use names;
 use proc::Proc;
+use proc::lock_proc;
+use proc::unlock_proc;
 use procinfo;
 use signal;
 use space;
@@ -271,8 +273,12 @@ fn monotonic(p: Proc) -> Word {
 // the servers and the programs /etc/init names, not what the shell runs.
 fn step_clock(p: Proc) -> Word {
     let (s, us) = (p.get(PCB_A1), p.get(PCB_A2));
-    // Init is process 0; a thread asks as its process does.
-    if p.space().get(PCB_PARENT) != 0 {
+    // Init is process 0; a thread asks as its process does. Under PROC, as
+    // leave makes init's children NO_PARENT's when it dies (design 6).
+    lock_proc();
+    let ours = p.space().get(PCB_PARENT) == 0;
+    unlock_proc();
+    if !ours {
         return E_PERM;
     }
     if us <= -MICROS || us >= MICROS || (s < 0 && us > 0) || (s > 0 && us < 0) {

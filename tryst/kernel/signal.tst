@@ -190,7 +190,8 @@ fn forget(q: Proc, gone: Word) {
 // Send signal `sig` (1 to NSIG - 1) to process `q`: 0 if it ends,
 // KILL_STOPPED if it stops, KILL_CAUGHT if it goes on (caught, ignored, or
 // blocked by every thread for now). It takes PROC: post_held is for a caller
-// holding it (bury, jobs, the shutdown, given_up), as a second take would panic.
+// holding it (bury, jobs, kill, the shutdown, given_up), as a second take would
+// panic.
 pub fn post(q: Proc, sig: Word) -> Word {
     lock_proc();
     let r = post_held(q, sig);

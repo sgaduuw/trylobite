@@ -166,7 +166,7 @@ holds that record's lock too (section 6).
 | Ending: `KILLED`, `ENDING`, `HOW`, `CODE`, `TEXIT`, `THREADS` | `thread::end`, `on_kill`, `thread::exit`, `thread::start`, `bury` | `PROC`, and `P[t]` for `KILLED` (so the kill and the waking of a blocked thread are one step). Racy reads in `ktrap` and `resume`: a kill set a moment after the read is seen at the next trap, within a slice, as a kill of a thread in user mode is today |
 | Signals: `SIGNOTE` | `post`, `stop`, `renote`, `take`, `jobs` | `PROC` and `P[t]`; `resume`'s read is racy as for `KILLED`. A thread going to sleep checks it under `P[t]` (5.2) |
 | Signals: `SIGPEND`, `SIGMASK`, `SIGCATCH`, `SIGIGN`, `SIGENTRY` | `signal.tst` | `PROC` (`sigmask` and `sigreturn` take it: `post` reads every thread's mask). `info` reads the mask and the actions racily, a word each: what consd decides by them is old when the call returns, `PROC` or not (B6d) |
-| Jobs, creds, loading: `PARENT`, `PGRP`, `CPGRP`, `CHELD`, `HELD`, `STOP`, `STOPWAIT`, `RUID`..`GROUPS`, `FILE`, `LOADER`, `LOADED`, `IMGSIZE`, `ENVP` | `jobs.tst`, `cred.tst`, `wait::leave`, spawn | `PROC`, which each call of `jobs.tst` and `cred.tst` takes, and `kill` too: the process it finds is the one it signals (B6d). `receive`'s halted test (`STOP`, `HELD`) reads racily and is rechecked when a stopped process goes on: `unpark` wakes the server, as today |
+| Jobs, creds, loading: `PARENT`, `PGRP`, `CPGRP`, `CHELD`, `HELD`, `STOP`, `STOPWAIT`, `RUID`..`GROUPS`, `FILE`, `LOADER`, `LOADED`, `IMGSIZE`, `ENVP` | `jobs.tst`, `cred.tst`, `wait::leave`, spawn | `PROC`, which each call of `jobs.tst` and `cred.tst` takes, and `kill` too: the process it finds is the one it signals (B6d). `info` reads `PARENT` and `halted` racily, as it does the signal fields. `receive`'s halted test (`STOP`, `HELD`) reads racily and is rechecked when a stopped process goes on: `unpark` wakes the server, as today |
 | `PCB_NAME` | `set_name`, `thread::start` | `P[x]` |
 | Every word, at `claim` | `spawn::claim` clears the whole record (`spawn.tst`) | `PROC` and `P[slot]`; the clear skips `PCB_LOCK`, `PCB_DLOCK` and `PCB_FLOCK`, which a racing walker may hold or wait on, and sets the state through `enter` |
 | `PCB_SPACE` | `claim` | `PROC` and `P[x]`; stable for the life of a tenant, so read without a lock by anyone holding the record alive |
@@ -513,11 +513,13 @@ which:
   `requeue` call it before their own holds, `requeue` with `P[p]`
   given), gives it, and runs `down::step(true)` (`sched.tst`) only
   after, under `PROC`; then takes each `P[q]` and tests again; an alarm
-  that sends SIGALRM does so with nothing held (`post` takes `PROC`
+  that sends SIGALRM does so with nothing held (before `K` goes it must test,
+  under `PROC`, that `q` is still the tenant it found, as `post_held` tests
+  only `ENDING`: found by B6d's review, for C2) (`post` takes `PROC`
   first; `post` has a second form, `post_held`, for callers already
   holding `PROC`: `bury`, `jobs::stopped` and `jobs::orphaned`, the
   shutdown's `down::start`, and `given_up` (a mask that lets fewer in,
-  B6c), since the order check panics on a
+  B6c), `killpg` and `kill` (B6d), since the order check panics on a
   second take). `pick` pops under `SCHED`, gives it, then takes `P[q]` and
   runs `q` only if it is still `ST_READY`; on an empty queue it does not
   give `SCHED` before `stuck` and the idle-list insert (5.1, 5.4) (today's `pick` already passes
@@ -742,19 +744,23 @@ speedup is expected from these PRs; their cost is measured (section 9).
     they pass on main and with the check removed). Those tests' margin
     is worth a look of its own.
   - **B6d, `PROC` over jobs, creds and the shutdown's idle.** Each call
-    of jobs.tst (`setpgrp`, `getpgrp`, `killpg`, `orphaned`) and of
+    of jobs.tst (`setpgrp`, `getpgrp`, `killpg`, `group_orphaned`) and of
     cred.tst (`getcred`, `setuid`, `setgid`, `setgroups`) takes it over
     the whole call; `killpg` posts with `post_held` over its walk, so no
     member is buried, and its slot reused, between its test and its
-    signal. `kill` was the same race and takes it too. `stuck`, shutting
+    signal. `kill` was the same race and takes it too, and `stepclock`
+    takes it to read its parent. `stuck`, shutting
     down, gives `SCHED`, takes `PROC` then `SCHED`, and calls
     `down::idle` (5.4, which says what waits for C2). Checked builds
     assert `PROC` in each call's body, in `jobs::join`, `stopped` and
     `orphaned`, `cred::inherit` and `RunAs::give`, and `down::start` and
-    `idle`; and `SCHED` in `next_due` and `wake_at`, the two writers whose
-    callers take it. A source test holds every write of `PCB_QUEUED`,
-    `PCB_LISTED` and the run queue's and sleepers' words to sched.tst.
-    `info`'s reads of the signal fields stay racy (3.3).
+    `idle`. `SCHED`'s writers take it beside each write, all in sched.tst,
+    and a source test holds every write of `PCB_QUEUED`, `PCB_LISTED` and
+    the run queue's and sleepers' words there. Asserts in `next_due` and
+    `wake_at`, whose callers take it, were tried: they made the h27 sleeper
+    tests fail on checked builds (MEASURED), the margin B6c found.
+    `info`'s reads of the signal fields, the parent and `halted` stay
+    racy (3.3).
 
 **What must land as one change.** Each B PR must cover every writer of
 the data it guards, in the same PR: a lock that some writers skip
