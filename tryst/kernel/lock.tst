@@ -30,7 +30,7 @@ pub fn held(lock: Word) -> bool {
 }
 
 // Wait as many steps as the word at `at` says, 0 but in tests: a window
-// another hart may act in (kdata::copy_hold, call_hold).
+// another hart may act in (kdata::copy_hold and the other holds).
 pub fn hold(at: Word) {
     // SAFETY: kernel/lock.s's: it reads the word only.
     unsafe { khold(at) }

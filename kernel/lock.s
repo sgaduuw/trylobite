@@ -397,7 +397,8 @@ krelock:
         ret
 
 # khold(at): wait as many steps as the word at a0 says, 0 but in tests, so
-# that another hart may act in a window (ipc.tst: copy_hold, call_hold).
+# that another hart may act in a window (copy_hold, call_hold, take_hold,
+# intr_hold, info_hold: kernel/data.s).
 khold:
         lw    t0, 0(a0)
 1:      blez  t0, 2f

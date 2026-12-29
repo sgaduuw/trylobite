@@ -252,6 +252,7 @@ pub fn receive(p: Proc) -> bool {
         // given waits for the next receive, as one coming just after the take
         // would.
         let c = Proc::of(n);
+        lock::hold(kdata::take_hold()); // a window, in tests: chosen, not yet locked
         if c.addr() > p.addr() {
             c.lock();
         } else if !c.try_lock() {
@@ -416,6 +417,7 @@ fn interrupted_caller(p: Proc) -> Word {
     while found == NONE && c.addr() < end {
         if c != p && c.get(PCB_INTR) != 0 && c.get(PCB_PEER) == me {
             took = true;
+            lock::hold(kdata::intr_hold()); // a window, in tests: read, not yet locked
             if c.addr() > p.addr() {
                 c.lock();
             } else if !c.try_lock() {

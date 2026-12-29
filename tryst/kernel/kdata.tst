@@ -52,6 +52,21 @@ pub fn call_hold() -> Word {
     unsafe { builtin::addr(globals::call_hold) as Word }
 }
 
+pub fn take_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::take_hold) as Word }
+}
+
+pub fn intr_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::intr_hold) as Word }
+}
+
+pub fn info_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::info_hold) as Word }
+}
+
 // Whether system call `n` runs without K (free_calls, kernel/data.s, by
 // its number less SYS_IOCALL, as syscall.s's kfree_call reads it).
 pub fn frees_k(n: Word) -> bool {

@@ -2,6 +2,7 @@
 // for the clock (sleep, alarm). The kernel keeps a name and a count of
 // user-mode ticks in each record for this; the tools format.
 
+use kdata;
 use layout::ALARM_NOTICE;
 use layout::ALARM_SIGNAL;
 use layout::E_FAULT;
@@ -170,6 +171,9 @@ fn times(q: Proc, b: Span) {
 fn so_far(q: Proc, w: Word, now: Word) -> Word {
     let since = q.get(PCB_SINCE);
     let open = since != 0 && time_word(q.state()) == w;
+    if open {
+        lock::hold(kdata::info_hold()); // a window, in tests: the stretch read, not w
+    }
     q.get(w) + if open { now - since } else { 0 }
 }
 

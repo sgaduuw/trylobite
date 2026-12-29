@@ -3138,3 +3138,269 @@ def test_a_kill_racing_a_call_held_in_its_window(victim):
     assert back - sent > 300_000, result.console
     assert how == k["WAIT_KILLED"], result.console
     assert last == (1 + 2 if victim == "caller" else E_NOPROC), result.console
+
+
+# kernel/data.s: how long receive's window lasts, the caller chosen by the
+# walk and its lock not yet taken. lock::hold counts turns of a loop of three
+# steps, so the window is some three times as many steps.
+TAKE_HOLD = "take_hold: .word 0"
+TAKE_HELD = 200_000
+TAKE_AT = 300_000  # when init receives
+CONT_AT = TAKE_AT + 4 * TAKE_HELD  # when s1 goes on, past the window
+
+
+@pytest.mark.parametrize("harts", [2], indirect=True)
+def test_a_caller_stopped_after_receive_chose_it_is_not_taken():
+    # Two harts. s1 (slot 1, above init) has its call to init queued. Init
+    # receives, and its walk chooses s1, which is running then; init is held
+    # in take_hold's window, before it takes s1's lock. s2, spinning on the
+    # other hart, stops s1 there, and sets it going again well after. The
+    # walk read s1 without its lock, so receive must test it again once it
+    # holds it, and pass over it: the call of a stopped process waits whole
+    # for SIGCONT, and init takes it only then. Taken in the window, the call
+    # would be a stopped job's, init's receive ending with the hold. s2 exits
+    # with the clock as it stopped s1, or with what a kill returned if not
+    # what it should. s2 spins rather than waits, as a hart with nothing to
+    # run looks again only at its next tick; and init sets no alarm, whose
+    # tick would wait on init's lock, which init holds in the window.
+    stopper = f"""
+        .gp   USER_GP
+        li    s1, 1                        # whom to stop
+1:      csrr  t0, time
+        li    t1, {TAKE_AT + 20_000 * CHECKED_STEPS}
+        blt   t0, t1, 1b
+        csrr  s3, time
+        {signal("SIGSTOP", "s1").replace("FOR_SELF", "KILL_ANY")}
+        mv    a1, a0
+        li    t0, KILL_STOPPED
+        bne   a0, t0, 3f
+2:      csrr  t0, time
+        li    t1, {CONT_AT}
+        blt   t0, t1, 2b
+        {signal("SIGCONT", "s1").replace("FOR_SELF", "KILL_ANY")}
+        mv    a1, a0
+        li    t0, KILL_CAUGHT
+        bne   a0, t0, 3f
+        mv    a1, s3
+3:      {EXIT}
+"""
+    receive_at = f"""
+6:      csrr  a0, time
+        li    t0, {TAKE_AT}
+        blt   a0, t0, 6b"""
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        tell("s1", 0),
+        until_state("s1", "ST_CALL"),
+        receive_at,
+        TAKE_CALL,
+        "csrr  a0, time",
+        REPLY_42,
+        f"{wait_for('s1')}\n        mv a0, a1",
+        f"{wait_for('s2')}\n        mv a0, a1",
+    )
+    kernel = kernel_with("data.s", TAKE_HOLD, f"take_hold: .word {TAKE_HELD}")
+    image = build(init, QUEUED_CALLER, stopper, kernel=str(kernel))
+    result = run_image(image, harts=2, max_steps=8_000_000)
+    out = said(result)
+    assert len(out) == 10, result.console
+    before, got, after, stopped = out[4], out[5], out[6], out[9]
+    # The stop came inside the window: after the walk (a receive's entry and
+    # walk take some thousands of steps, not 15,000 per CHECKED_STEPS), and
+    # before the hold was out. receive lasted the hold at least either way.
+    assert TAKE_AT <= before < TAKE_AT + 1_000, out
+    assert before + 15_000 * CHECKED_STEPS < stopped < before + TAKE_HELD, out
+    assert after - before > TAKE_HELD, out
+    assert got == taken(1), result.console
+    # Taken once s1 went on, not as the hold ended: it was stopped.
+    assert after > CONT_AT, out
+    assert out == [1, 2, 0, L["ST_CALL"], before, taken(1), after, 0, 42, stopped]
+
+
+# kernel/data.s: how long procinfo's so_far holds, a stretch open in the
+# state it read and its time word not yet read (three steps a turn).
+INFO_HOLD = "info_hold: .word 0"
+INFO_HELD = 100_000
+LOOK_AT = 1_000_000  # when init first looks at s1
+TAKE_LATE = 50_000  # take_hold's turns, so that s2 takes inside the look
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_callers_time_in_calls_never_goes_back_as_its_call_is_taken():
+    # Three harts, one each. s1 calls s2 early and waits there, queued. Init
+    # looks at s1 twice with proc; s2 takes the call while the first look is
+    # held in so_far's window, between reading the stretch s1 is in (its
+    # call, since it called) and reading its PCB_TCALL. Proc::enter, as the
+    # take moves s1 to ST_REPLY, adds that stretch to PCB_TCALL and starts
+    # another: read across it without s1's lock, the stretch counts twice,
+    # and the second look, later, shows less time in calls than the first.
+    # Under s1's lock the take waits for the look. proc runs under K, and a
+    # hart's tick takes K, so s2 is in receive before the look and is held
+    # there (take_hold) until it is under way: spinning in user mode, it
+    # would stop at its tick until the look was done. s2 exits with the clock
+    # as it began to receive, and holds the call until both looks are done.
+    server = f"""
+        .gp   USER_GP
+1:      csrr  t0, time
+        li    t1, {LOOK_AT}
+        blt   t0, t1, 1b
+        csrr  s6, time
+        {TAKE_CALL}
+2:      csrr  t0, time
+        li    t1, {LOOK_AT + 12 * INFO_HELD}
+        blt   t0, t1, 2b
+        {REPLY_42}
+        mv    a1, s6
+        {EXIT}
+"""
+    look = "li a0, SYS_PROC\n        mv a1, s1\n        la a2, pinfo\n        sys"
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        tell("s1", 2),
+        f"""
+6:      csrr  a0, time
+        li    t0, {LOOK_AT}
+        blt   a0, t0, 6b""",
+        f"{look}\n        lw a0, pinfo + PI_STATE",
+        "lw    a0, pinfo + PI_CALL",
+        "csrr  a0, time",
+        f"{look}\n        lw a0, pinfo + PI_STATE",
+        "lw    a0, pinfo + PI_CALL",
+        f"{wait_for('s1')}\n        mv a0, a1",
+        f"{wait_for('s2')}\n        mv a0, a1",
+    )
+    kernel = kernel_with("data.s", INFO_HOLD, f"info_hold: .word {INFO_HELD}")
+    data = kernel.parent / "data.s"
+    text = data.read_text()
+    assert text.count(TAKE_HOLD) == 1, "kernel/data.s has changed"
+    data.write_text(text.replace(TAKE_HOLD, f"take_hold: .word {TAKE_LATE}"))
+    image = build(init, QUEUED_CALLER, server, kernel=str(kernel))
+    result = run_image(image, harts=3, max_steps=8_000_000)
+    out = said(result)
+    assert len(out) == 11, result.console
+    before, state1, call1, after, state2, call2 = out[3:9]
+    took = out[10] + 3 * TAKE_LATE  # when s2's hold was out, at the soonest
+    # s2 was out of its hold inside the first look's window: after the look
+    # reached so_far (some thousands of steps, not 15,000 per CHECKED_STEPS),
+    # and well before the look's hold was out, as a walk takes some thousands
+    # of steps; and the looks saw s1 in its call, then in the call s2 held.
+    assert TAKE_LATE < INFO_HELD, "s2's hold must end inside the look's"
+    assert before + 15_000 * CHECKED_STEPS < took, out
+    assert took + 30_000 * CHECKED_STEPS < before + 3 * INFO_HELD, out
+    assert after - before > 3 * INFO_HELD, out
+    assert (state1, state2) == (L["ST_CALL"], L["ST_REPLY"]), out
+    assert out[:3] == [1, 2, 0] and out[9] == 42, out
+    assert call2 >= call1, out
+
+
+# kernel/data.s: how long interrupted_caller holds, a caller's mark read as
+# this server's and not yet tested under its lock (three steps a turn).
+INTR_HOLD = "intr_hold: .word 0"
+INTR_HELD = 300_000
+INTR_AT = 300_000  # when s1 first calls
+
+
+def until(at: int, label: int = 7) -> str:
+    """Spin until the clock reaches `at`."""
+    return f"""
+{label}:      csrr  t0, time
+        li    t1, {at}
+        blt   t0, t1, {label}b"""
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_servers_stale_mark_never_erases_the_next_servers_notice():
+    # Three harts, one each. s1 calls s2, which takes the call; init sends
+    # s1 a caught SIGUSR1, which marks the call held (PCB_INTR, mark_held)
+    # for s2. s2 replies without receiving, so the mark is left, and then
+    # receives: its walk reads s1's mark as its own, and is held there
+    # (intr_hold). Meanwhile s1 calls init, init takes the call, and a second
+    # SIGUSR1 marks it held for init, the same word. The walk read s1 without
+    # its lock, so it must test the mark again under it and leave it, as s1
+    # calls init now: erased, init's receive would give no NOTE_INTR for the
+    # call it holds, only its alarm. s1 exits with init's reply * 10 + its
+    # handler's runs; s2 prints the clock as it began to receive.
+    t0 = INTR_AT + 60_000 * CHECKED_STEPS  # the first SIGUSR1
+    t1 = INTR_AT + 100_000 * CHECKED_STEPS  # s2 replies
+    t2 = t1 + 50_000 * CHECKED_STEPS  # s1 calls init
+    t3 = t2 + 30_000 * CHECKED_STEPS  # init takes it
+    t4 = t3 + 30_000 * CHECKED_STEPS  # the second SIGUSR1
+    t5 = t1 + 4 * INTR_HELD  # init receives, past the window
+    caller = f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGUSR1
+        li    a2, SIG_CATCH
+        la    a3, c_h
+        sys
+        {until(INTR_AT)}
+        li    a0, SYS_CALL
+        li    a1, 2
+        li    a2, 1
+        sys
+        {until(t2)}
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 2
+        li    a3, 0
+        li    a4, 0
+        li    a5, 0
+        sys
+        li    t0, 10
+        mul   a1, a0, t0
+        lw    t0, c_hits
+        add   a1, a1, t0
+        {EXIT}
+c_h:    lw    t0, c_hits
+        addi  t0, t0, 1
+        sw    t0, c_hits
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+c_hits: .word 0
+"""
+    server = f"""
+        .gp   USER_GP
+        {until(INTR_AT + 20_000 * CHECKED_STEPS)}
+        {TAKE_CALL}
+        {until(t1)}
+        li    a0, SYS_REPLY
+        mv    a1, s4
+        li    a2, 7
+        sys
+        csrr  a0, time
+        call  sputn
+8:      li    a0, SYS_RECEIVE
+        sys
+        j     8b
+{PUTN.replace("putn", "sputn").replace("digits", "sdigits")}
+"""
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        until(t0) + "\n        " + signal("SIGUSR1", "s1"),
+        until(t3) + TAKE_CALL,
+        until(t4) + "\n        " + signal("SIGUSR1", "s1"),
+        until(t5) + ALARMED_RECEIVE,
+        REPLY_42,
+        f"{wait_for('s1')}\n        mv a0, a1",
+        signal("SIGKILL", "s2"),
+        wait_for("s2"),
+    )
+    kernel = kernel_with("data.s", INTR_HOLD, f"intr_hold: .word {INTR_HELD}")
+    image = build(init, caller, server, kernel=str(kernel))
+    result = run_image(image, harts=3, max_steps=8_000_000)
+    out = said(result)
+    assert len(out) == 11, result.console
+    walked = out[3]
+    # s2's walk read s1's mark before s1 called init (a receive reaches it in
+    # some thousands of steps, not 15,000 per CHECKED_STEPS), and was still
+    # held when the second mark was made.
+    assert t1 <= walked and walked + 15_000 * CHECKED_STEPS < t2, out
+    assert t4 + 30_000 * CHECKED_STEPS < walked + 3 * INTR_HELD, out
+    caught = L["KILL_CAUGHT"]
+    assert out[:3] == [1, 2, caught] and out[4:6] == [1 * 10_000 + 2000, caught], out
+    assert out[6] == L["FROM_KERNEL"] * 1000 + L["NOTE_INTR"], result.console
+    assert out[7:9] == [0, 42 * 10 + 2], out
