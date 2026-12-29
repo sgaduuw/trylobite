@@ -3070,3 +3070,71 @@ def test_ping_pong_runs_to_its_count_with_no_wake_up_lost():
     result = run(ping_pong(2), ADDER, PING, max_steps=60_000_000)
     each = sum(k + 1 for k in range(1, PINGS + 1))
     assert result.code_of(0) == 4 * each, result.console[-300:]
+
+
+@pytest.mark.parametrize("harts", [2], indirect=True)
+@pytest.mark.parametrize("victim", ["caller", "server"])
+def test_a_kill_racing_a_call_held_in_its_window(victim):
+    # The caller (process 2) calls ADDER (process 1) on one hart and is held
+    # in start_call's window (call_hold), holding both their locks, its call
+    # half made. Init, on the other hart, kills one of them meanwhile: the
+    # kill waits for the lock the call holds, and lands after it, so the
+    # caller is either killed with its call queued, never to be received
+    # (init then calls ADDER itself, which answers), or the server is buried
+    # with the call queued, which fails it once (E_NOPROC). Init prints the
+    # clock either side of the kill, how the victim ended, and then the
+    # caller's result or the code of its own call.
+    target = "s2" if victim == "caller" else "s1"
+    after = (
+        f"""{call("s1", 1, 2, 3, 4)}
+        mv    a0, a1                   # w1 + w2
+        call  putn"""
+        if victim == "caller"
+        else f"""{wait_for("s2")}
+        mv    a0, a1                   # the caller's exit code
+        call  putn"""
+    )
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+1:      csrr  t0, time
+        li    t1, 302000
+        blt   t0, t1, 1b
+        csrr  s3, time
+        li    a0, SYS_KILL
+        mv    a1, {target}
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys
+        csrr  s4, time
+        mv    a0, s3
+        call  putn
+        mv    a0, s4
+        call  putn
+        {wait_for(target)}
+        call  putn                     # a0: how it ended
+        {after}
+        li    a1, 0
+        {EXIT}
+{PUTN}
+"""
+    caller = f"""
+        .gp   USER_GP
+1:      csrr  t0, time
+        li    t1, 300000
+        blt   t0, t1, 1b
+        li    s1, 1
+        {call("s1", 1, 2, 3, 4)}
+        {exit_with("a0")}
+"""
+    kernel = kernel_with("data.s", CALL_HOLD, "call_hold: .word 200000")
+    image = build(init, ADDER, caller, kernel=str(kernel))
+    result = run_image(image, harts=2, max_steps=8_000_000)
+    k = image.symbols
+    sent, back, how, last = said(result)
+    # The kill came while the call was held, and waited for its lock: the
+    # hold lasts some 600000 (MEASURED 2026-12-29, plain and checked).
+    assert back - sent > 300_000, result.console
+    assert how == k["WAIT_KILLED"], result.console
+    assert last == (1 + 2 if victim == "caller" else E_NOPROC), result.console
