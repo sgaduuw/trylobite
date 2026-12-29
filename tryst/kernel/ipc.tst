@@ -65,6 +65,7 @@ use layout::PCB_PEER;
 use layout::PCB_PENDING;
 use layout::PCB_PINNED;
 use layout::PCB_RANG;
+use layout::PCB_RESV;
 use layout::PCB_SERVES;
 use layout::PCB_SIGNALS;
 use layout::PCB_SIGNOTE;
@@ -457,9 +458,18 @@ fn first_flag(at: Word, n: Word) -> Word {
 }
 
 // reply(pid, w1, w2, w3, w4): the caller's call returns them. What the server
-// reserved for the call and did not fill is free again.
+// reserved for the call and did not fill is free again, under its process's D,
+// taken first.
 pub fn reply(p: Proc) -> Word {
-    let c = match lock_client(p, p.get(PCB_A1)) {
+    let pid = p.get(PCB_A1);
+    let d = desc::lock_reserved(pid);
+    let r = replies(p, pid);
+    desc::unlock_reserved(d);
+    r
+}
+
+fn replies(p: Proc, pid: Word) -> Word {
+    let c = match lock_client(p, pid) {
         Some(c) => c,
         None => return E_NOPROC,
     };
@@ -494,10 +504,13 @@ pub fn pass(p: Proc) -> Word {
     if q == p || q == c {
         return if client_of(p, pid).is_some() { E_SELF } else { E_NOPROC };
     }
-    // The call moves from p to q under c's lock and q's, as a call is made.
+    // The call moves from p to q under c's lock and q's, as a call is made,
+    // after the D that freeing c's reservations takes (desc::lock_reserved).
+    let d = desc::lock_reserved(pid);
     c.lock_with(q);
     let r = if q.reachable() { pass_held(p, c, q) } else { E_NOPROC };
     c.unlock_with(q);
+    desc::unlock_reserved(d);
     r
 }
 
@@ -647,6 +660,11 @@ pub fn ended(p: Proc) {
         // again with q's and p's, lowest first, which a ready out of ST_CALL
         // needs, as it unmarks p's set.
         if q != p && (q.get(PCB_SERVES) != 0 || n == parent || q.get(PCB_PEER) == pid) {
+            // D first, for what p reserved for q's call (desc::release). Peeked
+            // here, not by the call: a record never used has PCB_PEER 0, init's,
+            // and an ended one keeps its last, so the walk's test above passes
+            // on many it has no business with.
+            let d = if q.get(PCB_RESV) != 0 { desc::lock_reserved(n) } else { -1 };
             q.lock_with(p);
             let state = q.state();
             if state != ST_EXITED {
@@ -662,6 +680,9 @@ pub fn ended(p: Proc) {
                 }
             }
             q.unlock_with(p);
+            if d >= 0 {
+                desc::unlock_reserved(d);
+            }
         }
         q = q.next();
         n += 1;

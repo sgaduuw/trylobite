@@ -42,6 +42,13 @@ kstore_rel:
         sw    a1, 0(a0)
         ret
 
+# fetch_add(at, by): add by to the word at at in one step, whoever else
+# adds to it; what it was. The handle counts (desc.tst, count), which
+# every process's descriptor changes move under that process's own D.
+fetch_add:
+        amoadd a0, a1, (a0)
+        ret
+
 # memcpy(dst, src, n) and memmove(dst, src, n): dst. Most of what
 # servers copy between processes is whole disk blocks (ipc.tst, copy_mem).
 # tmove (detrytus isa.md 7.14) copies the n trytes as through a

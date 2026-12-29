@@ -7,6 +7,7 @@ const CSR_TIMEH: Word = -8744;
 
 extern fn memset(at: Word, c: Word, n: Word) -> Word;
 extern fn kstore_rel(at: Word, w: Word);
+extern fn fetch_add(at: Word, by: Word) -> Word;
 
 // The word at `at`, a word-aligned address in the kernel's own memory.
 pub fn load(at: Word) -> Word {
@@ -21,6 +22,13 @@ pub fn store(at: Word, w: Word) {
     unsafe {
         *(at as *mut Word) = w;
     }
+}
+
+// Add `by` to the word at `at` as one step, so that adds from harts that hold
+// no lock in common all count (amoadd); what it was.
+pub fn add(at: Word, by: Word) -> Word {
+    // SAFETY: kernel/rt.s's, of a word as load's.
+    unsafe { fetch_add(at, by) }
 }
 
 // Store `w` at `at` once every store before it is seen: what a reader that

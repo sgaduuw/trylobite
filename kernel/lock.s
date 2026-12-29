@@ -5,9 +5,10 @@
 # added under it, one subsystem at a time, each taken at every writer of
 # what it guards as if K were gone (docs/superpowers/specs/2026-12-26-
 # kernel-lock-split-design.md, phase B). So far NAMES, DEV, SCHED and the
-# leaves, PAGES, CLOCK and C (kernel/data.s says what each guards), and P,
-# a word in each record (PCB_LOCK), with its own routines below; H[h] is a
-# sequence count, below.
+# leaves, PAGES, CLOCK and C (kernel/data.s says what each guards); D, a
+# word in each process's record (PCB_DLOCK, desc.tst); and P, a word in
+# each record (PCB_LOCK), with its own routines below; H[h] is a sequence
+# count, below.
 #
 # A lock word says which hart holds it, its tables entry plus one (1 to
 # NHART), or 0 when free, so a hart that gives a lock another holds
