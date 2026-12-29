@@ -1,6 +1,8 @@
 // The kernel's globals, defined in kernel/data.s. Each function here reads
-// or writes one under the kernel lock, which every entry of the section is
-// called with.
+// or writes one under the lock kernel/data.s names for it (the accessors'
+// SAFETY notes predate the split and say the kernel lock: #234's phase B
+// put every word under its own; the words a call without K touches, phase
+// C1, are SCHED's, taken for them, by an audit of the call paths).
 
 use globals;
 use layout::SYS_IOCALL;

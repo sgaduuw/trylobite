@@ -1,4 +1,5 @@
-# Round-robin scheduling, under the kernel lock and SCHED (sched.tst).
+# Round-robin scheduling, under the kernel lock and SCHED (sched.tst): a
+# call that ran without K takes it first (syscall.s), until phase C2.
 
 # schedule: s0, preempted or yielding, can run again after those ready
 # (sched.tst), and this hart picks. Who comes here says so: one that slept

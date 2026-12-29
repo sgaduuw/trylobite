@@ -361,8 +361,10 @@ MEASURED on a scratch probe (SYS_CALL given `K` around `on_syscall`,
 the window widened): main powered off with "deadlock" before the caller
 exited, at three timings; with the rule the caller finished; main with
 the probe and the sleep moved past the call finished too. C1b keeps
-that scenario as a test, with a hold hook in place of the widened
-window.
+that scenario as a test (`tests/test_ipc.py`,
+`test_a_hart_held_in_a_call_is_not_taken_for_asleep`), held in
+`start_call`'s window by a hold point (`call_hold`, kernel/data.s) in
+place of the widened one; it fails with the rule taken out.
 
 "Awake" is counted, not read from the hart controller: `nup`, the harts
 serving the kernel, under `SCHED`, less `nidle`. Each hart counts itself:
@@ -813,6 +815,31 @@ so each speedup and each new concurrency is measured and tested alone:
   copies' locked parts. C1a first, under `K`: `stuck`'s idle-list rule
   and `hart_leave`'s ring (5.4), which a call without `K` needs. C1b
   then drops `K` from the calls.
+
+  C1b landed (2026-12-30). The calls are one table, `free_calls`
+  (kernel/data.s, a flag a call by number: a walk of the calls cost
+  every call that keeps `K` 57 steps), read by `ktrap` and `retry` (`kfree_call`) and by a
+  checked assert in `syscall::run` that a call holds `K` exactly when it
+  is not in it. `ktrap` reads the cause and the saved `a0` first and
+  skips `K` for one; its time accounting needs none (5.5), and the
+  killed path takes `K` before `on_kill`. `syscall.s` takes `K` after
+  the call, for `resume`, `pick`, `release` and `schedule`, which stay
+  `K`'s until C2; the wait is folded into the thread unless the call
+  slept, when it is the hart's alone (5.2). `retry`, which comes with
+  `K` from `resume`, gives it before running such a call again, after
+  storing `PCB_HART` in a window of its own, as `resume` would: the
+  call's waits are this hart's. `copy_call` keeps its pin and no longer
+  gives `K`. An audit of the call paths for state only `K` kept safe
+  found three: `receive` took a caller tested only by its unlocked walk,
+  so a stop landing between the walk and the take let a stopped job's
+  call be served (it now tests again under the caller's lock, whichever
+  way it took it); `interrupted_caller` tested and cleared `PCB_INTR`
+  under the server's lock alone, so a caller that had moved on to
+  another server could lose that server's mark (now under the caller's,
+  as 5.8 asks, with `PCB_INTRS` and `PCB_PENDING` cleared before a walk
+  that may give the server's lock); and `procinfo::info` read another
+  record's state and times without its lock, which `Proc::enter` now
+  writes under it alone (now held for them).
 - **C2.** The timer, `pick`, `requeue`, `idle`. With them, `resume`'s read
   of `next_wake` high, low, high (3.1), which `K` makes needless until
   then, and `idle` taking itself off the list before anything else (5.4).

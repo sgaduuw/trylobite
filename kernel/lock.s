@@ -1,10 +1,11 @@
 # The kernel's locks (#234). K, the kernel lock, is taken once a trap has
 # saved the process's registers and given back just before returning to a
-# process, so only one hart at a time runs kernel code; it still guards
-# the process table and the rest of kernel data. The finer locks are being
+# process, so only one hart at a time runs the kernel code that takes it.
+# The calls in free_calls (kernel/data.s) run without it, and take it only
+# after (phase C1, syscall.s). The finer locks were
 # added under it, one subsystem at a time, each taken at every writer of
 # what it guards as if K were gone (docs/superpowers/specs/2026-12-26-
-# kernel-lock-split-design.md, phase B). So far PROC, NAMES, DEV, SCHED and the
+# kernel-lock-split-design.md, phase B): PROC, NAMES, DEV, SCHED and the
 # leaves, PAGES, CLOCK and C (kernel/data.s says what each guards); D and
 # F, words in each process's record (PCB_DLOCK, desc.tst; PCB_FLOCK,
 # thread.tst's futex); and P, a word in
