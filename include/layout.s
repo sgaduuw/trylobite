@@ -196,7 +196,8 @@
                                           # the entropy pool (devices.tst)
         .equ  LOCK_D, 6561                # 9^4: a process's descriptors
                                           # (desc.tst); one at a time
-                                          # 9^5 is F's (B5c)
+        .equ  LOCK_F, 59049               # 9^5: a process's futex waits
+                                          # (thread.tst, futex)
         .equ  LOCK_P, 531441              # 9^6: a process record's (ptake); a
                                           # hart holds up to four, in rising
                                           # address order
@@ -1694,10 +1695,13 @@
                                           # (proc.tst, Proc::mark_calling),
                                           # from the first tryte of the word
                                           # after PCB_GONE's
-        .equ  PCB_DLOCK,  PCB_CALLING + NPROC + 1 # D[x], its descriptors'
-                                          # lock (desc.tst), in a process's
-                                          # record; with PCB_LOCK the two
-                                          # words claim leaves (spawn.tst)
+        .equ  PCB_FLOCK,  PCB_CALLING + NPROC + 1 # F[x], its futex waits'
+                                          # lock (thread.tst), in a process's
+                                          # record; with PCB_DLOCK and
+                                          # PCB_LOCK the three words claim
+                                          # leaves (spawn.tst)
+        .equ  PCB_DLOCK,  PCB_FLOCK + 3   # D[x], its descriptors' lock
+                                          # (desc.tst), in a process's record
         .equ  PCB_LOCK,   PCB_DLOCK + 3   # P[x], its lock (kernel/lock.s,
                                           # ptake): the hart that holds it, as
                                           # every lock word; the record's last

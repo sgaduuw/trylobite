@@ -606,6 +606,7 @@ def lock_calls(op: str, locks: list[tuple[str, str]]) -> str:
         # A D is a word in a record, which boot has not made: a free word
         # stands in, at D's rank.
         (("sched_lk", "LOCK_D"), ("dev_lk", "LOCK_DEV")),  # DEV before D
+        (("sched_lk", "LOCK_F"), ("dev_lk", "LOCK_D")),  # D before F
     ],
 )
 @pytest.mark.skipif(not CHECKED, reason="the order check is in builds with checks")
@@ -625,12 +626,12 @@ def test_a_lock_taken_out_of_order_panics(first, second):
 
 
 def test_locks_taken_in_order_may_be_given_in_any():
-    # NAMES, DEV, D, PAGES, C is in order (D on a free word, as above);
+    # NAMES, DEV, D, F, PAGES, C is in order (D and F on free words, as above);
     # giving them first to last must leave the hart holding only the later
     # ones each time, and nothing at the end, or boot's own PAGES
     # (pages.tst) would panic.
     locks = [("names_lk", "LOCK_NAMES"), ("dev_lk", "LOCK_DEV"), ("sched_lk", "LOCK_D")]
-    locks += [("pages_lk", "LOCK_PAGES"), ("con_lk", "LOCK_C")]
+    locks += [("clock_lk", "LOCK_F"), ("pages_lk", "LOCK_PAGES"), ("con_lk", "LOCK_C")]
     steps = lock_calls("ltake", locks) + lock_calls("lgive", locks)
     kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")
     r = run_image(build(DONE, kernel=str(kernel)), max_steps=20_000_000)

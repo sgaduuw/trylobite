@@ -121,8 +121,8 @@ pub fn claim(s: Proc, own: Proc) {
     // tenant whole. The lists' SCHED after it (design 6).
     s.lock();
     sched::unlist(s); // its last tenant may still be on the lists
-    // All but its locks, D and P, the record's last two words.
-    clear(s.addr() - 1, PCB_SIZE - 6);
+    // All but its locks, F, D and P, the record's last three words.
+    clear(s.addr() - 1, PCB_SIZE - 9);
     s.set(PCB_SPACE, own.pid()); // before anything reaches its descriptors
     s.unlock();
     // The slot's last tenant had this ASID: a new epoch makes each hart drop its
