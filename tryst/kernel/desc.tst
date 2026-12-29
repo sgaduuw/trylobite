@@ -149,8 +149,8 @@ impl Desc {
         Proc::of((self.at - Proc::of(0).addr()) / PCB_SIZE)
     }
 
-    // Every write holds its process's D, but inherit's into a record nothing
-    // can reach yet, a free slot's.
+    // Every write holds its process's D, but those into a free slot's record
+    // (ST_EXITED), which nothing reaches: inherit's into the new child.
     fn may_write(self) -> bool {
         let r = self.record();
         held(r) || r.state() == ST_EXITED
@@ -509,34 +509,51 @@ fn sets_flags(p: Proc) -> Word {
 // server's record (PCB_REFS, PCB_NAMED).
 fn named(server: Word, handle: Word) {
     count(server, handle, 1);
+    names(server, 1);
+}
+
+// Where server `s`'s count of the descriptors naming `handle` is.
+fn refs_at(s: Proc, handle: Word) -> Word {
+    debug_assert(is_handle(handle));
+    s.addr() + PCB_REFS + 3 * handle
 }
 
 // Add `by` to the descriptors naming `handle` of server `server` - 1; how many
 // are left. Each add is one step, as two processes' Ds can move one count at
 // once; the old value tells unref whether its was the last.
 fn count(server: Word, handle: Word, by: Word) -> Word {
-    debug_assert(is_handle(handle));
-    let s = Proc::of(server - 1);
-    let n = add(s.addr() + PCB_REFS + 3 * handle, by) + by;
+    let n = add(refs_at(Proc::of(server - 1), handle), by) + by;
     debug_assert(n >= 0);
-    add(s.addr() + PCB_NAMED, by);
     n
+}
+
+// Add `by` to how many descriptors name server `server` - 1 in all, which
+// desc::ended's walk reads.
+fn names(server: Word, by: Word) {
+    add(Proc::of(server - 1).addr() + PCB_NAMED, by);
 }
 
 // A descriptor of process `p` naming `handle` of server `server` - 1 is gone. If
 // none is left anywhere, tell the server, if it is still there and is not `p`
-// ending itself, with a NOTE_CLOSED notice.
+// ending itself, with a NOTE_CLOSED notice. The count is tested again under the
+// server's lock, as a give or fill of the handle may land between its drop to 0
+// and the notice: put clears the flag under that lock, after counting, so
+// whichever comes last sees the count as it stands. The total, PCB_NAMED, drops
+// last, so desc::ended's walk, which stops at 0, waits on this D until the notice
+// is made: none reaches the slot's next tenant.
 fn unref(p: Proc, server: Word, handle: Word) {
-    if count(server, handle, -1) > 0 {
-        return; // still named
+    if count(server, handle, -1) == 0 {
+        let s = Proc::of(server - 1);
+        if s != p && s.is_alive() {
+            s.lock();
+            if load(refs_at(s, handle)) == 0 {
+                s.flag_on(PCB_CLOSED + handle);
+                s.rouse();
+            }
+            s.unlock();
+        }
     }
-    let s = Proc::of(server - 1);
-    if s != p && s.is_alive() {
-        s.lock();
-        s.flag_on(PCB_CLOSED + handle);
-        s.rouse();
-        s.unlock();
-    }
+    names(server, -1);
 }
 
 // Process `p` has ended (wait.tst, bury). Its descriptors close, and those
@@ -546,8 +563,9 @@ fn unref(p: Proc, server: Word, handle: Word) {
 // counts down, is 0, read again at each record: read once, it would miss a dup2
 // elsewhere that raised it meanwhile (design 5.6). At 0 none is left anywhere,
 // and none can come: a new one is a copy of one (a dup2 in its process, under
-// that D, which the walk waits for; inherit, under PROC as this is), or the
-// running server's own (give, fill), and `p` runs no more.
+// that D, which the walk waits for; inherit, which K orders against this until
+// B6's PROC does), or the running server's own (give, fill), and `p` runs no
+// more.
 pub fn ended(p: Proc) {
     lock(p);
     let mut d = Desc::of(p, 0);
@@ -584,6 +602,7 @@ fn forget(q: Proc, it: Word) {
             let handle = d.handle();
             d.clear();
             count(it, handle, -1);
+            names(it, -1);
         }
         d = d.next();
     }

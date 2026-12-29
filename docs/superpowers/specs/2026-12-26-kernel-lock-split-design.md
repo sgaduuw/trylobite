@@ -663,9 +663,14 @@ speedup is expected from these PRs; their cost is measured (section 9).
   other two do, and gives it before `put`. `reply`, `pass` and
   `ipc::ended` peek `PCB_RESV` and take the client's `D` first when it
   is not 0 (`lock_reserved`). The counts by `amoadd`
-  (`word::add`). `desc::ended`'s walk as 5.6 now says. Checked builds
-  assert `D` at every read and write of a table but `inherit`'s writes
-  into the new child. B5c `F[x]`.
+  (`word::add`). `desc::ended`'s walk as 5.6 now says. With the counts
+  unlocked, `unref` tests a handle's count again under the server's `P`
+  before the closed notice, as a `give` may land between its drop to 0
+  and the notice, and drops `PCB_NAMED` only after it, so the walk,
+  which stops at 0, waits on its `D` (REASONED, from the review). Checked
+  builds assert `D` where the system calls read a table (`in_range`)
+  and at every write (`Desc::set`), but writes into a free slot's
+  record, which is how `inherit` fills the new child. B5c `F[x]`.
 - **B6. The cold paths:** `PROC` at spawn, ending, signals, wait, jobs,
   creds, shutdown.
 

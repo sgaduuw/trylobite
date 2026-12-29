@@ -661,8 +661,9 @@ pub fn ended(p: Proc) {
         // needs, as it unmarks p's set.
         if q != p && (q.get(PCB_SERVES) != 0 || n == parent || q.get(PCB_PEER) == pid) {
             // D first, for what p reserved for q's call (desc::release). Peeked
-            // here, not by the call: a free record's PCB_PEER is 0, init's, so
-            // ending init would call it for every one.
+            // here, not by the call: a record never used has PCB_PEER 0, init's,
+            // and an ended one keeps its last, so the walk's test above passes
+            // on many it has no business with.
             let d = if q.get(PCB_RESV) != 0 { desc::lock_reserved(n) } else { -1 };
             q.lock_with(p);
             let state = q.state();
