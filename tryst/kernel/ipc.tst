@@ -264,7 +264,13 @@ pub fn receive(p: Proc) -> bool {
             p.unlock();
             return false;
         }
+        // Not taken: p's lock goes too and is taken again, so the next take
+        // starts from nothing. A take after a P given must still be above the
+        // last one taken (kernel/lock.s, ptake), and the next caller chosen may
+        // be below c. A notice that came meanwhile is seen at the top.
         c.unlock();
+        p.unlock();
+        p.lock();
     }
 }
 
@@ -398,12 +404,18 @@ fn notice(p: Proc, what: Word, of: Word) -> bool {
 // mark is tested again, and cleared, under the caller's lock, which mark_held
 // holds too (design 5.8). One below p is tried, and if another hart holds it,
 // p's lock goes and both are taken lowest first, as receive takes a caller.
+// Once it has taken any, p's lock goes and comes back before it returns: a
+// take after a P given must still be above the last taken (kernel/lock.s,
+// ptake), and receive may take a caller below that one next.
 fn interrupted_caller(p: Proc) -> Word {
     let me = p.pid();
     let mut c = Proc::of(0);
     let end = Proc::end();
-    while c.addr() < end {
+    let mut found = NONE;
+    let mut took = false;
+    while found == NONE && c.addr() < end {
         if c != p && c.get(PCB_INTR) != 0 && c.get(PCB_PEER) == me {
+            took = true;
             if c.addr() > p.addr() {
                 c.lock();
             } else if !c.try_lock() {
@@ -417,12 +429,16 @@ fn interrupted_caller(p: Proc) -> Word {
             let answer = mine && c.state() == ST_REPLY && signal::should_answer(c);
             c.unlock();
             if answer {
-                return c.pid();
+                found = c.pid();
             }
         }
         c = c.next();
     }
-    NONE
+    if took {
+        p.unlock();
+        p.lock();
+    }
+    found
 }
 
 // The first slot in p's calling set from `start` up to `end`, taken in the order

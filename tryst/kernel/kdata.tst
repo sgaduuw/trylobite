@@ -3,6 +3,7 @@
 // called with.
 
 use globals;
+use layout::SYS_IOCALL;
 use lock;
 use word::Time;
 use word::load_tryte;
@@ -51,18 +52,12 @@ pub fn call_hold() -> Word {
     unsafe { builtin::addr(globals::call_hold) as Word }
 }
 
-// Whether system call `n` runs without K (free_calls, kernel/data.s, as
-// syscall.s's kfree_call reads it). Written by no one.
+// Whether system call `n` runs without K (free_calls, kernel/data.s, by
+// its number less SYS_IOCALL, as syscall.s's kfree_call reads it).
 pub fn frees_k(n: Word) -> bool {
-    let mut i = 0;
-    // SAFETY: a table of kernel/data.s, constant.
-    while unsafe { globals::free_calls[i] } != 0 {
-        if unsafe { globals::free_calls[i] } == n {
-            return true;
-        }
-        i += 1;
-    }
-    false
+    let i = n - SYS_IOCALL;
+    // SAFETY: a table of kernel/data.s, constant, read in its bounds.
+    i >= 0 && i < 9 && unsafe { globals::free_calls[i] } != 0
 }
 
 pub fn names_lk() -> Word {

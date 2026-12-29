@@ -52,19 +52,19 @@ release:
         call  k$release
         j     pick
 
-# kfree_call: a0 = a system call's number; a0 = 1 if it runs without K
-# (free_calls), else 0. A leaf: clobbers t0 and t1.
+# kfree_call: a0 = a system call's number, any word the caller left; a0 =
+# 1 if it runs without K (free_calls), else 0. A leaf: clobbers t0 and t1.
 kfree_call:
-        la    t0, free_calls
-1:      lw    t1, 0(t0)
-        beqz  t1, 2f                   # the end: no call is 0 but putc
-        beq   t1, a0, 3f
-        addi  t0, t0, 3
-        j     1b
-2:      li    a0, 0
-        ret
-3:      li    a0, 1
-        ret
+        addi  t0, a0, -SYS_IOCALL
+        li    a0, 0
+        bltz  t0, 1f
+        li    t1, 9                    # free_calls' words
+        bge   t0, t1, 1f
+        shi   t0, t0, 1                # a word is three trytes
+        la    t1, free_calls
+        add   t1, t1, t0
+        lw    a0, 0(t1)
+1:      ret
 
 # A system call on a process's page table: a kernel bug (see above), so say
 # so and power off, as a panic does (kernel/rt.s).

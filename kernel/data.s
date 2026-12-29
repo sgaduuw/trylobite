@@ -29,16 +29,16 @@ clock_us:   .word 0                    # clock: seconds, then 0..999,999 µs (SY
 
 copy_hold: .word 0                     # ipc.tst, copy_call: 0 but in tests
 call_hold: .word 0                     # ipc.tst, start_call: 0 but in tests
-free_calls:                            # the calls that run without K (syscall.s,
-        .word SYS_RECEIVE              # ktrap; syscall.tst checks it): design 7,
-        .word SYS_CALL                 # C1. Each takes the locks of what it
-        .word SYS_REPLY                # touches, and K after it. The commonest
-        .word SYS_READ                 # first: kfree_call looks in order
-        .word SYS_WRITE
-        .word SYS_IOCALL
-        .word SYS_COPYIN
-        .word SYS_COPYOUT
-        .word 0                        # the end
+free_calls:                            # 1 for a call that runs without K, by
+        .word 1                        # its number less SYS_IOCALL (syscall.s,
+        .word 1                        # kfree_call; syscall.tst checks it):
+        .word 1                        # design 7, C1. Each takes the locks of
+        .word 0                        # what it touches, and K after it. One
+        .word 1                        # word a call, as every trap looks: a
+        .word 1                        # walk of the calls cost one that keeps K
+        .word 1                        # 57 steps in 361 (MEASURED 2026-12-30).
+        .word 1                        # IOCALL READ WRITE FDFLAGS CALL RECEIVE
+        .word 1                        # REPLY COPYIN COPYOUT, 19 to 27
 ptry_fails: .word 0                    # kernel/lock.s, ptry: 0 but in tests
 klock:  .word 0                        # the kernel lock, K: 0 while free, else the
                                        # hart holding it, from 1 (kernel/lock.s)
