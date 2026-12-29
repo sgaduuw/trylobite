@@ -84,6 +84,11 @@ pub fn start_harts() {
     harts::start_all()
 }
 
+// This hart serves the kernel from now (kernel/entry.s, ksecondary).
+pub fn hart_joins() {
+    harts::joins()
+}
+
 // This hart, of entry `k`, goes (kernel/harts.s, hart_leave).
 pub fn hart_leaves(k: Word) {
     harts::leaves(k)

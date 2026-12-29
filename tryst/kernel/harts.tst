@@ -65,7 +65,6 @@ fn start(h: Word) -> bool {
     // asked, and its use of time counts from now (hartinfo).
     sched::take();
     kdata::set_leaving(h + HART_MAX, 0);
-    kdata::set_nup(kdata::nup() + 1); // awake from now, for stuck
     sched::give();
     lock::open(h + HART_MAX); // its window: it is stopped, so ours alone
     kdata::start_times(h + HART_MAX, Time::now());
@@ -115,6 +114,17 @@ fn ask_to_leave(h: Word) {
     if kdata::idle_harts(h + HART_MAX) != 0 {
         ring(h + HART_MAX);
     }
+    sched::give();
+}
+
+// This hart now serves the kernel (kernel/entry.s, ksecondary, holding K):
+// awake from here, for stuck (design 5.4). It counts itself, once it runs,
+// rather than start counting it: the platform removes a stopped hart at once
+// when asked, so one asked to go between start's look and its start never
+// runs, and never leaves to count itself off again.
+pub fn joins() {
+    sched::take();
+    kdata::set_nup(kdata::nup() + 1);
     sched::give();
 }
 

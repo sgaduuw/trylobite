@@ -99,8 +99,8 @@ value that is a moment old. Each such reader says why.
 | `sleep_at[]`, `nsleep` | `sleeps_until`, `wake_sleepers`, `unlist` | `any_sleeps` | `SCHED` |
 | `run_at[]`, `run_head`, `nrun` | `enqueue`, `pick`, `unlist` | the same | `SCHED` |
 | `idle_harts[]`, `nidle` | `idle`, `harts::ring` | `wake_one`, `ask_to_leave`, `leaves`, `stuck` | `SCHED` |
-| `nup` | `harts::start`, `harts::leaves` | `stuck` | `SCHED` |
-| `leaving[]` | `harts::start`, `ask_to_leave`, `hart_leave` | `pick` | `SCHED` |
+| `nup` | `harts::joins`, `harts::leaves` | `stuck` | `SCHED` |
+| `leaving[]` | `harts::start`, `ask_to_leave`, `harts::leaves` | `pick` | `SCHED` |
 | `irq_armed`, `drivers[]` | `devices::drive`, `arm`, `disarm`, `ended` | `interrupts`, `stuck`, `drives_any`, `drives` | `DEV`. `stuck` reads `irq_armed` racily under the all-idle rule (section 5.4) |
 | `clock_secs`, `clock_us`, `booted` | `step_clock`, boot | `clock`, `info` | `CLOCK` |
 | `load_avg[]`, `next_load`, `next_loadh` | `sample_load` | `info` | `SCHED`; `info` racy |
@@ -365,15 +365,21 @@ that scenario as a test, with a hold hook in place of the widened
 window.
 
 "Awake" is counted, not read from the hart controller: `nup`, the harts
-started and not gone, under `SCHED` (`harts::start` adds one,
-`harts::leaves` takes one), less `nidle`. A hart rung is off the list at
+serving the kernel, under `SCHED`, less `nidle`. Each hart counts itself:
+`harts::joins` from `ksecondary`, holding `K`, and `harts::leaves` from
+`hart_leave`. A hart still booting is not counted; it has no work, so a
+verdict meanwhile is the one it would reach itself. Counting in
+`harts::start` instead was wrong (CONFIRMED in review): the platform
+removes a stopped hart at once when asked, so one asked to go between
+`start`'s `HC_STATE` look and its start never runs, never leaves, and
+stays counted, and the machine never powers off. A hart rung is off the list at
 once (`ring`), so it counts awake until it waits again. A hart woken by
 its timer or an interrupt stays on the list until it takes `SCHED`; the
 first paragraph's order (off the list before anything else) holds
 while `idle` takes `K` before `SCHED`, since `stuck`'s hart holds `K`
 then. C2, which drops `K` from `idle`, must keep that order. `HC_STATE`
-would be wrong both ways: a hart plugged in is present before it is
-started, and one leaving is present until it stops.
+would be wrong too: a hart plugged in is present before it is started,
+and one leaving is present, and running, until it stops.
 
 B6d takes `PROC` for `down::idle` as above, but does not test the run
 queue again once `SCHED` is back: under `K` nothing joins it in between,

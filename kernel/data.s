@@ -44,7 +44,7 @@ names_lk:   .word 0                    # NAMES: names
 dev_lk:     .word 0                    # DEV: irq_armed, drivers, the entropy pool
 idle_harts: .words NHART               # 1: the hart waits for work, by index
 nidle:  .word 0                        # how many idle_harts entries are 1
-nup:    .word 1                        # harts started and not gone, hart 0 from
+nup:    .word 1                        # harts serving the kernel, hart 0 from
                                        # boot: those of them not idle are awake
 leaving: .words NHART                  # 1: the platform asked the hart to go
 

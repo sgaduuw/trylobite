@@ -3,9 +3,9 @@
 # (tryst/kernel/harts.tst).
 
         .compress
-# hart_leave: this hart was asked to go (t0: its leaving entry). Whatever
-# it ran is back in the table, so hand that to a waiting hart, let the
-# lock go and stop. Does not return.
+# hart_leave: this hart was asked to go (pick found its leaving entry
+# set). Whatever it ran is back in the table, so hand that to a waiting
+# hart, let the lock go and stop. Does not return.
 hart_leave:
         addi  a0, tp, HART_MAX         # its entry: no longer leaving, nor
         call  k$hart_leaves            # awake, and an idle hart rung (harts.tst)

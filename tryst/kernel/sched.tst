@@ -351,8 +351,8 @@ pub fn unlist(s: Proc) {
 // stuck (lib.tst), holding the SCHED pick held on to. It decides only when
 // every other hart waits for work (design 5.4): one awake gets here itself
 // before it waits, and decides then, so this one waits for work instead. A
-// hart is awake while started and not on the idle list, both counted under
-// SCHED; a record's state could not say so once a call runs without the
+// hart is awake from when it joins (harts.tst) until it goes, while not on the
+// idle list, both counted under SCHED; a record's state could not say so once a call runs without the
 // kernel lock, as a caller asleep in ST_CALL can be on a hart still in the
 // kernel. A hart that goes rings one that waits (harts.tst, leaves), so it
 // decides again.

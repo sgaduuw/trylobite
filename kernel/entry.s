@@ -39,6 +39,7 @@ ksecondary:
         li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
         shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
         add   sp, sp, t0
+        call  k$hart_joins             # awake, for stuck (harts.tst)
         call  timer_on
         j     pick
 
