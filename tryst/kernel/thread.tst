@@ -144,10 +144,8 @@ pub fn exit(p: Proc) -> bool {
     if !p.is_thread() {
         return false;
     }
-    // Before PROC: it may post, which takes PROC itself, until B6c has sigmask and
-    // sigreturn hold it and moves the post to post_held.
-    signal::thread_ends(p);
     lock_proc();
+    signal::thread_ends(p); // its mask, and what it gave up posted again
     p.set(PCB_TEXIT, 1); // PROC's, which release reads
     unlock_proc();
     true

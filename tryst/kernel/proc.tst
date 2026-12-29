@@ -38,6 +38,7 @@ use layout::PCB_RANG;
 use layout::PCB_RESV;
 use layout::PCB_RETRY;
 use layout::PCB_SERVES;
+use layout::PCB_SIGALRM;
 use layout::PCB_SIGNOTE;
 use layout::PCB_SINCE;
 use layout::PCB_SIZE;
@@ -111,6 +112,7 @@ fn p_owns(f: Word) -> bool {
         || f == PCB_TURN
         || f == PCB_ALARM
         || f == PCB_ALARMH
+        || f == PCB_SIGALRM
         || f == PCB_SIGNOTE
         || f == PCB_PINNED
         || f == PCB_GONE

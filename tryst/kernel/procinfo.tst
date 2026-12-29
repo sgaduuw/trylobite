@@ -223,9 +223,9 @@ pub fn alarm(p: Proc) -> Word {
     if how != ALARM_NOTICE && how != ALARM_SIGNAL {
         return E_INVAL;
     }
-    p.set(PCB_SIGALRM, how);
     let cancel = p.until() < (Time { high: 0, low: 0 });
     p.lock(); // wake_sleepers tests and clears it under the lock
+    p.set(PCB_SIGALRM, how); // P's, with the time: wake_sleepers reads it under P
     if cancel {
         p.clear_alarm();
     } else {

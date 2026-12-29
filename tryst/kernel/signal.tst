@@ -183,13 +183,14 @@ fn blocks(t: Proc, sig: Word) -> bool {
 
 // Take the signals in `gone` off those waiting for process `q`.
 fn forget(q: Proc, gone: Word) {
+    debug_assert(proc_held()); // the signal fields are PROC's (design 3.3)
     q.set(PCB_SIGPEND, less(q.get(PCB_SIGPEND), gone));
 }
 
 // Send signal `sig` (1 to NSIG - 1) to process `q`: 0 if it ends,
 // KILL_STOPPED if it stops, KILL_CAUGHT if it goes on (caught, ignored, or
 // blocked by every thread for now). It takes PROC: post_held is for a caller
-// holding it (bury, jobs, the shutdown), as a second take would panic.
+// holding it (bury, jobs, the shutdown, given_up), as a second take would panic.
 pub fn post(q: Proc, sig: Word) -> Word {
     lock_proc();
     let r = post_held(q, sig);
@@ -303,7 +304,7 @@ fn given_up(t: Proc, gone: Word) {
     }
     for sig in 1..NSIG {
         if has(left, sig) {
-            post(q, sig); // it waits still, or ends or stops the process
+            post_held(q, sig); // it waits still, or ends or stops the process
         }
     }
 }
@@ -317,6 +318,7 @@ pub fn thread_ends(t: Proc) {
 // Thread `t` blocks what a mask may hold of `set` from now on, and gives up what
 // it did not block before.
 fn set_mask(t: Proc, set: Word) {
+    debug_assert(proc_held());
     let old = t.get(PCB_SIGMASK);
     let new = maskable(set);
     t.set(PCB_SIGMASK, new);
@@ -558,6 +560,13 @@ pub fn take(t: Proc) -> bool {
 // ignored, blocked, the process ending, or no room for the frame) false, and the
 // process ends as a fault, as it did before there was SIGFPE.
 pub fn fault(t: Proc) -> bool {
+    lock_proc(); // ENDING, the actions and the mask the frame sets are PROC's
+    let r = faults(t);
+    unlock_proc();
+    r
+}
+
+fn faults(t: Proc) -> bool {
     let q = t.space();
     if q.get(PCB_ENDING) != 0 || action(q, SIGFPE) != Action::Catch || blocks(t, SIGFPE) {
         return false;
@@ -575,6 +584,7 @@ pub fn fault(t: Proc) -> bool {
 // again (PCB_RETRY) gets E_INTR from it instead. false if the stack is not the
 // process's memory.
 fn deliver(t: Proc, sig: Word, cause: Word, tval: Word) -> bool {
+    debug_assert(proc_held()); // the mask it sets
     if t.get(PCB_RETRY) != 0 {
         t.set(PCB_RETRY, 0);
         t.set(PCB_A0, E_INTR);
@@ -608,8 +618,15 @@ fn deliver(t: Proc, sig: Word, cause: Word, tval: Word) -> bool {
 
 // sigreturn(frame): the thread goes back to where the frame says, with its
 // registers and mask; the thread's own tp and gp come back too, as everything else
-// does. Its call returns nothing of its own: a0 is the frame's.
+// does. Its call returns nothing of its own: a0 is the frame's. Under PROC, as
+// is sigmask: the mask, and what it gives up posted again, are one step.
 pub fn sigreturn(t: Proc) {
+    lock_proc();
+    returns(t);
+    unlock_proc();
+}
+
+fn returns(t: Proc) {
     let b = match record(t, t.get(PCB_A1), SIGFRAME) {
         Some(b) => b,
         None => {
@@ -629,8 +646,16 @@ pub fn sigreturn(t: Proc) {
     renote(t);
 }
 
-// sigaction(sig, action, entry).
+// sigaction(sig, action, entry). Under PROC, which the actions are.
 pub fn sigaction(p: Proc) -> Word {
+    lock_proc();
+    let r = acts(p);
+    unlock_proc();
+    r
+}
+
+fn acts(p: Proc) -> Word {
+    debug_assert(proc_held());
     let sig = p.get(PCB_A1);
     let how = p.get(PCB_A2);
     if sig <= 0 || sig >= NSIG || how < SIG_DFL || how > SIG_CATCH {
@@ -660,8 +685,16 @@ pub fn sigaction(p: Proc) -> Word {
     }
 }
 
-// sigmask(how, set): the calling thread's blocked set.
+// sigmask(how, set): the calling thread's blocked set. Under PROC, which the
+// mask is: post reads every thread's.
 pub fn sigmask(p: Proc) -> Word {
+    lock_proc();
+    let r = masks(p);
+    unlock_proc();
+    r
+}
+
+fn masks(p: Proc) -> Word {
     let how = p.get(PCB_A1);
     let set = p.get(PCB_A2);
     let old = p.get(PCB_SIGMASK);
@@ -686,12 +719,14 @@ pub fn sigmask(p: Proc) -> Word {
 // what its parent ignores and blocks (its first thread, whichever started it); what
 // the parent caught is its default again, since the handlers are not there.
 pub fn inherit(c: Proc, par: Proc) {
+    debug_assert(proc_held()); // spawn's
     c.set(PCB_SIGIGN, par.get(PCB_SIGIGN));
     inherit_mask(c, par);
 }
 
 // A new thread or process `t`, started by thread `p`: it starts with p's mask.
 pub fn inherit_mask(t: Proc, p: Proc) {
+    debug_assert(proc_held()); // spawn's or thread start's
     t.set(PCB_SIGMASK, p.get(PCB_SIGMASK));
     renote(t);
 }
