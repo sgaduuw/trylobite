@@ -34,6 +34,8 @@ mod wait;
 mod word;
 
 use proc::Proc;
+use proc::lock_proc;
+use proc::unlock_proc;
 
 // The next process to run, made ST_RUNNING: its record, or 0 when none is
 // ready (kernel/sched.s, pick; stuck says what then).
@@ -117,7 +119,11 @@ pub fn on_kill(p: Word) {
 // Thread `p` may have a signal to take: act on one. 1 when it parks instead, its
 // process stopped, and another is to run (kernel/trap.s, on_signal).
 pub fn take_signal(p: Word) -> Word {
-    if signal::take(Proc::at(p)) { 1 } else { 0 }
+    // Under PROC: a signal taken may end or stop the process.
+    lock_proc();
+    let parks = signal::take(Proc::at(p));
+    unlock_proc();
+    if parks { 1 } else { 0 }
 }
 
 // Run the system call of thread `p`: 0 when it goes on, 1 when another is to run,

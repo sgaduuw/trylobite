@@ -19,6 +19,8 @@ use layout::SIGKILL;
 use layout::SIGTERM;
 use layout::ST_RECEIVE;
 use proc::Proc;
+use proc::lock_proc;
+use proc::unlock_proc;
 use sched;
 use signal;
 
@@ -53,10 +55,10 @@ fn start(stage: Word) {
     while q.addr() < end {
         if concerns(stage, q) {
             if stage == LAST {
-                signal::post(q, SIGKILL);
+                signal::post_held(q, SIGKILL);
             } else {
-                signal::post(q, SIGTERM);
-                signal::post(q, SIGCONT); // a stopped one could not act on it
+                signal::post_held(q, SIGTERM);
+                signal::post_held(q, SIGCONT); // a stopped one could not act on it
             }
         }
         q = q.next();
@@ -66,8 +68,14 @@ fn start(stage: Word) {
 // A process has ended (wait.tst, release), or (`late`) a stage's time is up
 // (sched.tst, wake_sleepers): go on once nobody is left that the stage waits for.
 // The servers may still be busy after the last of the programs: idle powers off
-// when they are not.
+// when they are not. Under PROC, as start posts signals; both callers hold nothing.
 pub fn step(late: bool) {
+    lock_proc();
+    steps(late);
+    unlock_proc();
+}
+
+fn steps(late: bool) {
     let mut late = late;
     while kdata::down() != 0 {
         let stage = kdata::down();

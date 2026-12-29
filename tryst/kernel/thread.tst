@@ -72,6 +72,7 @@ use mem::lookup;
 use names;
 use proc::Proc;
 use proc::is_pid;
+use proc::proc_held;
 use signal;
 use space::ptbr;
 use spawn::claim;
@@ -295,6 +296,7 @@ fn word_is(p: Proc, at: Word, value: Word, grows: bool) -> Word {
 // its threads killed, so each goes the next time the kernel would run it
 // (on_kill), and make those that wait ready for that.
 pub fn end(own: Proc, how: Word, code: Word) {
+    debug_assert(proc_held()); // its fields are PROC's, KILLED with each P
     if own.get(PCB_ENDING) != 0 {
         return;
     }
@@ -340,6 +342,7 @@ pub fn on_kill(p: Proc) {
 // ST_ZOMBIE for one; when the process is ending, nobody will join, and the slot is
 // free at once.
 pub fn bury(t: Proc) {
+    debug_assert(proc_held()); // the process's THREADS (wait::release)
     let own = t.space();
     let tid = t.pid();
     t.lock(); // as wait.tst's bury: gone first, so no call reaches it now

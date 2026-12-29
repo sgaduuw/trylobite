@@ -271,7 +271,7 @@ pub fn stopped(c: Proc) {
         }
         q = q.next();
     }
-    signal::post(Proc::of(parent), SIGCHLD);
+    signal::post_held(Proc::of(parent), SIGCHLD); // stop holds PROC
 }
 
 // Whether `q` is a thread of process number `parent` in waitpid for `c` with
@@ -318,7 +318,7 @@ pub fn group_orphaned(p: Proc) -> Word {
 // session leaves.
 pub fn orphaned(q: Proc) {
     if q.get(PCB_STOP) != 0 {
-        signal::post(q, SIGHUP);
-        signal::post(q, SIGCONT);
+        signal::post_held(q, SIGHUP); // bury holds PROC
+        signal::post_held(q, SIGCONT);
     }
 }

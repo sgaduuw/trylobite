@@ -59,7 +59,7 @@ def test_the_kernel_fences_a_device_reset():
 def test_a_process_lets_go_of_its_devices_before_its_pages():
     # Too short a time between the two for a run to hit.
     tryst = code(ROOT / "tryst" / "kernel" / "wait.tst")
-    m = re.search(r"fn release\(.*?^\}", tryst, re.M | re.S)
+    m = re.search(r"fn releases\(.*?^\}", tryst, re.M | re.S)
     calls = re.findall(r"devices::ended|space::free", m[0])
     assert calls == ["devices::ended", "space::free"]
 
