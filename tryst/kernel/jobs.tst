@@ -51,12 +51,17 @@ use layout::WAIT_STOPPED;
 use layout::WAIT_UNTRACED;
 use proc::Proc;
 use proc::is_pid;
+use proc::lock_proc;
+use proc::proc_held;
+use proc::unlock_proc;
 use signal;
 use wait::child;
 use wait::drives_any;
 
-// A new process `c` of process `par` (spawn): the group par chose.
+// A new process `c` of process `par` (spawn, under its PROC): the group par
+// chose.
 pub fn join(c: Proc, par: Proc) {
+    debug_assert(proc_held()); // the groups are PROC's (design 3.3)
     let chose = par.get(PCB_CPGRP);
     c.set(PCB_PGRP, if chose == 0 {
         par.get(PCB_PGRP)
@@ -114,8 +119,17 @@ fn refused(g: Word) -> Word {
     if is_pid(g) { E_PERM } else { E_INVAL }
 }
 
-// setpgrp(pid, pgrp, held).
+// setpgrp(pid, pgrp, held). Under PROC, as are the other calls here: the
+// groups, and the parents descends walks, are its.
 pub fn setpgrp(p: Proc) -> Word {
+    lock_proc();
+    let r = sets(p);
+    unlock_proc();
+    r
+}
+
+fn sets(p: Proc) -> Word {
+    debug_assert(proc_held());
     let me = p.space();
     let pid = p.get(PCB_A1);
     let g = p.get(PCB_A2);
@@ -187,6 +201,14 @@ fn choose(me: Proc, g: Word, held: Word) -> Word {
 
 // getpgrp(pid).
 pub fn getpgrp(p: Proc) -> Word {
+    lock_proc();
+    let r = gets(p);
+    unlock_proc();
+    r
+}
+
+fn gets(p: Proc) -> Word {
+    debug_assert(proc_held());
     let pid = p.get(PCB_A1);
     if pid == FOR_SELF {
         return p.space().get(PCB_PGRP);
@@ -197,8 +219,17 @@ pub fn getpgrp(p: Proc) -> Word {
     }
 }
 
-// killpg(pgrp, for, sig).
+// killpg(pgrp, for, sig). PROC is held over the whole walk, so no member is
+// buried, and its slot taken by another, between its test and its signal.
 pub fn killpg(p: Proc) -> Word {
+    lock_proc();
+    let r = kills(p);
+    unlock_proc();
+    r
+}
+
+fn kills(p: Proc) -> Word {
+    debug_assert(proc_held());
     let g = p.get(PCB_A1);
     let on_behalf = p.get(PCB_A2);
     let sig = p.get(PCB_A3);
@@ -225,7 +256,7 @@ pub fn killpg(p: Proc) -> Word {
         if is_member(q, g) && reaches(p, root, q) {
             found = true;
             if sig != 0 {
-                let did = signal::post(q, sig);
+                let did = signal::post_held(q, sig);
                 if did == KILL_STOPPED || did == KILL_CAUGHT && r == 0 {
                     r = did;
                 }
@@ -249,6 +280,7 @@ fn reaches(p: Proc, root: Option[Word], q: Proc) -> bool {
 // parent waiting for it with WAIT_UNTRACED hears so now, else a later waitpid
 // will (PCB_STOPWAIT); the parent is sent SIGCHLD.
 pub fn stopped(c: Proc) {
+    debug_assert(proc_held()); // stop's
     let parent = c.get(PCB_PARENT);
     if !is_pid(parent) {
         return;
@@ -291,6 +323,14 @@ fn waits_untraced(q: Proc, parent: Word, c: Proc) -> bool {
 // SIGTTIN. A call of its own, not a word of proc's: it scans the process
 // table, which proc, called for every process by ps and top, should not.
 pub fn group_orphaned(p: Proc) -> Word {
+    lock_proc();
+    let r = orphans(p);
+    unlock_proc();
+    r
+}
+
+fn orphans(p: Proc) -> Word {
+    debug_assert(proc_held());
     let g = p.get(PCB_A1);
     if !is_pid(g) {
         return E_INVAL;
@@ -317,6 +357,7 @@ pub fn group_orphaned(p: Proc) -> Word {
 // catches or ignores it, and SIGCONT, as Unix does to a stopped group its
 // session leaves.
 pub fn orphaned(q: Proc) {
+    debug_assert(proc_held()); // bury's
     if q.get(PCB_STOP) != 0 {
         signal::post_held(q, SIGHUP); // bury holds PROC
         signal::post_held(q, SIGCONT);

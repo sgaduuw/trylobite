@@ -658,6 +658,26 @@ def test_only_signal_tst_writes_the_signal_fields_proc_owns():
     assert writes["signal.tst"] >= 7  # all of them seen, not a broken pattern
 
 
+SCHED_WRITES = (
+    r"\.set\(\s*PCB_(?:QUEUED|LISTED)\b"
+    r"|kdata::set_(?:nrun|run_head|nsleep|sleepers|next_wake)\("
+)
+
+
+def test_only_sched_tst_writes_the_run_queue_and_sleepers_list():
+    # SCHED's (design 3.3): sched.tst writes them under its take, or in a
+    # function that asserts it; kernel/*.s writes none of them.
+    kernel = Path(__file__).parent.parent / "tryst" / "kernel"
+    writes = {}
+    for path in sorted(kernel.glob("*.tst")):
+        text = re.sub(r"//.*", "", path.read_text())
+        n = len(re.findall(SCHED_WRITES, text))
+        if n:
+            writes[path.name] = n
+    assert list(writes) == ["sched.tst"]
+    assert writes["sched.tst"] >= 15  # all of them seen, not a broken pattern
+
+
 def asm(*lines: str) -> str:
     """Kernel assembly, one instruction a line, indented as the kernel's."""
     return "".join(f"        {line}\n" for line in lines)

@@ -5,7 +5,8 @@
 // permissions itself.
 //
 // The ids are the process's own, in its first thread's record: a thread reads and
-// changes them through `Proc::space()`.
+// changes them through `Proc::space()`. They are PROC's (design 3.3): the calls
+// here take it, and spawn holds it to inherit or give them.
 
 use layout::CRED;
 use layout::CR_RUID;
@@ -30,6 +31,9 @@ use layout::PCB_SUID;
 use layout::ROOT_UID;
 use mem::record;
 use proc::Proc;
+use proc::lock_proc;
+use proc::proc_held;
+use proc::unlock_proc;
 use word::copy;
 use word::load;
 
@@ -37,6 +41,7 @@ use word::load;
 // gives them (include/layout.s). Init has none to copy, and its zeroed record
 // makes it root.
 pub fn inherit(c: Proc, par: Proc) {
+    debug_assert(proc_held());
     copy(c.addr() + PCB_RUID - 1, par.addr() + PCB_RUID - 1, CRED)
 }
 
@@ -73,6 +78,7 @@ impl RunAs {
     // these. Real ids too, so that a child root starts as another user has no 0
     // left among its ids to setuid back to.
     pub fn give(self, c: Proc) {
+        debug_assert(proc_held());
         set(c, PCB_EUID, self.uid);
         set(c, PCB_SUID, self.uid);
         set(c, PCB_EGID, self.gid);
@@ -110,6 +116,14 @@ pub fn may_signal(p: Proc, q: Proc) -> bool {
 // getcred(pid, buffer): the CR_ words of process pid, or of the caller for
 // FOR_SELF, at buffer.
 pub fn getcred(p: Proc) -> Word {
+    lock_proc();
+    let r = gets(p);
+    unlock_proc();
+    r
+}
+
+fn gets(p: Proc) -> Word {
+    debug_assert(proc_held());
     let pid = p.get(PCB_A1);
     if pid != FOR_SELF && !Proc::lives(pid) {
         return E_NOPROC;
@@ -130,6 +144,14 @@ pub fn getcred(p: Proc) -> Word {
 // Root may name any id; anyone else only one of the three it has. All change or
 // none does.
 pub fn set_ids(p: Proc, first: Word) -> Word {
+    lock_proc();
+    let r = sets(p, first);
+    unlock_proc();
+    r
+}
+
+fn sets(p: Proc, first: Word) -> Word {
+    debug_assert(proc_held());
     let me = p.space();
     let root = is_root(me);
     let r = me.get(first);
@@ -155,6 +177,14 @@ pub fn set_ids(p: Proc, first: Word) -> Word {
 // setgroups(buffer, n): the caller's supplementary groups are the n words at
 // buffer. Only root may.
 pub fn setgroups(p: Proc) -> Word {
+    lock_proc();
+    let r = groups(p);
+    unlock_proc();
+    r
+}
+
+fn groups(p: Proc) -> Word {
+    debug_assert(proc_held());
     let me = p.space();
     if !is_root(me) {
         return E_PERM;

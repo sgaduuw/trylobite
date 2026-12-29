@@ -34,6 +34,8 @@ use layout::ST_SLEEP;
 use layout::ST_STOPPED;
 use layout::ST_ZOMBIE;
 use proc::Proc;
+use proc::lock_proc;
+use proc::unlock_proc;
 use signal;
 use word::Time;
 use word::load;
@@ -233,6 +235,7 @@ fn wake_sleepers() {
 // none, sleepers and next_wake say when the earliest left waits for; finding
 // one, they wait for the pass that finds none.
 fn next_due(now: Time) -> Word {
+    debug_assert(lock::held(kdata::sched_lk()));
     let mut any = false;
     let mut first = now;
     let list = kdata::sleep_at();
@@ -293,6 +296,7 @@ pub fn sleeps_until(p: Proc, at: Time) {
 
 // Have the clock call wake_sleepers at `at`, or before. Under SCHED.
 fn wake_at(at: Time) {
+    debug_assert(lock::held(kdata::sched_lk()));
     kdata::set_next_wake(sooner(kdata::next_wake(), at, kdata::sleepers() != 0));
     kdata::set_sleepers(1);
 }
@@ -352,10 +356,15 @@ pub fn unlist(s: Proc) {
 pub fn stuck() -> Word {
     debug_assert(lock::held(kdata::sched_lk()));
     if kdata::down() != 0 {
-        // It takes no PROC yet (only C, to power off, after SCHED in the
-        // order); once PROC lands (B6), this gives SCHED, takes PROC then
-        // SCHED, and decides again (5.4).
+        // Shutting down: idle may power off, under PROC, which comes before
+        // SCHED (design 5.4), and tests down again under it. The run queue is
+        // not tested again once SCHED is back: under the kernel lock nothing
+        // joins it meanwhile, and C2 adds that test with the idle-list rule.
+        give();
+        lock_proc();
+        take();
         down::idle(); // it may power off
+        unlock_proc();
         return 0; // the clock goes on with it
     }
     // A process running on another hart can still send or spawn, and an armed

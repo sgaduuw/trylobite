@@ -102,7 +102,9 @@ pub fn info(p: Proc) -> Word {
         store_tryte(b.at(PI_NAME + k), load_tryte(q.addr() + PCB_NAME + k));
     }
     // Signals: the slot's own mask, as a thread's is its own, and its
-    // process's actions (consd's SIGTTIN decides by them).
+    // process's actions (consd's SIGTTIN decides by them). Read without the
+    // PROC they are under (design 3.3): each is one word, and what consd
+    // decides by them is old by the time this returns, with PROC or without.
     store(b.at(PI_SIGMASK), q.get(PCB_SIGMASK));
     store(b.at(PI_SIGIGN), q.space().get(PCB_SIGIGN));
     store(b.at(PI_SIGCATCH), q.space().get(PCB_SIGCATCH));
