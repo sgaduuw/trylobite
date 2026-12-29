@@ -348,11 +348,19 @@ pub fn unlist(s: Proc) {
     give();
 }
 
-// stuck (lib.tst), holding the SCHED pick held on to. Its table walk stands in
-// for the design's idle-list rule (5.4) until C2: under the kernel lock a hart
-// awake on another runs a record ST_RUNNING.
+// stuck (lib.tst), holding the SCHED pick held on to. It decides only when
+// every other hart waits for work (design 5.4): one awake gets here itself
+// before it waits, and decides then, so this one waits for work instead. A
+// hart is awake while started and not on the idle list, both counted under
+// SCHED; a record's state could not say so once a call runs without the
+// kernel lock, as a caller asleep in ST_CALL can be on a hart still in the
+// kernel. A hart that goes rings one that waits (harts.tst, leaves), so it
+// decides again.
 pub fn stuck() -> Word {
     debug_assert(lock::held(kdata::sched_lk()));
+    if kdata::nup() - kdata::nidle() > 1 {
+        return 0; // another hart is awake: it decides
+    }
     if kdata::down() != 0 {
         // Shutting down: idle may power off, under PROC, which comes before
         // SCHED (design 5.4), and tests down again under it. The run queue is
@@ -384,17 +392,14 @@ pub fn stuck() -> Word {
         }
         kdata::set_sleepers(0);
     }
-    // With nothing running anywhere, someone still waiting means nobody will
-    // wake them; a server asleep in receive is not stuck: it has nobody left
-    // to serve.
+    // With every other hart waiting for work, someone still waiting means
+    // nobody will wake them; a server asleep in receive is not stuck: it has
+    // nobody left to serve.
     let mut stuck = 1;
     let mut q = Proc::of(0);
     let end = Proc::end();
     while q.addr() < end {
         let s = q.state();
-        if s == ST_RUNNING {
-            return 0;
-        }
         if s == ST_RECV
             || s == ST_CALL
             || s == ST_REPLY

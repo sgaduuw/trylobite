@@ -192,6 +192,39 @@ def test_a_hart_held_by_a_process_making_system_calls_still_leaves():
     assert "trylobite: hart 1 left" in result.console
 
 
+def test_a_hart_that_leaves_wakes_the_one_that_waited_for_it():
+    # Init's child runs on hart -1 while init, kept busy on hart 0 till
+    # then, waits for a message nobody sends; hart 0, with hart -1 awake,
+    # leaves the verdict to it and waits (design 5.4). Hart -1 is asked to
+    # go, and does once the child exits: it must wake hart 0 to decide, with
+    # nothing queued. Else hart 0 sleeps until the next thing that could
+    # wake it, the plug-in long after, and says deadlock only then. (Init
+    # spins to 240000 so the child is not still waiting to be spawned.)
+    init = f"""{start(1)}
+1:      csrr  t0, time
+        li    t1, 240000
+        blt   t0, t1, 1b
+        li    a0, SYS_RECV
+        sys
+    """
+    events = {"unplug": [(250_000, -1)], "plug": [(3_000_000, -1)]}
+    # The child exits soon after hart -1 is asked to go, inside one slice:
+    # the hart goes at the pick that follows, with nothing to hand back.
+    child = f"""
+1:      csrr  t0, time
+        li    t1, 252000
+        blt   t0, t1, 1b
+        li    a0, SYS_HART
+        sys
+        {exit_with("a0")}
+    """
+    result = run(init, child, harts=2, max_steps=5_000_000, **events)
+    assert result.code_of(1) == -1  # the child did run on hart -1
+    assert "trylobite: hart -1 left" in result.console
+    assert "deadlock" in result.console, result.console[-300:]
+    assert "trylobite: hart -1 joined" not in result.console, result.console[-300:]
+
+
 @pytest.mark.parametrize("hart", [4, -4])
 def test_the_ends_of_the_middle_nine_are_woken_for_work(hart):
     # The hart has waited since it joined when the work is made, and nothing

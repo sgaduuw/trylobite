@@ -33,7 +33,7 @@ klock:  .word 0                        # the kernel lock, K: 0 while free, else 
                                        # hart holding it, from 1 (kernel/lock.s)
 sched_lk:   .word 0                    # SCHED: the run queue, the sleepers' list,
                                        # sleepers and next_wake, the load averages,
-                                       # idle_harts, nidle and leaving
+                                       # idle_harts, nidle, nup and leaving
 pages_lk:   .word 0                    # PAGES: free_head, free_count, fresh_page
 clock_lk:   .word 0                    # CLOCK: clock_secs, clock_us, booted
 con_lk:     .word 0                    # C: the console, log_pos and the log page
@@ -44,6 +44,8 @@ names_lk:   .word 0                    # NAMES: names
 dev_lk:     .word 0                    # DEV: irq_armed, drivers, the entropy pool
 idle_harts: .words NHART               # 1: the hart waits for work, by index
 nidle:  .word 0                        # how many idle_harts entries are 1
+nup:    .word 1                        # harts started and not gone, hart 0 from
+                                       # boot: those of them not idle are awake
 leaving: .words NHART                  # 1: the platform asked the hart to go
 
 irq_armed: .word 0                     # sources armed by their drivers
