@@ -98,7 +98,8 @@ value that is a moment old. Each such reader says why.
 | `sleepers`, `next_wake`, `next_wakeh` | `wake_sleepers`, `sleeps_until`, `wake_at`, `stuck` | `due`, `resume`, `idle` | `SCHED`. `idle` reads the pair inside its `SCHED` hold (`sched.s`, the timer setup before `wfi`). `resume` takes no `SCHED` on every path (TRACED: `trap.s` reads the pair before the retry branch), so it reads high, low, high again until the high word holds; a stale time only makes the timer early or late by one wake, which `due` corrects |
 | `sleep_at[]`, `nsleep` | `sleeps_until`, `wake_sleepers`, `unlist` | `any_sleeps` | `SCHED` |
 | `run_at[]`, `run_head`, `nrun` | `enqueue`, `pick`, `unlist` | the same | `SCHED` |
-| `idle_harts[]`, `nidle` | `idle`, `harts::ring` | `wake_one`, `ask_to_leave`, `stuck` | `SCHED` |
+| `idle_harts[]`, `nidle` | `idle`, `harts::ring` | `wake_one`, `ask_to_leave`, `leaves`, `stuck` | `SCHED` |
+| `nup` | `harts::start`, `harts::leaves` | `stuck` | `SCHED` |
 | `leaving[]` | `harts::start`, `ask_to_leave`, `hart_leave` | `pick` | `SCHED` |
 | `irq_armed`, `drivers[]` | `devices::drive`, `arm`, `disarm`, `ended` | `interrupts`, `stuck`, `drives_any`, `drives` | `DEV`. `stuck` reads `irq_armed` racily under the all-idle rule (section 5.4) |
 | `clock_secs`, `clock_us`, `booted` | `step_clock`, boot | `clock`, `info` | `CLOCK` |
@@ -348,9 +349,31 @@ A answers "wait" because hart B is awake. B is awake only to leave
 (`ask_to_leave` rang it): it runs nothing and the queue stays empty.
 `hart_leave` rings only while something is queued, so A is never rung, and
 a machine that should power off idles instead. `hart_leave` must ring an
-idle hart whatever the queue holds, so that hart decides again. It lands
-with the rule, in C2: under `K`, `stuck`'s table walk stands in for the
-rule, since a hart awake on another runs a record `ST_RUNNING`.
+idle hart whatever the queue holds, so that hart decides again.
+
+Both landed in C1a (2026-12-29), ahead of C2, where they were planned.
+Until then `stuck`'s table walk stood in for the rule: under `K`, a hart
+awake on another runs a record `ST_RUNNING`. C1 breaks that. A call
+without `K` puts its caller in `ST_CALL` before it readies the server
+(`ipc::start_call`), so for a moment no record runs while a hart is
+still in the kernel, and the walk calls a deadlock that is not one.
+MEASURED on a scratch probe (SYS_CALL given `K` around `on_syscall`,
+the window widened): main powered off with "deadlock" before the caller
+exited, at three timings; with the rule the caller finished; main with
+the probe and the sleep moved past the call finished too. C1b keeps
+that scenario as a test, with a hold hook in place of the widened
+window.
+
+"Awake" is counted, not read from the hart controller: `nup`, the harts
+started and not gone, under `SCHED` (`harts::start` adds one,
+`harts::leaves` takes one), less `nidle`. A hart rung is off the list at
+once (`ring`), so it counts awake until it waits again. A hart woken by
+its timer or an interrupt stays on the list until it takes `SCHED`; the
+first paragraph's order (off the list before anything else) holds
+while `idle` takes `K` before `SCHED`, since `stuck`'s hart holds `K`
+then. C2, which drops `K` from `idle`, must keep that order. `HC_STATE`
+would be wrong both ways: a hart plugged in is present before it is
+started, and one leaving is present until it stops.
 
 B6d takes `PROC` for `down::idle` as above, but does not test the run
 queue again once `SCHED` is back: under `K` nothing joins it in between,
@@ -629,7 +652,8 @@ speedup is expected from these PRs; their cost is measured (section 9).
   and `idle` gives it after its insert. `wake_sleepers` collects one due
   sleeper at a time and scans again after acting, so it needs no room for
   what it collects. `wake_one` keeps its unlocked first look. `stuck` runs in
-  the hold but keeps its table walk: the idle-list rule moves to C2. See
+  the hold but keeps its table walk: the idle-list rule moved to C2, then
+  to C1a (5.4). See
   docs/decisions/2026-12-27-the-scheduler-lock.md.
 - **B4. Records:** `P[x]` at all 43 state changes and every field of
   3.3 it owns, `try`-or-restart in `receive`, burial's gone mark. In
@@ -780,10 +804,12 @@ After phase B, that is every path. Drop it hottest first, one PR each,
 so each speedup and each new concurrency is measured and tested alone:
 
 - **C1.** `call`, `receive`, `reply`, `read`, `write`, `iocall`, the
-  copies' locked parts.
-- **C2.** The timer, `pick`, `requeue`, `idle`. With them, `stuck`'s
-  idle-list rule (5.4) and `hart_leave`'s ring, and `resume`'s read of
-  `next_wake` high, low, high (3.1), which `K` makes needless until then.
+  copies' locked parts. C1a first, under `K`: `stuck`'s idle-list rule
+  and `hart_leave`'s ring (5.4), which a call without `K` needs. C1b
+  then drops `K` from the calls.
+- **C2.** The timer, `pick`, `requeue`, `idle`. With them, `resume`'s read
+  of `next_wake` high, low, high (3.1), which `K` makes needless until
+  then, and `idle` taking itself off the list before anything else (5.4).
   And `pick`'s `leaving`, read before its `SCHED` hold: `ask_to_leave` can
   land between that read and `idle`'s insert, find the hart not yet on the
   list and not ring it, so `leaving` is tested again inside the hold.
