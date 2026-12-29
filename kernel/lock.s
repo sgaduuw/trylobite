@@ -175,8 +175,9 @@ ptry:
 
 # klock_take, klock_give: K. As ltake and lgive. With checks, a give of K
 # while it holds any other lock panics: it gives K to run a process, to
-# idle or to copy without it (kunlock), and a lock it kept, a P above all, would be held by a hart in
-# neither, so the next to take it would wait for ever.
+# idle or to run a call without it (retry), and a lock it kept, a P above
+# all, would be held by a hart in neither, so the next to take it would
+# wait for ever.
 klock_take:
         la    t0, klock
         li    t1, LOCK_K
@@ -380,22 +381,9 @@ kpgive:
         addi  t0, a0, PCB_LOCK
         j     pgive
 
-# kunlock, krelock(thread): K given and taken again, for the kernel's
-# Tryst, around a copy made without it (ipc.tst, copy_call); krelock folds
-# what it waited into the thread's PCB_TLOCK, or with 0 into none, as a
-# starting hart takes K (ksecondary). kunlock waits copy_hold steps
-# after it gives K, 0 but in tests, so that another hart may act in the
-# copy's window.
-kunlock:
-        mv    t5, ra
-        call  klock_give
-        lw    t0, copy_hold
-1:      blez  t0, 2f
-        addi  t0, t0, -1
-        j     1b
-2:      mv    ra, t5
-        ret
-
+# krelock(thread): K taken, and what it waited folded into the thread's
+# PCB_TLOCK, or with 0 into none: a starting hart (ksecondary), a call
+# that ran without it (syscall.s, ktrap).
 krelock:
         mv    a1, ra
         call  klock_take
@@ -407,6 +395,15 @@ krelock:
         call  hclose
         mv    ra, a1
         ret
+
+# khold(at): wait as many steps as the word at a0 says, 0 but in tests, so
+# that another hart may act in a window (ipc.tst: copy_hold, call_hold).
+khold:
+        lw    t0, 0(a0)
+1:      blez  t0, 2f
+        addi  t0, t0, -1
+        j     1b
+2:      ret
 
 # A take out of order, a give of a lock it does not hold, or of K while
 # it holds another, a driver's

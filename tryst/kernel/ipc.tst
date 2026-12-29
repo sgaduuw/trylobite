@@ -26,6 +26,7 @@
 // every caller counted halted there, and sleeps without the lap of the set.
 
 use desc;
+use kdata;
 use layout::E_FAULT;
 use layout::E_FULL;
 use layout::E_INVAL;
@@ -76,6 +77,7 @@ use layout::ST_EXITED;
 use layout::ST_RECEIVE;
 use layout::ST_RECV;
 use layout::ST_REPLY;
+use lock;
 use mem::page_left;
 use mem::user_at;
 use mem::lookup;
@@ -180,6 +182,7 @@ pub fn call(p: Proc) -> bool {
 fn start_call(p: Proc, q: Proc) {
     p.set(PCB_PEER, q.pid());
     p.enter(ST_CALL);
+    lock::hold(kdata::call_hold()); // a window, in tests: p asleep, q not yet rung
     // Here is the only place a process starts to call; take and Proc::ready,
     // the ways out, unmark it.
     q.mark_calling(p.pid());
@@ -204,11 +207,14 @@ pub fn receive(p: Proc) -> bool {
     loop {
         p.set(PCB_SERVES, 1);
         if p.get(PCB_PENDING) != 0 {
+            // Cleared first, as take_notice may give p's lock (interrupted_caller),
+            // and a notice made then rouses it again.
+            p.set(PCB_PENDING, 0);
             if take_notice(p) {
+                p.set(PCB_PENDING, 1); // more may be left
                 p.unlock();
                 return false;
             }
-            p.set(PCB_PENDING, 0); // none left
         }
         let callers = p.get(PCB_CALLERS);
         if callers == 0 {
@@ -237,22 +243,22 @@ pub fn receive(p: Proc) -> bool {
         }
         // A caller above p is taken in order. One below it would be a take out of
         // order (design 6): it is tried, and if another hart holds it, p's lock
-        // goes and both are taken lowest first, and the caller is tested again,
-        // as it may have halted or left the call meanwhile; if it has, p chooses
-        // again. A notice that came while p's lock was given waits for the next
-        // receive, as one coming just after the take would. Under K nothing can
-        // come in that window, so the test again is always true for now and its
-        // false way untested: the step that takes K off receive must test it.
+        // goes and both are taken lowest first. Either way the caller is tested
+        // again under its lock, as the walk read it without: its process may
+        // have stopped since (signal::stop writes the stop before it gives the
+        // caller's lock, and marks only a held call, so a call taken now would
+        // be a stopped job's), or, with p's lock given, it may have left the
+        // call. If so, p chooses again. A notice that came while p's lock was
+        // given waits for the next receive, as one coming just after the take
+        // would.
         let c = Proc::of(n);
-        let mut got = true;
         if c.addr() > p.addr() {
             c.lock();
         } else if !c.try_lock() {
             p.unlock();
             p.lock_with(c);
-            got = may_take(p, n);
         }
-        if got {
+        if may_take(p, n) {
             take(p, c);
             c.unlock();
             p.unlock();
@@ -296,11 +302,14 @@ fn take_notice(p: Proc) -> bool {
     // reader handed what was typed after Ctrl-Z). Each mark names a call once, so
     // it cannot keep the others waiting.
     if p.get(PCB_INTRS) != 0 {
+        // Cleared first: the walk may give p's lock, and a mark made then sets
+        // it again (mark_held), to be found by the next receive.
+        p.set(PCB_INTRS, 0);
         let c = interrupted_caller(p);
         if c != NONE {
+            p.set(PCB_INTRS, 1); // more may be left, past c
             return notice(p, NOTE_INTR, c);
         }
-        p.set(PCB_INTRS, 0); // none left
     }
     // The others in turn: in a fixed order a kind that waits again by each
     // receive (an alarm the server sets anew, already due when it receives)
@@ -384,15 +393,30 @@ fn notice(p: Proc, what: Word, of: Word) -> bool {
 // mask lets in waits, or its process is stopped), or NONE. Each mark for `p` it
 // passes is cleared, so a mark names a call at most once, and a mark whose call
 // was answered, whose signal was taken, or whose stop was undone, since names
-// nobody.
+// nobody. The walk reads each record without its lock, and a caller it reads
+// as p's may by now call another server, whose mark it would erase: so the
+// mark is tested again, and cleared, under the caller's lock, which mark_held
+// holds too (design 5.8). One below p is tried, and if another hart holds it,
+// p's lock goes and both are taken lowest first, as receive takes a caller.
 fn interrupted_caller(p: Proc) -> Word {
     let me = p.pid();
     let mut c = Proc::of(0);
     let end = Proc::end();
     while c.addr() < end {
-        if c.get(PCB_INTR) != 0 && c.get(PCB_PEER) == me {
-            c.set(PCB_INTR, 0);
-            if c.state() == ST_REPLY && signal::should_answer(c) {
+        if c != p && c.get(PCB_INTR) != 0 && c.get(PCB_PEER) == me {
+            if c.addr() > p.addr() {
+                c.lock();
+            } else if !c.try_lock() {
+                p.unlock();
+                p.lock_with(c);
+            }
+            let mine = c.get(PCB_INTR) != 0 && c.get(PCB_PEER) == me;
+            if mine {
+                c.set(PCB_INTR, 0);
+            }
+            let answer = mine && c.state() == ST_REPLY && signal::should_answer(c);
+            c.unlock();
+            if answer {
                 return c.pid();
             }
         }
@@ -610,19 +634,16 @@ pub const COPY_UNLOCKED: Word = 570;
 
 // kernel/lock.s: give the kernel lock, and take it again, counting the ticks
 // waited into hart_lock and the thread's PCB_TLOCK.
-extern fn kunlock();
-extern fn krelock(thread: Proc);
-
 // copy_mem for server `p`, which holds client `c`'s call: a long copy is made
-// with the kernel lock given. Both ranges are checked whole under the lock
-// first, which may grow a stack; then `c` is pinned (PCB_PINNED), so its pages
-// stay while the bytes go: only `p` can answer its call, `p` cannot end while it
+// with `c`'s lock given. Both ranges are checked whole under the lock first,
+// which may grow a stack; then `c` is pinned (PCB_PINNED), so its pages stay
+// while the bytes go: only `p` can answer its call, `p` cannot end while it
 // copies, and thread::end leaves a pinned thread for the unpin to ready. The
 // copy's walk finds only pages the check found, as a page, once mapped, stays
 // while its process lives (space.tst). `p`'s own pages stay as `p` is a live
 // thread of its space. The caller holds `c`'s lock, which it gives for the
-// bytes, as every lock is given with the kernel lock (kernel/lock.s,
-// klock_give), and takes again to unpin.
+// bytes and takes again to unpin. The call runs without K (C1): no lock is
+// held while the bytes go.
 fn copy_call(p: Proc, c: Proc, src: Proc, at: Word, dst: Proc, to: Word, n: Word) -> Word {
     if n <= COPY_UNLOCKED {
         return copy_mem(src, at, dst, to, n);
@@ -632,9 +653,8 @@ fn copy_call(p: Proc, c: Proc, src: Proc, at: Word, dst: Proc, to: Word, n: Word
     }
     c.set(PCB_PINNED, 1);
     c.unlock();
-    unsafe { kunlock() };
+    lock::hold(kdata::copy_hold()); // the copy's window, in tests
     chunks(src, at, dst, to, n, true);
-    unsafe { krelock(p) }; // p's wait, as ktrap counts its own
     c.lock();
     c.set(PCB_PINNED, 0);
     if c.get(PCB_KILLED) != 0 && c.state() == ST_REPLY {

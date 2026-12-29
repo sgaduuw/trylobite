@@ -125,6 +125,9 @@ const MICROS: Word = 1000000;
 // a5. A call that gives a value has it stored in the saved a0 here; the others,
 // which may block, end the caller or set more registers, do so themselves.
 pub fn run(p: Proc) -> Word {
+    // A call in free_calls comes without K (kernel/trap.s, ktrap and retry),
+    // every other with it.
+    debug_assert(lock::held(kdata::klock()) != kdata::frees_k(p.get(PCB_A0)));
     let r = match p.get(PCB_A0) {
         SYS_PUTC => {
             console::putc(p.get(PCB_A1));

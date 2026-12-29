@@ -1198,8 +1198,14 @@ def notice_steps(rounds: int) -> int:
 # checked builds (#234, B4c-3; detrytus 2828e87), 3,159 and 7,997, and with
 # the walk back 4,641 and 9,533. Measured 2026-12-30 with receive taking
 # the kinds of notice in turn (take_notice, PCB_NOTE_NEXT): 3,278 and 8,243,
-# against 3,205 and 8,062 on main then.
-STEPS_PER_NOTICE = 8_800 if CHECKED else 3_900
+# against 3,205 and 8,062 on main then. Measured 2026-12-29 with call,
+# receive and reply run without K (#234, C1b; detrytus 2828e87): 3,479 and
+# 8,785, and with the walk back 4,961 and 10,321. A receive woken in its
+# sleep runs again giving K, in a counters window of its own, and takes K
+# after.
+# Measured 2026-12-30 with both, C1b on #460: 3,563 and 8,884 (the walk
+# back not measured again).
+STEPS_PER_NOTICE = 9_500 if CHECKED else 4_200
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)
@@ -2928,3 +2934,70 @@ pinfo:  .words PROCINFO / 3
     kill, now, state, copied, before, after, how = said(result)
     assert before < now < after, result.console  # the kill came in the window
     assert (kill, state, copied, how) == (0, k["ST_REPLY"], 0, k["WAIT_KILLED"])
+
+
+# --- calls without the kernel lock (#234, C1) ---------------------------------
+
+# kernel/data.s: how long start_call's window lasts, the caller in ST_CALL and
+# its server not yet rung.
+CALL_HOLD = "call_hold: .word 0"
+
+
+@pytest.mark.parametrize("harts", [2], indirect=True)
+def test_a_hart_held_in_a_call_is_not_taken_for_asleep():
+    # Two harts. The caller (process 2) calls ADDER on one and is held in
+    # start_call's window (call_hold): it has entered ST_CALL, so it looks
+    # asleep, while its hart runs the call without K. Init, on the other hart,
+    # then waits for a message nobody sends, and its hart finds nothing to run:
+    # every thread looks asleep, yet the call goes on. That hart must not say
+    # deadlock (design 5.4, the idle-list rule): the caller ends once the call
+    # is answered, and the deadlock, real by then, comes after. Init prints
+    # the clock as it waits, the caller the clock either side of its call and
+    # the call's result.
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+1:      csrr  t0, time
+        li    t1, 302000
+        blt   t0, t1, 1b
+        csrr  a0, time
+        call  putn
+        li    a0, SYS_RECV
+        sys
+{PUTN}
+"""
+    caller = f"""
+        .gp   USER_GP
+1:      csrr  t0, time
+        li    t1, 300000
+        blt   t0, t1, 1b
+        li    s1, 1
+        csrr  s4, time
+        {call("s1", 1, 2, 3, 4)}
+        mv    s3, a1                   # w1 + w2
+        csrr  s5, time
+        mv    a0, s4
+        call  sputn
+        mv    a0, s5
+        call  sputn
+        mv    a0, s3
+        call  sputn
+        li    a1, 0
+        {EXIT}
+{PUTN.replace("putn", "sputn").replace("digits", "sdigits")}
+"""
+    kernel = kernel_with("data.s", CALL_HOLD, "call_hold: .word 200000")
+    image = build(init, ADDER, caller, kernel=str(kernel))
+    result = run_image(image, harts=2, max_steps=6_000_000)
+    waited, before, after, sum_ = said(result)
+    # Init waited while the call was held, well after it began to wait: the
+    # call ends some 600000 after init's print held, 215 after it unheld
+    # (5738 with checks; MEASURED 2026-12-29), so init's hart has looked
+    # for work, and found none, inside the window.
+    assert before < waited and after - waited > 300_000, result.console
+    assert sum_ == 1 + 2, result.console
+    assert result.code_of(2) == 0, result.console
+    out = result.console
+    assert "deadlock" in out, out[-300:]  # real, once the caller has gone
+    assert out.index("process 2 exited") < out.index("deadlock"), out[-300:]

@@ -27,7 +27,18 @@ next_wakeh: .word 0                    # low word and high (TIMEH_TICKS)
 clock_secs: .word 0                    # the time of day's offset from the real-time
 clock_us:   .word 0                    # clock: seconds, then 0..999,999 µs (SYS_STEPCLOCK)
 
-copy_hold: .word 0                     # kernel/lock.s, kunlock: 0 but in tests
+copy_hold: .word 0                     # ipc.tst, copy_call: 0 but in tests
+call_hold: .word 0                     # ipc.tst, start_call: 0 but in tests
+free_calls:                            # the calls that run without K (syscall.s,
+        .word SYS_RECEIVE              # ktrap; syscall.tst checks it): design 7,
+        .word SYS_CALL                 # C1. Each takes the locks of what it
+        .word SYS_REPLY                # touches, and K after it. The commonest
+        .word SYS_READ                 # first: kfree_call looks in order
+        .word SYS_WRITE
+        .word SYS_IOCALL
+        .word SYS_COPYIN
+        .word SYS_COPYOUT
+        .word 0                        # the end
 ptry_fails: .word 0                    # kernel/lock.s, ptry: 0 but in tests
 klock:  .word 0                        # the kernel lock, K: 0 while free, else the
                                        # hart holding it, from 1 (kernel/lock.s)

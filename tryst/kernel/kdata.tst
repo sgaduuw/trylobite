@@ -34,6 +34,37 @@ pub fn proc_lk() -> Word {
     unsafe { builtin::addr(globals::proc_lk) as Word }
 }
 
+// K's address, for a check that a call holds it or not (syscall::run).
+pub fn klock() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::klock) as Word }
+}
+
+// The hold words' addresses, for lock::hold (ipc.tst).
+pub fn copy_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::copy_hold) as Word }
+}
+
+pub fn call_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::call_hold) as Word }
+}
+
+// Whether system call `n` runs without K (free_calls, kernel/data.s, as
+// syscall.s's kfree_call reads it). Written by no one.
+pub fn frees_k(n: Word) -> bool {
+    let mut i = 0;
+    // SAFETY: a table of kernel/data.s, constant.
+    while unsafe { globals::free_calls[i] } != 0 {
+        if unsafe { globals::free_calls[i] } == n {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 pub fn names_lk() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::names_lk) as Word }
