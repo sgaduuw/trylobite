@@ -151,7 +151,8 @@ impl Desc {
     }
 
     // Every write holds its process's D, but those into a free slot's record
-    // (ST_EXITED), which nothing reaches: inherit's into the new child.
+    // (ST_EXITED): inherit's into the new child, under PROC, which keeps burial's
+    // descriptor walk, the one other reader of that record, out until it is done.
     fn may_write(self) -> bool {
         let r = self.record();
         held(r) || r.state() == ST_EXITED
@@ -617,8 +618,9 @@ fn forget(q: Proc, it: Word) {
 
 // Give `child`, a record of all zeros, copies of the descriptors of process
 // `parent`: those without FD_NOINHERIT, each at its own number (spawn). Under
-// the parent's D, as its other threads may change them; the child's need none,
-// as nothing reaches it yet (Desc::may_write).
+// the parent's D, as its other threads may change them; the child's need none:
+// spawn holds PROC, so burial's walk (desc::ended), which would otherwise reach the
+// child's record, waits until this is done (Desc::may_write).
 pub fn inherit(child: Proc, parent: Proc) {
     lock(parent);
     let mut to = Desc { at: child.addr() + PCB_DESCS };

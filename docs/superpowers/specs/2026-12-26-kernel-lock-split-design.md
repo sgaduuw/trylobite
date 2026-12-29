@@ -705,7 +705,20 @@ speedup is expected from these PRs; their cost is measured (section 9).
     the exception, and `take` tests `ENDING` under `PROC` before it (found by B5c's review; unreachable
     under `K`). Checked builds assert `PROC` in `end`, both `bury`s,
     `leave`, `free_zombie`, `abandon` and `post_held`.
-  - **B6b**, spawn, `claim`, `inherit`, thread start, exit and join.
+  - **B6b, `PROC` over spawn, slots and threads.** `spawn::init`,
+    spawn, and spawnw and spawnas (over all of `from_windows`, so the
+    parent `client_of` finds and the child are one step against
+    burial) take it, as do `loadw` (whole), thread start, thread exit's
+    `TEXIT` write (after `thread_ends`, which may post), `join` (its
+    test and sleep against `thread::bury`) and `wait` and `waitpid`
+    (moved here from B6a: the test and sleep against `bury`, and
+    `STOPWAIT`). `inherit` is under `PROC` now, ordered against
+    burial's descriptor walk (5.6). `claim` bumps the slot's epoch
+    inside its `P[slot]` hold. Checked builds assert `PROC` in
+    `free_slot`, `claim`, `spawn`, `load_part`, `join_now` and `wait`'s
+    body. The `TEXIT` write has no assert of its own: it sits beside its
+    take, and `release` reads it under `PROC`. `inherit`'s writes into
+    the child need no `D`, as `PROC` keeps burial's walk out (5.6).
   - **B6c**, `sigaction`, `sigmask`, `sigreturn`, `thread_ends`
     (`given_up` moving to `post_held`), `PCB_SIGALRM` and the signal
     fields' asserts.
