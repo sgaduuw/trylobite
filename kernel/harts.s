@@ -3,25 +3,18 @@
 # (tryst/kernel/harts.tst).
 
         .compress
-# hart_leave: this hart was asked to go (t0: its leaving entry). Whatever
-# it ran is back in the table, so hand that to a waiting hart, let the
-# lock go and stop. Does not return.
+# hart_leave: this hart was asked to go (pick found its leaving entry
+# set). Whatever it ran is back in the table, so hand that to a waiting
+# hart, let the lock go and stop. Does not return.
 hart_leave:
-        mv    s1, t0                   # it does not return: s1 is free
-        la    t0, sched_lk             # leaving is SCHED's (sched.tst)
-        li    t1, LOCK_SCHED
-        call  ltake
-        sw    zero, 0(s1)
-        la    t0, sched_lk
-        li    t1, LOCK_SCHED
-        call  lgive
+        addi  a0, tp, HART_MAX         # its entry: no longer leaving, nor
+        call  k$hart_leaves            # awake, and an idle hart rung (harts.tst)
         la    a0, msg_hart
         call  kputs
         mv    a0, tp
         call  kputn
         la    a0, msg_left
         call  kputs
-        call  k$wake_one
         call  kflush
         call  klock_give
         li    t0, -1

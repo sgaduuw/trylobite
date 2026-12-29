@@ -44,6 +44,7 @@ pub extern static clock_lk: Word;
 pub extern static con_lk: Word;
 pub extern static hart_seq: [Word; NHART];
 pub extern static nidle: Word;
+pub extern static nup: Word;
 pub extern static idle_harts: [Word; NHART];
 pub extern static leaving: [Word; NHART];
 pub extern static hart_started: [Word; NHART];

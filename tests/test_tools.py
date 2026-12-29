@@ -121,11 +121,13 @@ def test_ps_says_where_each_process_time_went(shell):
     columns = "pid,name," + ",".join(TIMES)
     out = said(
         shell,
-        f"spin &\nps -o {columns}\n/bin/sleep 1\nps -o {columns}\n/bin/kill -9 $!\n",
+        f"spin &\nps -o {columns}\n/bin/sleep 1000000\nps -o {columns}\n"
+        "/bin/kill -9 $!\n",
         max_steps=60_000_000,
     )
     before, after = ps_times(out)
-    # Each ps is a new process, and sleep came and went between them.
+    # Each ps is a new process, and sleep came and went between them: a
+    # million ticks (a bare number is ticks), so every span is longer.
     lived = [k for k in before if k in after and not k.endswith(" ps")]
     gone = {k: {t: after[k][t] - before[k][t] for t in after[k]} for k in lived}
     assert {"0 init", "2 diskd", "3 fsd", "8 sh", "9 spin"} <= gone.keys(), out
@@ -144,14 +146,16 @@ def test_ps_says_where_each_process_time_went(shell):
     assert gone["9 spin"]["idle"] == gone["9 spin"]["call"] == 0, gone["9 spin"]
     # On one hart spin has it most of the time, so the shell waits for it
     # (ready) more than it runs in the kernel (sys). With three it has a
-    # hart of its own, and its kernel work, its lock's waits among them,
-    # outweighs its waits for one. (2026-12-26: 38% and 1% on one hart, 6%
-    # and 30% on three.)
+    # hart of its own, and waits for one little. (2026-12-29: ready 31% and
+    # sys 1.5% on one hart; ready and sys about 5.5% each on three and six. The
+    # shell's sys was 17 to 18% there before C1a, most of it waits for K
+    # while an idle hart walked the process table in stuck, so it says
+    # nothing about the shell; the test no longer asserts it.)
     sh = gone["8 sh"]
     if kernel.HARTS == 1:
         assert sh["ready"] > span // 4 > sh["sys"], sh
     else:
-        assert sh["sys"] > span // 8 > sh["ready"], sh
+        assert span // 8 > sh["ready"], sh
 
 
 def test_ps_says_each_process_lock_waits_as_part_of_its_kernel_time(shell):

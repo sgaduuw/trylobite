@@ -117,7 +117,37 @@ fn ask_to_leave(h: Word) {
     sched::give();
 }
 
-// As this hart lets the lock go (resume, or leaving): if a process is still
+// This hart now serves the kernel (kernel/entry.s, ksecondary, holding K):
+// awake from here, for stuck (design 5.4). It counts itself, once it runs,
+// rather than start counting it: the platform removes a stopped hart at once
+// when asked, so one asked to go between start's look and its start never
+// runs, and never leaves to count itself off again.
+pub fn joins() {
+    sched::take();
+    kdata::set_nup(kdata::nup() + 1);
+    sched::give();
+}
+
+// The hart of entry `k` goes (kernel/harts.s, hart_leave): it is no longer
+// awake, and one hart that waits for work is rung whatever the queue holds.
+// That hart may have found this one awake in stuck and waited for it
+// (design 5.4): rung, it decides again, and a machine that should power off
+// does. It also runs what this one put back, as wake_one would.
+pub fn leaves(k: Word) {
+    sched::take();
+    kdata::set_leaving(k, 0);
+    kdata::set_nup(kdata::nup() - 1);
+    let mut i = 0;
+    while i < NHART && kdata::idle_harts(i) == 0 {
+        i += 1;
+    }
+    if i < NHART {
+        ring(i);
+    }
+    sched::give();
+}
+
+// As this hart lets the lock go (resume): if a process is still
 // queued, nobody here runs it, so ring one hart that waits for work, if any
 // (an entry pick will pass over, its process stopped since, rings one in
 // vain: that hart finds the queue empty and waits again).

@@ -192,6 +192,77 @@ def test_a_hart_held_by_a_process_making_system_calls_still_leaves():
     assert "trylobite: hart 1 left" in result.console
 
 
+def test_a_hart_that_leaves_wakes_the_one_that_waited_for_it():
+    # Init's child runs on hart -1 while init, kept busy on hart 0 till
+    # then, waits for a message nobody sends; hart 0, with hart -1 awake,
+    # leaves the verdict to it and waits (design 5.4). Hart -1 is asked to
+    # go, and does once the child exits: it must wake hart 0 to decide, with
+    # nothing queued. Else hart 0 sleeps until the next thing that could
+    # wake it, the plug-in long after, and says deadlock only then. (Init
+    # spins to 240000 so the child is not still waiting to be spawned.)
+    init = f"""{start(1)}
+1:      csrr  t0, time
+        li    t1, 240000
+        blt   t0, t1, 1b
+        li    a0, SYS_RECV
+        sys
+    """
+    events = {"unplug": [(250_000, -1)], "plug": [(3_000_000, -1)]}
+    # The child exits soon after hart -1 is asked to go, inside one slice:
+    # the hart goes at the pick that follows, with nothing to hand back.
+    child = f"""
+1:      csrr  t0, time
+        li    t1, 252000
+        blt   t0, t1, 1b
+        li    a0, SYS_HART
+        sys
+        {exit_with("a0")}
+    """
+    result = run(init, child, harts=2, max_steps=5_000_000, **events)
+    assert result.code_of(1) == -1  # the child did run on hart -1
+    assert "trylobite: hart -1 left" in result.console
+    assert "deadlock" in result.console, result.console[-300:]
+    assert "trylobite: hart -1 joined" not in result.console, result.console[-300:]
+
+
+def test_a_hart_removed_while_it_is_started_is_not_counted_awake():
+    # Hart 1 is plugged in at 150000 and asked to go d ticks later. When the
+    # unplug lands while hart 0 is inside harts::start (after its HC_STATE
+    # look, before its CONTROL store), the platform removes the stopped hart
+    # at once and the start does nothing: start still says it joined, but
+    # the hart never runs, so it never leaves either. It must not stay
+    # counted awake (nup), or stuck waits for it forever once init exits.
+    # Where the window falls depends on the build: d = 130..250 without
+    # checks, 1020..1200 with FSD_CHECKS=1 (MEASURED 2026-12-29 at
+    # e4f95119), so the sweep runs until the hart has run (joined and left)
+    # rather than to a fixed d, and asserts it passed through the window.
+    init = """
+1:      csrr  t0, time
+        li    t1, 400000
+        blt   t0, t1, 1b
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+    """
+    seen = set()
+    for d in range(0, 5000, 20):
+        r = run(
+            init,
+            harts=1,
+            plug=[(150_000, 1)],
+            unplug=[(150_000 + d, 1)],
+            max_steps=3_000_000,
+        )
+        state = ("hart 1 joined" in r.console, "hart 1 left" in r.console)
+        seen.add(state)
+        assert r.exit_code == 0, (d, state, r.console[-300:])
+        assert "all processes exited" in r.console, (d, state, r.console[-300:])
+        if state == (True, True):
+            break
+    # Before the plug is seen, inside the window, and after the hart ran.
+    assert seen == {(False, False), (True, False), (True, True)}, seen
+
+
 @pytest.mark.parametrize("hart", [4, -4])
 def test_the_ends_of_the_middle_nine_are_woken_for_work(hart):
     # The hart has waited since it joined when the work is made, and nothing

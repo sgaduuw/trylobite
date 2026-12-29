@@ -84,13 +84,23 @@ pub fn start_harts() {
     harts::start_all()
 }
 
+// This hart serves the kernel from now (kernel/entry.s, ksecondary).
+pub fn hart_joins() {
+    harts::joins()
+}
+
+// This hart, of entry `k`, goes (kernel/harts.s, hart_leave).
+pub fn hart_leaves(k: Word) {
+    harts::leaves(k)
+}
+
 // Harts came or are to go (kernel/trap.s and sched.s, on hart 0).
 pub fn hotplug_events() {
     harts::events()
 }
 
 // Ring a hart that waits for work if a process is still ready, as this
-// hart lets the lock go (kernel/trap.s, resume; kernel/harts.s, leaving).
+// hart lets the lock go (kernel/trap.s, resume).
 pub fn wake_one() {
     harts::wake_one()
 }

@@ -395,6 +395,19 @@ pub fn set_nidle(w: Word) {
     }
 }
 
+pub fn nup() -> Word {
+    // SAFETY: a word of kernel/data.s, under SCHED.
+    unsafe { globals::nup }
+}
+
+pub fn set_nup(w: Word) {
+    debug_assert(lock::held(sched_lk()));
+    // SAFETY: as nup's.
+    unsafe {
+        globals::nup = w;
+    }
+}
+
 // What follows is a word a hart, hart h's at h + HART_MAX.
 
 // 1 while the hart waits for work.
