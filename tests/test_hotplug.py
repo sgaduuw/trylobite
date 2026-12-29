@@ -229,13 +229,13 @@ def test_a_hart_removed_while_it_is_started_is_not_counted_awake():
     # Hart 1 is plugged in at 150000 and asked to go d ticks later. When the
     # unplug lands while hart 0 is inside harts::start (after its HC_STATE
     # look, before its CONTROL store), the platform removes the stopped hart
-    # at once and the start does nothing: the hart never runs, so it never
-    # leaves either. It must not stay counted awake (nup), or stuck waits
-    # for it forever once init exits. MEASURED at c3dfea21, where start
-    # counted it: the window is d = 140..260, so a sweep in steps of 20
-    # from before the plug is seen (neither joined nor left) to after the
-    # hart has run (joined and left) passes through it, wherever later code
-    # moves it.
+    # at once and the start does nothing: start still says it joined, but
+    # the hart never runs, so it never leaves either. It must not stay
+    # counted awake (nup), or stuck waits for it forever once init exits.
+    # Where the window falls depends on the build: d = 130..250 without
+    # checks, 1020..1200 with FSD_CHECKS=1 (MEASURED 2026-12-29 at
+    # e4f95119), so the sweep runs until the hart has run (joined and left)
+    # rather than to a fixed d, and asserts it passed through the window.
     init = """
 1:      csrr  t0, time
         li    t1, 400000
@@ -244,8 +244,8 @@ def test_a_hart_removed_while_it_is_started_is_not_counted_awake():
         li    a1, 0
         sys
     """
-    before = after = False
-    for d in range(0, 400, 20):
+    seen = set()
+    for d in range(0, 5000, 20):
         r = run(
             init,
             harts=1,
@@ -253,13 +253,14 @@ def test_a_hart_removed_while_it_is_started_is_not_counted_awake():
             unplug=[(150_000 + d, 1)],
             max_steps=3_000_000,
         )
-        joined = "hart 1 joined" in r.console
-        left = "hart 1 left" in r.console
-        before |= not joined and not left
-        after |= joined and left
-        assert r.exit_code == 0, (d, r.console[-300:])
-        assert "all processes exited" in r.console, (d, r.console[-300:])
-    assert before and after  # the sweep spans the window
+        state = ("hart 1 joined" in r.console, "hart 1 left" in r.console)
+        seen.add(state)
+        assert r.exit_code == 0, (d, state, r.console[-300:])
+        assert "all processes exited" in r.console, (d, state, r.console[-300:])
+        if state == (True, True):
+            break
+    # Before the plug is seen, inside the window, and after the hart ran.
+    assert seen == {(False, False), (True, False), (True, True)}, seen
 
 
 @pytest.mark.parametrize("hart", [4, -4])
