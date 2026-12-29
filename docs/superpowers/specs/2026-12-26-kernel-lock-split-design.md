@@ -161,7 +161,7 @@ holds that record's lock too (section 6).
 | `PCB_MAIL`, `PCB_FULL` | `send`, `recv` | `P[receiver]` |
 | `PCB_RESV`, `PCB_PINNED` | `reserve`, `fill`, `release`; the copy | `P[client]` |
 | `PCB_DESCS` | `close`, `dup2`, `fdflags`, `give`, `reserve`, `fill`, `release`, `inherit`, `desc::ended`, `forget` | `D[process]` |
-| `PCB_REFS`, `PCB_NAMED` (a server's handle counts) | `count`, from any process's descriptor change | none: `amoadd`, whose old value tells `unref` whether the last one went |
+| `PCB_REFS`, `PCB_NAMED` (a server's handle counts) | `count`, from any process's descriptor change | `amoadd`; a live server's handle count moves to or from 0 only under `P[server]`, with its `PCB_CLOSED` flag (`put`, `unref`), as `dup2` and `inherit` copy a counted descriptor; a dead one's `forget` counts down without (B5b) |
 | Address space: `PTBR`, `ROOTPG`, `MIDPG`, `LEAFPG`, `USERPG`, `IMAGE`, `HEAP`, `STACK`, `MAPPED` | `make`, `map`, `grow_stack`, `brk`, `window`, `thread::start` | `PAGES` (`thread::start` copies `PTBR` under `PROC`, from fields set before the process ran) |
 | Ending: `KILLED`, `ENDING`, `HOW`, `CODE`, `TEXIT`, `THREADS` | `thread::end`, `on_kill`, `thread::exit`, `thread::start`, `bury` | `PROC`, and `P[t]` for `KILLED` (so the kill and the waking of a blocked thread are one step). Racy reads in `ktrap` and `resume`: a kill set a moment after the read is seen at the next trap, within a slice, as a kill of a thread in user mode is today |
 | Signals: `SIGNOTE` | `post`, `stop`, `renote`, `take`, `jobs` | `PROC` and `P[t]`; `resume`'s read is racy as for `KILLED`. A thread going to sleep checks it under `P[t]` (5.2) |
@@ -443,7 +443,9 @@ the table taking each record's lock in turn.
 their own `D` only, a `dup2` in an early process raises the count
 after it was read, the walk stops early, and a later process keeps a
 descriptor naming the slot, which a new tenant would then receive
-calls on. This design first had the walk take every record; B5b
+calls on, and an `unref` in flight, past its count's drop and before
+its notice, could reach that tenant: `PCB_NAMED` drops after the
+notice. This design first had the walk take every record; B5b
 measured that too dear (MEASURED: a server's end that once ran in
 under 200,000 steps took 496,332, and a test that fills the table
 with processes failed), and has the walk re-read
@@ -663,11 +665,13 @@ speedup is expected from these PRs; their cost is measured (section 9).
   other two do, and gives it before `put`. `reply`, `pass` and
   `ipc::ended` peek `PCB_RESV` and take the client's `D` first when it
   is not 0 (`lock_reserved`). The counts by `amoadd`
-  (`word::add`). `desc::ended`'s walk as 5.6 now says. With the counts
-  unlocked, `unref` tests a handle's count again under the server's `P`
-  before the closed notice, as a `give` may land between its drop to 0
-  and the notice, and drops `PCB_NAMED` only after it, so the walk,
-  which stops at 0, waits on its `D` (REASONED, from the review). Checked
+  (`word::add`). `desc::ended`'s walk as 5.6 now says. `put` counts up
+  and `unref` down under the server's `P`, with the flag: a drop to 0
+  made apart from its flag could follow a `give`, a close and the notice
+  taken, and tell the server again of a handle it has given anew. `unref`
+  notifies no server marked gone, tested under the `P` that `bury` marks
+  it under, and drops `PCB_NAMED` only after the notice, so the walk, which stops at
+  0, waits on its `D` (both REASONED, from the reviews). Checked
   builds assert `D` where the system calls read a table (`in_range`)
   and at every write (`Desc::set`), but writes into a free slot's
   record, which is how `inherit` fills the new child. B5c `F[x]`.

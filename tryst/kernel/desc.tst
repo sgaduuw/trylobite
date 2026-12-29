@@ -24,8 +24,9 @@
 // A process's descriptors are its D's (PCB_DLOCK, design 3.3): every write
 // holds it, and so does io between finding the server and calling it. The
 // counts of the descriptors naming each server's handles (PCB_REFS, PCB_NAMED)
-// change from every process under its own D only, so they are moved in one
-// step (word::add) and take no lock.
+// change from every process under its own D, so they are moved in one step
+// (word::add); a live server's handle count crosses 0 only under the server's
+// P, with its closed flag (put, unref); a dead one's forget counts it down.
 
 use ipc;
 use ipc::lock_client;
@@ -354,7 +355,9 @@ fn gives(p: Proc, pid: Word, handle: Word) -> Word {
     fd
 }
 
-// Process `s`'s burial has begun (wait.tst, bury), tested under its D. Under K
+// Process `s`'s burial has begun (wait.tst, bury). unref tests it under s's P,
+// which bury marks it under, so as to tell no burial of a closed handle; give
+// and fill, of a client's process, under its D, as follows. Under K
 // no client is in one, as a burial follows the end of every thread; but the
 // client test is a moment's, and once K goes a client's process may be buried
 // after it. A descriptor put then, after desc::ended cleared the table, would
@@ -452,15 +455,21 @@ fn free(c: Proc) -> Word {
     E_MFILE
 }
 
-// Server `p`'s `handle` is in descriptor `d` now.
+// Server `p`'s `handle` is in descriptor `d` now. Counted under the server's
+// lock, as unref counts down: a count leaves 0 only here (dup2 and inherit copy
+// a counted descriptor), and reaches 0 only in unref or a dead server's forget,
+// so every move to or from 0 of a live server's is made under that lock with
+// its flag, one step, as K made them.
 fn put(p: Proc, d: Desc, handle: Word) {
     let s = p.space();
-    d.set(s.pid() + 1, handle, 0);
-    named(s.pid() + 1, handle);
-    // A descriptor names it again: a notice not yet taken is stale.
+    let server = s.pid() + 1;
+    d.set(server, handle, 0);
     s.lock();
+    count(server, handle, 1);
+    // A descriptor names it again: a notice not yet taken is stale.
     s.flag_off(PCB_CLOSED + handle);
     s.unlock();
+    names(server, 1);
 }
 
 // The call server `s` held for thread `c` has ended (the reply, `s` ending):
@@ -534,25 +543,22 @@ fn names(server: Word, by: Word) {
 }
 
 // A descriptor of process `p` naming `handle` of server `server` - 1 is gone. If
-// none is left anywhere, tell the server, if it is still there and is not `p`
-// ending itself, with a NOTE_CLOSED notice. The count is tested again under the
-// server's lock, as a give or fill of the handle may land between its drop to 0
-// and the notice: put clears the flag under that lock, after counting, so
-// whichever comes last sees the count as it stands. The total, PCB_NAMED, drops
-// last, so desc::ended's walk, which stops at 0, waits on this D until the notice
-// is made: none reaches the slot's next tenant.
+// none is left anywhere, tell the server, if it is still there, not being
+// buried, and is not `p`, whose own close tells itself nothing (a thread of it
+// does), with a NOTE_CLOSED notice. The count drops under the server's
+// lock with the flag set, one step, as put's rise and clear are: a drop to 0
+// made apart from its flag could come after a give, a close and the notice
+// taken, and tell the server again of a handle it has since given out anew.
+// The total, PCB_NAMED, drops last, so desc::ended's walk, which stops at 0,
+// waits on this D until the notice is made: none reaches the slot's next tenant.
 fn unref(p: Proc, server: Word, handle: Word) {
-    if count(server, handle, -1) == 0 {
-        let s = Proc::of(server - 1);
-        if s != p && s.is_alive() {
-            s.lock();
-            if load(refs_at(s, handle)) == 0 {
-                s.flag_on(PCB_CLOSED + handle);
-                s.rouse();
-            }
-            s.unlock();
-        }
+    let s = Proc::of(server - 1);
+    s.lock();
+    if count(server, handle, -1) == 0 && s != p && s.is_alive() && !is_gone(s) {
+        s.flag_on(PCB_CLOSED + handle);
+        s.rouse();
     }
+    s.unlock();
     names(server, -1);
 }
 
