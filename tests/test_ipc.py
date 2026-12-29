@@ -3001,3 +3001,72 @@ def test_a_hart_held_in_a_call_is_not_taken_for_asleep():
     out = result.console
     assert "deadlock" in out, out[-300:]  # real, once the caller has gone
     assert out.index("process 2 exited") < out.index("deadlock"), out[-300:]
+
+
+# How many calls each client of ping-pong makes.
+PINGS = 200
+
+
+def ping_pong(servers: int) -> str:
+    """Init for ping-pong: `servers` servers (ADDER, program 1) and two
+    clients (program 2) for each, told their server by init's word, then
+    the sum of how the clients ended."""
+    serving = [f"s{i}" for i in range(1, servers + 1)]
+    clients = [f"s{i}" for i in range(servers + 1, 3 * servers + 1)]
+    tell = "".join(
+        f"\n        li a0, SYS_SEND\n        mv a1, {c}\n"
+        f"        mv a2, {serving[k % servers]}\n        sys"
+        for k, c in enumerate(clients)
+    )
+    waits = "".join(
+        f"\n        {wait_for(c)}\n        add   s8, s8, a1" for c in clients
+    )
+    return f"""
+        .gp   USER_GP
+        {spawns(1, *serving)}
+        {spawns(2, *clients)}{tell}
+        li    s8, 0{waits}
+        mv    a1, s8
+        {EXIT}
+"""
+
+
+# A client of ping-pong: PINGS calls to the server init names, each with
+# the count left, and ends with the sum of the replies' w1 + w2. Before
+# each call it spins 0 to 40 rounds, one more each time: harts step in
+# lockstep, so a fixed gap would land each call at the same point of its
+# server's way to sleep, and a window there would be hit always or never.
+PING = f"""
+        .gp   USER_GP
+        li    a0, SYS_RECV             # a1: its server
+        sys
+        mv    s1, a1
+        li    s3, {PINGS}
+        li    s4, 0
+        li    s5, 0
+1:      mv    t0, s5
+2:      addi  t0, t0, -1
+        bgez  t0, 2b
+        addi  s5, s5, 1
+        li    t0, 40
+        blt   s5, t0, 3f
+        li    s5, 0
+3:      {call("s1", "s3", 1, 1, 1)}
+        add   s4, s4, a1
+        addi  s3, s3, -1
+        bnez  s3, 1b
+        {exit_with("s4")}
+"""
+
+
+@pytest.mark.parametrize("harts", [1, 3, 6], indirect=True)
+def test_ping_pong_runs_to_its_count_with_no_wake_up_lost():
+    # Call and receive test and sleep under one P each (design 5.1), with
+    # no K: two servers, two clients each calling its server PINGS times,
+    # so at 3 and 6 harts one client's call lands while its server goes to
+    # sleep, on another hart, from answering the other's, and a lost wake-up
+    # stalls them until max_steps. Each reply's w1 + w2 is the count
+    # left + 1.
+    result = run(ping_pong(2), ADDER, PING, max_steps=60_000_000)
+    each = sum(k + 1 for k in range(1, PINGS + 1))
+    assert result.code_of(0) == 4 * each, result.console[-300:]
