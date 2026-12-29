@@ -689,6 +689,15 @@ def test_only_sched_tst_writes_the_run_queue_and_sleepers_list():
     assert {name for name, _ in seen} == {"sched.tst"}
     for pattern, least in SCHED_WRITES.items():
         assert seen.get(("sched.tst", pattern), 0) >= least, pattern
+    # Nor round kdata's accessors, straight to the words: only kdata.tst
+    # names them.
+    raw = r"globals::(?:nrun|run_head|nsleep|sleepers|next_wakeh?|run_at|sleep_at)\b"
+    named = {
+        path.name
+        for path in kernel.glob("*.tst")
+        if re.search(raw, re.sub(r"//.*", "", path.read_text()))
+    }
+    assert named == {"kdata.tst"}
 
 
 def asm(*lines: str) -> str:
