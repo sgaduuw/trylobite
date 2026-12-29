@@ -567,6 +567,25 @@ def test_futex_wait_word_refuses_either_unaligned_offset():
     assert result.code_of(0) == E_FAULT + 10 * E_FAULT
 
 
+@pytest.mark.parametrize("op", ["FUTEX_WAIT", "FUTEX_WAIT_WORD"])
+def test_futex_wait_grows_the_stack_page_it_waits_on(op):
+    # Two pages below V_USER is in the stack's reach and not yet grown: a
+    # wait there grows it, as a store would, finds the new page's 0, and
+    # so refuses a 1 with E_AGAIN. The wait tests the word under F without
+    # growing (thread.tst, futex), so a page not grown first is E_FAULT.
+    init = f"""
+        li    a0, SYS_FUTEX
+        li    a1, V_USER - 2 * PAGE
+        li    a2, {op}
+        li    a3, 1
+        sys
+        {exit_with("a0")}
+"""
+    result = run(init)
+    assert result.exit_code == 0, result.console
+    assert result.code_of(0) == E_AGAIN
+
+
 def step(body: str) -> str:
     """The step, which prints the a0 it leaves."""
     return f"{body}\n        call  putn"

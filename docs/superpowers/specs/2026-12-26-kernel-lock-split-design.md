@@ -298,7 +298,9 @@ may wake it and run it. So:
   another, which may then give `E_INTR` with no handler run. No signal is
   lost and callers retry on `E_INTR`, so it is left so.
 - After the publish this hart touches only its own stack and the next
-  thread it picks.
+  thread it picks, and a futex wait's give of `F`, a lock word in the
+  process record that no other hart takes while it is held and `claim`
+  never clears (B5c).
 
 ### 5.3 Copies, and the pin (3.4.3, 3.4.4)
 
@@ -540,7 +542,7 @@ REASONED. Hot paths first.
 | copies | `P[p]`, `P[c]`, `PAGES` if a stack grows (either or both); none during the bytes; `P[c]` to unpin |
 | `give`, `reserve`, `fill` | `D[c's process]`, then `P[c]` to test the hold, given before `put` takes `P[p's process]` (it clears `PCB_CLOSED` there, `desc.tst`): one `P` at a time (B5b) |
 | `close`, `dup2`, `fdflags` | `D[own]`; `unref` then takes `P[server]` for the closed notice |
-| futex wait | `F[own]`, `P[p]`; a page that must grow first gives both, grows under `PAGES`, and starts again in order (Q-G) |
+| futex wait | `PAGES` alone first, to grow the page; then `F[own]`, `P[p]`, testing without growing (Q-G, B5c) |
 | futex wake | `F[own]`, each waiter's `P` in turn, `SCHED` |
 | `send` / `recv` | `P[p]`, `P[q]` lowest first, `SCHED` |
 | `notify`, `rouse` | `P[q]`, `SCHED` |
@@ -674,7 +676,16 @@ speedup is expected from these PRs; their cost is measured (section 9).
   0, waits on its `D` (both REASONED, from the reviews). Checked
   builds assert `D` where the system calls read a table (`in_range`)
   and at every write (`Desc::set`), but writes into a free slot's
-  record, which is how `inherit` fills the new child. B5c `F[x]`.
+  record, which is how `inherit` fills the new child. B5c `F[x]`:
+  `PCB_FLOCK`, the word before `PCB_DLOCK`, and `claim` leaves all
+  three lock words. A futex wait tests and sleeps under its process's
+  `F`, and a wake walks under it, re-testing each waiter under its `P`.
+  The wait grows the page first with no lock held, then tests under
+  `F` without growing. Q-G asked for a give-grow-restart loop; it is
+  not needed, as nothing takes a page from a live process (`brk` never
+  shrinks, a window stays, and nothing unmaps; TRACED in `space.tst`),
+  so the second test finds what the first did. Checked builds assert
+  `F` in `wake`.
 - **B6. The cold paths:** `PROC` at spawn, ending, signals, wait, jobs,
   creds, shutdown.
 
@@ -812,7 +823,7 @@ The author's answers, 2026-12-26, with where each lands.
 | Q-D: how a process being buried says "gone" | a mark of its own, `PCB_GONE` | 3.3, 5.6 |
 | Q-E: how `receive` finds its callers | the calling set in the server's record | 3.3, 6, 8.3 |
 | Q-F: the boot page table at every trap | yes; measure the step cost at 1 hart in A2 | prerequisite 4, section 9 |
-| Q-G: may a futex wait grow the stack | no: give the locks, grow, start again in order | 6.1 |
+| Q-G: may a futex wait grow the stack | no: it grows the page first, with no lock held, then tests under `F` without growing; no live process loses a page, so no start-again loop (B5c) | 6.1 |
 | Q-H: drop `K` path by path or in one switch | path by path | phase C |
 | Q-I: a test-only hold point in the unlocked copy | yes, debug builds only | 8.2 |
 | Q-J: where the idle hand-off wake-up goes | keep the fix's placement, under `SCHED`; measure idle holds at 6 harts in C2 | section 9 |

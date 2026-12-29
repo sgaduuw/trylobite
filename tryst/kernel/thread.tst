@@ -15,8 +15,10 @@
 //
 // futex is the one way for threads to wait for each other besides join: atomics
 // make the lock, and a thread that finds it taken sleeps on its word until the
-// holder wakes it. The kernel lock makes the test and the sleep one step, so a wake
-// that comes after the holder's store cannot be missed.
+// holder wakes it. F, the process's futex lock (PCB_FLOCK), makes the test and the
+// sleep one step against a wake, which takes it too, so a wake that comes after the
+// holder's store cannot be missed: the store is made before the waker's call, so
+// before its give of F, and a waiter that takes F after sees it.
 
 use console::putn;
 use console::puts;
@@ -32,6 +34,7 @@ use layout::FUTEX_WAIT_WORD;
 use layout::FUTEX_WAKE;
 use layout::JOIN_POLL;
 use layout::JOIN_WAIT;
+use layout::LOCK_F;
 use layout::NO_PARENT;
 use layout::PCB_A0;
 use layout::PCB_A1;
@@ -41,6 +44,7 @@ use layout::PCB_A4;
 use layout::PCB_CALLERS;
 use layout::PCB_CODE;
 use layout::PCB_ENDING;
+use layout::PCB_FLOCK;
 use layout::PCB_GONE;
 use layout::PCB_GP;
 use layout::PCB_HOW;
@@ -63,7 +67,8 @@ use layout::ST_FUTEX;
 use layout::ST_JOIN;
 use layout::ST_ZOMBIE;
 use layout::WAIT_KILLED;
-use mem::user_at;
+use lock;
+use mem::lookup;
 use names;
 use proc::Proc;
 use proc::is_pid;
@@ -180,14 +185,32 @@ pub fn futex(p: Proc) -> bool {
     let op = p.get(PCB_A2);
     let value = p.get(PCB_A3);
     let r = if op == FUTEX_WAIT || op == FUTEX_WAIT_WORD {
-        let r = if op == FUTEX_WAIT { u32_is(p, at, value) } else { word_is(p, at, value) };
+        // Grown first, with no lock held, as growing a stack takes pages: the test
+        // under F then grows nothing. No page a process has goes before it ends
+        // (brk never shrinks, a window stays), so what this finds is there then.
+        let r = is(p, op, at, value, true);
+        let r = if r == E_FAULT {
+            r
+        } else {
+            let f = p.space();
+            lock_f(f);
+            let r = is(p, op, at, value, false);
+            if r == 0 {
+                signal::sleep_alone(p, ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
+            }
+            unlock_f(f);
+            r
+        };
         if r == 0 {
-            signal::sleep_alone(p, ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
             return true;
         }
         r
     } else if op == FUTEX_WAKE && value >= 0 {
-        wake(p.get(PCB_SPACE), at, value)
+        let f = p.space();
+        lock_f(f);
+        let r = wake(p.get(PCB_SPACE), at, value);
+        unlock_f(f);
+        r
     } else {
         E_INVAL
     };
@@ -195,9 +218,24 @@ pub fn futex(p: Proc) -> bool {
     false
 }
 
+// F of process `f`.
+fn lock_f(f: Proc) {
+    lock::take(f.addr() + PCB_FLOCK, LOCK_F);
+}
+
+fn unlock_f(f: Proc) {
+    lock::give(f.addr() + PCB_FLOCK, LOCK_F);
+}
+
+// Whether the word `op` waits on at `at` is `value`, as u32_is and word_is say.
+fn is(p: Proc, op: Word, at: Word, value: Word, grows: bool) -> Word {
+    if op == FUTEX_WAIT { u32_is(p, at, value, grows) } else { word_is(p, at, value, grows) }
+}
+
 // Wake at most `most` of the threads of process number `me` that sleep at `at`:
-// how many.
+// how many. Under the process's F, which each waiter's test and sleep hold.
 fn wake(me: Word, at: Word, most: Word) -> Word {
+    debug_assert(lock::held(Proc::of(me).addr() + PCB_FLOCK));
     let mut woken = 0;
     let mut q = Proc::of(0);
     let end = Proc::end();
@@ -223,11 +261,12 @@ const U32_MAX: Word = 4294967295;
 // 0 if the u32 at user address `at` of `p` is `value` (taken as a u32), E_AGAIN if
 // not, E_FAULT if any of it is not there: four trytes as Rust keeps one, low byte
 // first, each 0 to 255. Each is looked up alone, as a u32 may straddle two pages.
-fn u32_is(p: Proc, at: Word, value: Word) -> Word {
+// A stack page not there yet is grown only if `grows` (mem::lookup).
+fn u32_is(p: Proc, at: Word, value: Word, grows: bool) -> Word {
     let mut v = 0;
     let mut k = 3;
     while k >= 0 {
-        let t = user_at(p, at + k);
+        let t = lookup(p, at + k, grows);
         if t == 0 {
             return E_FAULT;
         }
@@ -240,8 +279,8 @@ fn u32_is(p: Proc, at: Word, value: Word) -> Word {
 // The same of the word at `at`, as Tryst's AtomicWord keeps one: whole, so that a
 // lock's word needs no u32 view. E_FAULT too if `at` is not a word's address; an
 // aligned word never crosses a page.
-fn word_is(p: Proc, at: Word, value: Word) -> Word {
-    let t = if at % 3 == 0 { user_at(p, at) } else { 0 };
+fn word_is(p: Proc, at: Word, value: Word, grows: bool) -> Word {
+    let t = if at % 3 == 0 { lookup(p, at, grows) } else { 0 };
     if t == 0 {
         E_FAULT
     } else if load(t) == value {
