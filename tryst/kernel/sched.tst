@@ -34,6 +34,8 @@ use layout::ST_SLEEP;
 use layout::ST_STOPPED;
 use layout::ST_ZOMBIE;
 use proc::Proc;
+use proc::lock_proc;
+use proc::unlock_proc;
 use signal;
 use word::Time;
 use word::load;
@@ -352,10 +354,15 @@ pub fn unlist(s: Proc) {
 pub fn stuck() -> Word {
     debug_assert(lock::held(kdata::sched_lk()));
     if kdata::down() != 0 {
-        // It takes no PROC yet (only C, to power off, after SCHED in the
-        // order); once PROC lands (B6), this gives SCHED, takes PROC then
-        // SCHED, and decides again (5.4).
+        // Shutting down: idle may power off, under PROC, which comes before
+        // SCHED (design 5.4), and tests down again under it. The run queue is
+        // not tested again once SCHED is back: under the kernel lock nothing
+        // joins it meanwhile, and C2 adds that test with the idle-list rule.
+        give();
+        lock_proc();
+        take();
         down::idle(); // it may power off
+        unlock_proc();
         return 0; // the clock goes on with it
     }
     // A process running on another hart can still send or spawn, and an armed

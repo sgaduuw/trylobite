@@ -20,6 +20,7 @@ use layout::SIGTERM;
 use layout::ST_RECEIVE;
 use proc::Proc;
 use proc::lock_proc;
+use proc::proc_held;
 use proc::unlock_proc;
 use sched;
 use signal;
@@ -48,6 +49,7 @@ fn concerns(stage: Word, q: Proc) -> bool {
 
 // Go on to `stage`, which has DOWN_WAIT ticks: the clock then calls step.
 fn start(stage: Word) {
+    debug_assert(proc_held()); // down is PROC's, as the signals are
     kdata::set_down(stage);
     sched::down_waits();
     let mut q = Proc::of(0);
@@ -105,9 +107,11 @@ fn any_left(stage: Word) -> bool {
     false
 }
 
-// Nobody is ready (sched.tst, stuck): power off if every process left is a server
-// asleep in receive. One that waits for another's reply still has work.
+// Nobody is ready (sched.tst, stuck, holding PROC and SCHED): power off if every
+// process left is a server asleep in receive. One that waits for another's
+// reply still has work.
 pub fn idle() {
+    debug_assert(proc_held());
     if kdata::down() != LAST {
         return;
     }

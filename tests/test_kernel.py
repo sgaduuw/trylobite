@@ -658,6 +658,48 @@ def test_only_signal_tst_writes_the_signal_fields_proc_owns():
     assert writes["signal.tst"] >= 7  # all of them seen, not a broken pattern
 
 
+# Each pattern, and how many times sched.tst has it at least: each is seen,
+# so none is a pattern that no longer matches. The ring's and the list's
+# addresses count whatever is done with them, as a store may go through a copy.
+SCHED_WRITES = {
+    r"\.set\(\s*PCB_QUEUED\b": 3,
+    r"\.set\(\s*PCB_LISTED\b": 3,
+    r"kdata::set_nrun\(": 3,
+    r"kdata::set_run_head\(": 1,
+    r"kdata::set_nsleep\(": 4,
+    r"kdata::set_sleepers\(": 3,
+    r"kdata::set_next_wake\(": 2,
+    r"kdata::run_at\(\)": 3,
+    r"kdata::sleep_at\(\)": 4,
+}
+
+
+def test_only_sched_tst_writes_the_run_queue_and_sleepers_list():
+    # SCHED's (design 3.3): sched.tst writes them under its take, or in a
+    # function that asserts it. Only the Tryst is read: kernel/*.s writes
+    # none of them today, by a grep, not this test.
+    kernel = Path(__file__).parent.parent / "tryst" / "kernel"
+    seen = {}
+    for path in sorted(kernel.glob("*.tst")):
+        text = re.sub(r"//.*", "", path.read_text())
+        for pattern in SCHED_WRITES:
+            n = len(re.findall(pattern, text))
+            if n:
+                seen[path.name, pattern] = n
+    assert {name for name, _ in seen} == {"sched.tst"}
+    for pattern, least in SCHED_WRITES.items():
+        assert seen.get(("sched.tst", pattern), 0) >= least, pattern
+    # Nor round kdata's accessors, straight to the words: only kdata.tst
+    # names them.
+    raw = r"globals::(?:nrun|run_head|nsleep|sleepers|next_wakeh?|run_at|sleep_at)\b"
+    named = {
+        path.name
+        for path in kernel.glob("*.tst")
+        if re.search(raw, re.sub(r"//.*", "", path.read_text()))
+    }
+    assert named == {"kdata.tst"}
+
+
 def asm(*lines: str) -> str:
     """Kernel assembly, one instruction a line, indented as the kernel's."""
     return "".join(f"        {line}\n" for line in lines)

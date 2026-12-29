@@ -146,8 +146,17 @@ fn waitpids(p: Proc) -> bool {
 // authority of the process that gave it the console. A driver is trusted with
 // more than that already, since its device can write any page. With KILL_ANY,
 // any process but init (bin/kill). Signal 0 only checks that the process is
-// there.
+// there. Under PROC, so the process found is the one signalled: not buried, its
+// slot another's, in between.
 pub fn kill(p: Proc) -> Word {
+    lock_proc();
+    let r = kills(p);
+    unlock_proc();
+    r
+}
+
+fn kills(p: Proc) -> Word {
+    debug_assert(proc_held());
     let pid = p.get(PCB_A1);
     let on_behalf = p.get(PCB_A2);
     let sig = p.get(PCB_A3);
@@ -182,7 +191,7 @@ pub fn kill(p: Proc) -> Word {
 // Signal `sig` to the process of `q`, which has not ended; a thread's number
 // reaches its whole process.
 fn send(q: Proc, sig: Word) -> Word {
-    if sig == 0 { 0 } else { signal::post(q.space(), sig) }
+    if sig == 0 { 0 } else { signal::post_held(q.space(), sig) }
 }
 
 // Whether process `p` drives a device.
