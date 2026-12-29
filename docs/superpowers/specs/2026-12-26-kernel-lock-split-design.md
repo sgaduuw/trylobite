@@ -509,8 +509,9 @@ which:
   given), gives it, and runs `down::step(true)` (`sched.tst`) only
   after, under `PROC`; then takes each `P[q]` and tests again; an alarm
   that sends SIGALRM does so with nothing held (`post` takes `PROC`
-  first; `post` has a second form for callers already holding `PROC`,
-  `bury` and `jobs::stopped`, since the order check panics on a
+  first; `post` has a second form, `post_held`, for callers already
+  holding `PROC`: `bury`, `jobs::stopped` and `jobs::orphaned`, and
+  the shutdown's `down::start`, since the order check panics on a
   second take). `pick` pops under `SCHED`, gives it, then takes `P[q]` and
   runs `q` only if it is still `ST_READY`; on an empty queue it does not
   give `SCHED` before `stuck` and the idle-list insert (5.1, 5.4) (today's `pick` already passes
@@ -687,7 +688,29 @@ speedup is expected from these PRs; their cost is measured (section 9).
   so the second test finds what the first did. Checked builds assert
   `F` in `wake`.
 - **B6. The cold paths:** `PROC` at spawn, ending, signals, wait, jobs,
-  creds, shutdown.
+  creds, shutdown. Split in four, as ending cannot be locked apart from
+  the signals that end processes:
+  - **B6a, `PROC` and every path that ends a process.** `wait::release`
+    holds it through `thread::end`, `thread::bury` and `bury` (and all
+    `bury` walks), and gives it before `down::step`, which takes it
+    itself. `post` takes it, and `post_held` is for its holders;
+    `take_signal` runs `take` under it, and `loadw`'s abandon tests and
+    ends the child under it. `on_kill` stays without it: only `end` sets
+    `KILLED`, once, under `P[t]`, and `HOW` is written before that, so
+    `on_kill`, which reads `HOW` only of a process's own record, reads it
+    after taking that record's `P` (REASONED). A thread marked killed
+    while it runs in the kernel, then going to sleep, is readied by
+    `interrupt_sleeper`, which every sleep a thread enters itself calls
+    under `P[t]`, so the trap's `KILLED` test ends it; a stop's park is
+    the exception, and `take` tests `ENDING` under `PROC` before it (found by B5c's review; unreachable
+    under `K`). Checked builds assert `PROC` in `end`, both `bury`s,
+    `leave`, `free_zombie`, `abandon` and `post_held`.
+  - **B6b**, spawn, `claim`, `inherit`, thread start, exit and join.
+  - **B6c**, `sigaction`, `sigmask`, `sigreturn`, `thread_ends`
+    (`given_up` moving to `post_held`), `PCB_SIGALRM` and the signal
+    fields' asserts.
+  - **B6d**, jobs (`killpg` holding `PROC` over its walk), creds,
+    `down::idle`, and `SCHED`'s field asserts.
 
 **What must land as one change.** Each B PR must cover every writer of
 the data it guards, in the same PR: a lock that some writers skip

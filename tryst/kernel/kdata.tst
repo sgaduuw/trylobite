@@ -29,6 +29,11 @@ pub fn con_lk() -> Word {
     unsafe { builtin::addr(globals::con_lk) as Word }
 }
 
+pub fn proc_lk() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::proc_lk) as Word }
+}
+
 pub fn names_lk() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::names_lk) as Word }

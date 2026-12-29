@@ -63,7 +63,9 @@ use layout::PCB_ENDING;
 use layout::PCB_HELD;
 use layout::PCB_INTR;
 use layout::PCB_INTRS;
+use layout::PCB_KILLED;
 use layout::PCB_PC;
+use layout::PCB_PINNED;
 use layout::PCB_RETRY;
 use layout::PCB_SIGCATCH;
 use layout::PCB_SIGENTRY;
@@ -104,6 +106,9 @@ use layout::ST_STOPPED;
 use layout::WAIT_KILLED;
 use mem::record;
 use proc::Proc;
+use proc::lock_proc;
+use proc::proc_held;
+use proc::unlock_proc;
 use thread;
 use word::load;
 use word::store;
@@ -183,8 +188,17 @@ fn forget(q: Proc, gone: Word) {
 
 // Send signal `sig` (1 to NSIG - 1) to process `q`: 0 if it ends,
 // KILL_STOPPED if it stops, KILL_CAUGHT if it goes on (caught, ignored, or
-// blocked by every thread for now).
+// blocked by every thread for now). It takes PROC: post_held is for a caller
+// holding it (bury, jobs, the shutdown), as a second take would panic.
 pub fn post(q: Proc, sig: Word) -> Word {
+    lock_proc();
+    let r = post_held(q, sig);
+    unlock_proc();
+    r
+}
+
+pub fn post_held(q: Proc, sig: Word) -> Word {
+    debug_assert(proc_held());
     // Once init is gone a thread may have its slot, which its children still name
     // as their parent: SIGCHLD to it is ignored, as a thread's record catches none.
     debug_assert(sig > 0 && sig < NSIG && (!q.is_thread() || sig == SIGCHLD));
@@ -436,11 +450,21 @@ pub fn unpark(q: Proc) {
 // note under t's lock and then, under it again, wakes a thread asleep
 // (wake_one), so one of the two sees the other (design 5.2): after t's lock
 // goes, its hart reads nothing of it.
+// A thread its process's end marked killed while it ran in the kernel goes to sleep
+// marked: end readies only one asleep, so it is readied here (every sleep a thread
+// enters itself calls this; a stop's park, in take, tests ENDING under PROC
+// first), under the same lock
+// end marks it under, and resume ends it (kernel/trap.s), as end would have. A pinned
+// one waits for its server's copy, as end leaves it.
 pub fn interrupt_sleeper(t: Proc) {
     // A call that said it sleeps and left the thread running would lose it:
     // nothing queues it again.
     debug_assert(t.state() != ST_RUNNING);
-    if t.get(PCB_SIGNOTE) != 0 && waits_for(t) && interruptible(t) {
+    if t.get(PCB_KILLED) != 0 {
+        if t.get(PCB_PINNED) == 0 {
+            t.ready();
+        }
+    } else if t.get(PCB_SIGNOTE) != 0 && waits_for(t) && interruptible(t) {
         interrupt(t);
     }
 }

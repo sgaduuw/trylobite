@@ -72,6 +72,9 @@ use mem::user_at;
 use pages;
 use proc::Proc;
 use proc::is_pid;
+use proc::lock_proc;
+use proc::proc_held;
+use proc::unlock_proc;
 use procinfo;
 use sched;
 use signal;
@@ -465,10 +468,18 @@ pub fn loadw(p: Proc) -> Word {
         // give up, never the child's number, so the caller could not wait for it:
         // left its child, it would be a zombie holding a slot until the caller
         // ends, one for each failed spawn of a long-lived shell or daemon. With no
-        // parent, bury frees the slot as soon as it ends.
-        s.set(PCB_PARENT, NO_PARENT);
-        abandon(s);
-        return 0;
+        // parent, bury frees the slot as soon as it ends. Under PROC, which its end
+        // and its parent are, so tested again there.
+        lock_proc();
+        let r = if s.state() == ST_LOADING && s.get(PCB_LOADER) == p.space().pid() {
+            s.set(PCB_PARENT, NO_PARENT);
+            abandon(s);
+            0
+        } else {
+            E_NOPROC
+        };
+        unlock_proc();
+        return r;
     }
     if window_page(p.space(), w) == 0 {
         return E_INVAL;
@@ -493,6 +504,7 @@ pub fn loader_ended(own: Proc) {
 // killed, so its parent, if it still has one, hears it ended as any child killed
 // before it ran, and its slot and pages go back when it is buried.
 fn abandon(q: Proc) {
+    debug_assert(proc_held());
     q.set(PCB_LOADER, 0);
     thread::end(q, WAIT_KILLED, SIGKILL)
 }

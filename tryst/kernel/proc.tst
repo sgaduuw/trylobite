@@ -4,6 +4,7 @@
 use globals;
 use kdata;
 use lock;
+use layout::LOCK_PROC;
 use layout::NHANDLE;
 use layout::NPROC;
 use layout::NSRC;
@@ -66,6 +67,21 @@ pub fn time_word(st: Word) -> Word {
     // SAFETY: st is a state, so a word of the 16 in kernel/data.s, which never
     // changes; a raw load, as the array's bounds check would cost every change.
     load(unsafe { builtin::addr(globals::state_word) as Word } + 3 * (st - ST_LOADING))
+}
+
+// PROC, the process tree's and its lifecycle's lock: what ends a process, buries
+// it and sends it signals (design section 2). The first in the order, so taken
+// only with nothing else held.
+pub fn lock_proc() {
+    lock::take(kdata::proc_lk(), LOCK_PROC);
+}
+
+pub fn unlock_proc() {
+    lock::give(kdata::proc_lk(), LOCK_PROC);
+}
+
+pub fn proc_held() -> bool {
+    lock::held(kdata::proc_lk())
 }
 
 // Whether `w` is a process number, a slot's: what a register or user memory

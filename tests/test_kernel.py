@@ -601,6 +601,7 @@ def lock_calls(op: str, locks: list[tuple[str, str]]) -> str:
         (("con_lk", "LOCK_C"), ("pages_lk", "LOCK_PAGES")),  # C is the last
         (("pages_lk", "LOCK_PAGES"), ("clock_lk", "LOCK_PAGES")),  # one rank, twice
         (("clock_lk", "LOCK_CLOCK"), ("clock_lk", "LOCK_CLOCK")),  # the same
+        (("names_lk", "LOCK_NAMES"), ("proc_lk", "LOCK_PROC")),  # PROC first
         (("dev_lk", "LOCK_DEV"), ("names_lk", "LOCK_NAMES")),  # NAMES first
         (("sched_lk", "LOCK_SCHED"), ("dev_lk", "LOCK_DEV")),  # DEV before SCHED
         # A D is a word in a record, which boot has not made: a free word
@@ -626,11 +627,12 @@ def test_a_lock_taken_out_of_order_panics(first, second):
 
 
 def test_locks_taken_in_order_may_be_given_in_any():
-    # NAMES, DEV, D, F, PAGES, C is in order (D and F on free words, as above);
+    # PROC, NAMES, DEV, D, F, PAGES, C is in order (D and F on free words, as above);
     # giving them first to last must leave the hart holding only the later
     # ones each time, and nothing at the end, or boot's own PAGES
     # (pages.tst) would panic.
-    locks = [("names_lk", "LOCK_NAMES"), ("dev_lk", "LOCK_DEV"), ("sched_lk", "LOCK_D")]
+    locks = [("proc_lk", "LOCK_PROC"), ("names_lk", "LOCK_NAMES")]
+    locks += [("dev_lk", "LOCK_DEV"), ("sched_lk", "LOCK_D")]
     locks += [("clock_lk", "LOCK_F"), ("pages_lk", "LOCK_PAGES"), ("con_lk", "LOCK_C")]
     steps = lock_calls("ltake", locks) + lock_calls("lgive", locks)
     kernel = kernel_with("entry.s", BOOT_PAGES, f"{steps}{BOOT_PAGES}")

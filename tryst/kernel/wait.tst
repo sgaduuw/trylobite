@@ -47,6 +47,9 @@ use layout::WAIT_UNTRACED;
 use names;
 use proc::Proc;
 use proc::is_pid;
+use proc::lock_proc;
+use proc::proc_held;
+use proc::unlock_proc;
 use signal;
 use space;
 use spawn;
@@ -180,10 +183,22 @@ pub fn drives_any(p: Proc) -> bool {
 // kernel/syscall.s, which left its address space first). Unless it is a thread
 // ending alone (thread_exit), its whole process ends: every thread goes first
 // (thread::end), and the pages go back once the last has, the process then buried;
-// until then it waits as ST_DYING.
+// until then it waits as ST_DYING. All under PROC; the shutdown's step after, as it
+// takes PROC itself.
 pub fn release(p: Proc) {
     // A pinned thread ends only once its server's copy unpins it (ipc.tst).
     debug_assert(p.get(PCB_PINNED) == 0);
+    lock_proc();
+    let buried = releases(p);
+    unlock_proc();
+    if buried {
+        // If init has died: this may be the one the shutdown waits for.
+        down::step(false);
+    }
+}
+
+// release's work, under PROC: whether a process was buried.
+fn releases(p: Proc) -> bool {
     let own = p.space();
     if p.get(PCB_TEXIT) == 0 {
         thread::end(own, p.get(PCB_A0), p.get(PCB_A1));
@@ -191,11 +206,11 @@ pub fn release(p: Proc) {
     if p != own {
         thread::bury(p);
         if own.state() != ST_DYING || own.get(PCB_THREADS) != 0 {
-            return;
+            return false;
         }
     } else if own.get(PCB_THREADS) != 0 {
         own.enter_alone(ST_DYING); // its last thread frees it
-        return;
+        return false;
     }
     debug_assert(own.get(PCB_THREADS) == 0); // none runs on in what goes back
     devices::ended(own); // its devices let go of its pages
@@ -205,8 +220,7 @@ pub fn release(p: Proc) {
         down::begin();
     }
     bury(own);
-    // If init has died: this may be the one the shutdown waits for.
-    down::step(false);
+    true
 }
 
 // Process `p` has ended, after every thread of it, and its pages are free
@@ -216,6 +230,7 @@ pub fn release(p: Proc) {
 // its parent if the parent waits for it, else stay as a zombie until the parent
 // does. A process with no parent simply goes.
 fn bury(p: Proc) {
+    debug_assert(proc_held());
     let pid = p.pid();
     p.lock();
     // First: what reaches a live process tests the mark under this lock, so
@@ -258,13 +273,14 @@ fn bury(p: Proc) {
             }
         }
     }
-    signal::post(Proc::of(parent), SIGCHLD); // nothing, unless it catches it
+    signal::post_held(Proc::of(parent), SIGCHLD); // nothing, unless it catches it
 }
 
 // The children of `p`, which has ended, have no parent now, and its threads
 // that nobody joined are free. Once init has died its children stay as they
 // are: down.tst asks which were its own.
 fn leave(p: Proc) {
+    debug_assert(proc_held());
     let pid = p.pid();
     let keep = pid == 0 && kdata::down() != 0;
     let mut q = Proc::of(0);
@@ -286,6 +302,7 @@ fn leave(p: Proc) {
 
 // Free `q`'s slot if it is a zombie, under its lock: whether it was.
 fn free_zombie(q: Proc) -> bool {
+    debug_assert(proc_held());
     q.lock();
     let was = q.state() == ST_ZOMBIE;
     if was {

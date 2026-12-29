@@ -38,6 +38,8 @@ pages_lk:   .word 0                    # PAGES: free_head, free_count, fresh_pag
 clock_lk:   .word 0                    # CLOCK: clock_secs, clock_us, booted
 con_lk:     .word 0                    # C: the console, log_pos and the log page
                                        # (log_base is boot's, before any other hart)
+proc_lk:    .word 0                    # PROC: the process tree, ending,
+                                       # signals (proc.tst, lock_proc)
 names_lk:   .word 0                    # NAMES: names
 dev_lk:     .word 0                    # DEV: irq_armed, drivers, the entropy pool
 idle_harts: .words NHART               # 1: the hart waits for work, by index
