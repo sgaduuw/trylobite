@@ -641,6 +641,23 @@ def test_locks_taken_in_order_may_be_given_in_any():
     assert "trylobite: starting init\n" in r.console, r.console
 
 
+PROC_SIGNALS = r"PCB_SIG(?:PEND|MASK|CATCH|IGN|ENTRY)\b"
+
+
+def test_only_signal_tst_writes_the_signal_fields_proc_owns():
+    # Its writers assert PROC (signal.tst); a write from another module
+    # would have no such assert, so none may appear (design 3.3).
+    kernel = Path(__file__).parent.parent / "tryst" / "kernel"
+    writes = {}
+    for path in sorted(kernel.glob("*.tst")):
+        text = re.sub(r"//.*", "", path.read_text())
+        n = len(re.findall(rf"\.set\(\s*{PROC_SIGNALS}", text))
+        if n:
+            writes[path.name] = n
+    assert list(writes) == ["signal.tst"]
+    assert writes["signal.tst"] >= 7  # all of them seen, not a broken pattern
+
+
 def asm(*lines: str) -> str:
     """Kernel assembly, one instruction a line, indented as the kernel's."""
     return "".join(f"        {line}\n" for line in lines)

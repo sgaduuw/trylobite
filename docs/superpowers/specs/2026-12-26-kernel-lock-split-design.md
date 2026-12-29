@@ -153,7 +153,7 @@ holds that record's lock too (section 6).
 | Saved registers while running (`PCB_SP`..`PCB_PC`) | own hart (`ktrap`, `resume`, the system call) | none: the record is this hart's alone while `ST_RUNNING` |
 | Saved `PCB_A0`..`A5` while blocked | the waker: `take`, `reply`, `ipc::ended`, `send`, futex `wake`, `interrupt`, `hand_over`, `bury`, `join_now`, `jobs::stopped`; and `thread::start`, `deliver`/`sigreturn` | `P[x]` (they are part of the wait) |
 | `PCB_QUEUED` | `enqueue`, `pick`, `unlist` | `SCHED` |
-| `PCB_LISTED`, `PCB_ALARM`, `PCB_ALARMH` | `sleeps_until`, `wake_sleepers`, `unlist`; `alarm`, both `bury`s | `LISTED` under `SCHED`; the alarm's time under `P[x]` (`alarm` sets it under `P[x]`, then lists it under `SCHED`; its kind, `PCB_SIGALRM`, is `PROC`'s) |
+| `PCB_LISTED`, `PCB_ALARM`, `PCB_ALARMH` | `sleeps_until`, `wake_sleepers`, `unlist`; `alarm`, both `bury`s | `LISTED` under `SCHED`; the alarm's time under `P[x]` (`alarm` sets it under `P[x]`, then lists it under `SCHED`; its kind, `PCB_SIGALRM`, is `P[x]`'s too, as `wake_sleepers` reads it holding `P[x]`, where `PROC` cannot be taken: B6c) |
 | `PCB_PEER` | `call`, `pass` | `P[x]`, and the server's `P` as the call is queued (6.1) |
 | Server side: `CALLERS`, the calling set `PCB_CALLING`, `TURN`, `SERVES`, `RETRY` | `call`, `receive`, `take`, `Proc::ready`, `retry_if` | `P[server]` |
 | Notices: `PENDING`, `IRQS`, `RANG`, `CLOSED`, `SIGNALS`, `NOTES`, `NFLAGS`, `INTRS` | `rouse` and callers, `mark_held`, `take_notice` | `P[x]` |
@@ -165,7 +165,7 @@ holds that record's lock too (section 6).
 | Address space: `PTBR`, `ROOTPG`, `MIDPG`, `LEAFPG`, `USERPG`, `IMAGE`, `HEAP`, `STACK`, `MAPPED` | `make`, `map`, `grow_stack`, `brk`, `window`, `thread::start` | `PAGES` (`thread::start` copies `PTBR` under `PROC`, from fields set before the process ran) |
 | Ending: `KILLED`, `ENDING`, `HOW`, `CODE`, `TEXIT`, `THREADS` | `thread::end`, `on_kill`, `thread::exit`, `thread::start`, `bury` | `PROC`, and `P[t]` for `KILLED` (so the kill and the waking of a blocked thread are one step). Racy reads in `ktrap` and `resume`: a kill set a moment after the read is seen at the next trap, within a slice, as a kill of a thread in user mode is today |
 | Signals: `SIGNOTE` | `post`, `stop`, `renote`, `take`, `jobs` | `PROC` and `P[t]`; `resume`'s read is racy as for `KILLED`. A thread going to sleep checks it under `P[t]` (5.2) |
-| Signals: `SIGPEND`, `SIGMASK`, `SIGCATCH`, `SIGIGN`, `SIGENTRY`, `SIGALRM` | `signal.tst`, `alarm` | `PROC` (`sigmask` and `sigreturn` take it: `post` reads every thread's mask) |
+| Signals: `SIGPEND`, `SIGMASK`, `SIGCATCH`, `SIGIGN`, `SIGENTRY` | `signal.tst` | `PROC` (`sigmask` and `sigreturn` take it: `post` reads every thread's mask) |
 | Jobs, creds, loading: `PARENT`, `PGRP`, `CPGRP`, `CHELD`, `HELD`, `STOP`, `STOPWAIT`, `RUID`..`GROUPS`, `FILE`, `LOADER`, `LOADED`, `IMGSIZE`, `ENVP` | `jobs.tst`, `cred.tst`, `wait::leave`, spawn | `PROC`. `receive`'s halted test (`STOP`, `HELD`) reads racily and is rechecked when a stopped process goes on: `unpark` wakes the server, as today |
 | `PCB_NAME` | `set_name`, `thread::start` | `P[x]` |
 | Every word, at `claim` | `spawn::claim` clears the whole record (`spawn.tst`) | `PROC` and `P[slot]`; the clear skips `PCB_LOCK`, `PCB_DLOCK` and `PCB_FLOCK`, which a racing walker may hold or wait on, and sets the state through `enter` |
@@ -510,8 +510,9 @@ which:
   after, under `PROC`; then takes each `P[q]` and tests again; an alarm
   that sends SIGALRM does so with nothing held (`post` takes `PROC`
   first; `post` has a second form, `post_held`, for callers already
-  holding `PROC`: `bury`, `jobs::stopped` and `jobs::orphaned`, and
-  the shutdown's `down::start`, since the order check panics on a
+  holding `PROC`: `bury`, `jobs::stopped` and `jobs::orphaned`, the
+  shutdown's `down::start`, and `given_up` (a mask that lets fewer in,
+  B6c), since the order check panics on a
   second take). `pick` pops under `SCHED`, gives it, then takes `P[q]` and
   runs `q` only if it is still `ST_READY`; on an empty queue it does not
   give `SCHED` before `stuck` and the idle-list insert (5.1, 5.4) (today's `pick` already passes
@@ -556,7 +557,7 @@ REASONED. Hot paths first.
 | `register`, `lookup` | `NAMES`, `P[p]` (lookup's sleep), each `P[q]` to wake lookups |
 | spawn, spawnw, spawnas, loadw | `PROC`, `D[parent]` (inherit), `P[child]`, `SCHED` (`claim`'s `unlist`, `spawn.tst`), `PAGES` |
 | `exit`, kill, faults that end, `release`, `bury` | `PROC`, then as each step needs `NAMES`, `DEV`, `D`, `P`, `PAGES` in section 6's order; readying a thread in `ST_CALL` holds `P[t]` and `P[server]` lowest first, after `D` for `desc::release` |
-| signals (`post`, `sigaction`, `sigmask`, `sigreturn`, `take`) | `PROC`, each thread's `P`, and its server's `P` for `mark_held` (lowest first) |
+| signals (`post`, `sigaction`, `sigmask`, `sigreturn`, `take`, the caught divide-by-zero fault) | `PROC`, each thread's `P`, and its server's `P` for `mark_held` (lowest first); `PAGES` when a frame's stack grows (`record`) |
 | `wait`, `waitpid`, `join`, thread start and exit | `PROC`, `P` of each record changed |
 | jobs, creds, `stepclock` | `PROC`; `CLOCK` for the clock |
 | `proc`, `hartinfo`, `info` | `P[x]`, then a sequence read of the running hart's `H`; a sequence read of `H[h]`; leaf counters racily or under their leaf locks |
@@ -719,9 +720,22 @@ speedup is expected from these PRs; their cost is measured (section 9).
     body. The `TEXIT` write has no assert of its own: it sits beside its
     take, and `release` reads it under `PROC`. `inherit`'s writes into
     the child need no `D`, as `PROC` keeps burial's walk out (5.6).
-  - **B6c**, `sigaction`, `sigmask`, `sigreturn`, `thread_ends`
-    (`given_up` moving to `post_held`), `PCB_SIGALRM` and the signal
-    fields' asserts.
+  - **B6c, `PROC` over signal state.** sigaction, sigmask and
+    sigreturn take it over the whole call, as does the divide-by-zero
+    fault (`ENDING`, the actions and the frame's mask); thread exit
+    runs `thread_ends` inside its B6b hold. `given_up` posts with
+    `post_held`, so a mask change and what it gives up are one step.
+    `PCB_SIGALRM` goes to `P[x]` instead (3.3's alarm row): its one
+    reader, `wake_sleepers`, holds `P[x]`, after which `PROC` cannot be
+    taken, and `alarm` writes it inside its `P[x]` hold. Checked builds
+    assert `PROC` in each function that writes `SIGPEND`, `SIGMASK`,
+    `SIGCATCH`, `SIGIGN` or `SIGENTRY` (`forget`, `set_mask`, `deliver`,
+    sigaction, both `inherit`s, `post_held`), and a source test holds
+    every such write to signal.tst. Not at every write, in `may_write`
+    beside `p_owns`: that was tried, and its few compares on every
+    checked write made two sleep tests and a step budget fail (MEASURED;
+    they pass on main and with the check removed). Those tests' margin
+    is worth a look of its own.
   - **B6d**, jobs (`killpg` holding `PROC` over its walk), creds,
     `down::idle`, and `SCHED`'s field asserts.
 
