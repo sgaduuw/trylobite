@@ -29,6 +29,16 @@ pub fn con_lk() -> Word {
     unsafe { builtin::addr(globals::con_lk) as Word }
 }
 
+pub fn names_lk() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::names_lk) as Word }
+}
+
+pub fn dev_lk() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::dev_lk) as Word }
+}
+
 // Whether hart k's window is open (kernel/lock.s): its sequence count is
 // a multiple of 3 while it is closed.
 pub fn in_window(k: Word) -> bool {
@@ -150,13 +160,14 @@ pub fn set_load_avg(k: Word, w: Word) {
 }
 
 // How many sources are armed: not 0 while a driver waits for its device's
-// interrupt.
+// interrupt. DEV's; stuck reads it without (design 5.4).
 pub fn irq_armed() -> Word {
-    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    // SAFETY: a word of kernel/data.s.
     unsafe { globals::irq_armed }
 }
 
 pub fn set_irq_armed(w: Word) {
+    debug_assert(lock::held(dev_lk()));
     // SAFETY: as irq_armed's.
     unsafe {
         globals::irq_armed = w;
@@ -191,13 +202,15 @@ pub fn set_down_end(at: Time) {
 }
 
 // The record of source `src`'s driver, for `src` from 1 to NSRC, or 0 when
-// nobody drives it.
+// nobody drives it. DEV's; a process's own entry changes only by its own
+// drive or end, so it may read that one without (devices::drives).
 pub fn driver(src: Word) -> Word {
-    // SAFETY: a word of the NSRC in kernel/data.s, under the kernel lock.
+    // SAFETY: a word of the NSRC in kernel/data.s.
     unsafe { globals::drivers[src - 1] }
 }
 
 pub fn set_driver(src: Word, w: Word) {
+    debug_assert(lock::held(dev_lk()));
     // SAFETY: as driver's.
     unsafe {
         globals::drivers[src - 1] = w;

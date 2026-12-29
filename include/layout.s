@@ -190,6 +190,11 @@
 # lock_held below that value: two trits a rank keep the earlier ranks' sum
 # below it. K, the kernel lock, comes first; the leaves last.
         .equ  LOCK_K, 1                   # K: the kernel lock (klock)
+                                          # 9 is PROC's, the cold paths' (B6)
+        .equ  LOCK_NAMES, 81              # 9^2: the server names (names.tst)
+        .equ  LOCK_DEV, 729               # 9^3: drivers, armed sources and
+                                          # the entropy pool (devices.tst)
+                                          # 9^4 and 9^5 are D's and F's (B5)
         .equ  LOCK_P, 531441              # 9^6: a process record's (ptake); a
                                           # hart holds up to four, in rising
                                           # address order

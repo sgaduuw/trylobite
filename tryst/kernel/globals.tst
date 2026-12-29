@@ -37,6 +37,8 @@ pub extern static log_pos: Word;
 pub extern static booted: Word;
 pub extern static sched_lk: Word;
 pub extern static pages_lk: Word;
+pub extern static names_lk: Word;
+pub extern static dev_lk: Word;
 pub extern static clock_lk: Word;
 pub extern static con_lk: Word;
 pub extern static hart_seq: [Word; NHART];

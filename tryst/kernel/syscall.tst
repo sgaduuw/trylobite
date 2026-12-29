@@ -119,9 +119,6 @@ const YIELD: Word = 3; // it can run again, after those ready
 // A second in microseconds.
 const MICROS: Word = 1000000;
 
-// kernel/rust/trykern/src/random.rs: 32 random bits, 0 to 2^32 - 1.
-extern fn rk_random_u32() -> Word;
-
 // on_syscall (lib.tst): the number is in `p`'s saved a0, the arguments in a1 to
 // a5. A call that gives a value has it stored in the saved a0 here; the others,
 // which may block, end the caller or set more registers, do so themselves.
@@ -206,7 +203,7 @@ pub fn run(p: Proc) -> Word {
         SYS_SETUID => cred::set_ids(p, PCB_RUID),
         SYS_SETGID => cred::set_ids(p, PCB_RGID),
         SYS_SETGROUPS => cred::setgroups(p),
-        SYS_RANDOM => random(),
+        SYS_RANDOM => devices::random(),
         SYS_LOADW => spawn::loadw(p),
         SYS_SPAWNAS => {
             spawn::file_as(p);
@@ -297,11 +294,4 @@ fn step_clock(p: Proc) -> Word {
     kdata::set_clock(secs, micros);
     lock::give(kdata::clock_lk(), LOCK_CLOCK);
     0
-}
-
-// random(): 32 random bits, 0 to 2^32 - 1, from the kernel's entropy pool, for
-// keys (trystd::random). It cannot fail.
-fn random() -> Word {
-    // SAFETY: as declared, under the kernel lock: it changes its own pool.
-    unsafe { rk_random_u32() }
 }
