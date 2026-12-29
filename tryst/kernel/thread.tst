@@ -72,7 +72,9 @@ use mem::lookup;
 use names;
 use proc::Proc;
 use proc::is_pid;
+use proc::lock_proc;
 use proc::proc_held;
+use proc::unlock_proc;
 use signal;
 use space::ptbr;
 use spawn::claim;
@@ -103,8 +105,16 @@ pub fn after(t: Proc, own: Proc) -> Proc {
 
 // thread(entry, stack, arg, tp): start a thread of the caller's process. It runs
 // from entry with sp = stack, a0 = arg and tp = tp (the thread's own data, say),
-// and the caller's gp, in a slot of its own; its number, or E_NOSLOT.
+// and the caller's gp, in a slot of its own; its number, or E_NOSLOT. Under PROC:
+// the slot, and THREADS, which bury counts down.
 pub fn start(p: Proc) -> Word {
+    lock_proc();
+    let r = starts(p);
+    unlock_proc();
+    r
+}
+
+fn starts(p: Proc) -> Word {
     let own = p.space();
     let t = match free_slot() {
         Some(t) => t,
@@ -134,8 +144,12 @@ pub fn exit(p: Proc) -> bool {
     if !p.is_thread() {
         return false;
     }
+    // Before PROC: it may post, which takes PROC itself, until B6c has sigmask and
+    // sigreturn hold it and moves the post to post_held.
     signal::thread_ends(p);
-    p.set(PCB_TEXIT, 1);
+    lock_proc();
+    p.set(PCB_TEXIT, 1); // PROC's, which release reads
+    unlock_proc();
     true
 }
 
@@ -143,18 +157,24 @@ pub fn exit(p: Proc) -> bool {
 // JOIN_WAIT the caller sleeps until then (bury hands it over), with JOIN_POLL it
 // gets E_BUSY. Only another thread of the caller's process can be joined, and only
 // once. true if the caller blocks.
+// The test and the sleep are one step under PROC against thread::bury, which hands
+// the code over under it (design 5.1).
 pub fn join(p: Proc) -> bool {
+    lock_proc();
     let r = join_now(p, p.get(PCB_A1), p.get(PCB_A2));
-    if r == E_BUSY && p.get(PCB_A2) == JOIN_WAIT {
+    let sleeps = r == E_BUSY && p.get(PCB_A2) == JOIN_WAIT;
+    if sleeps {
         signal::sleep_alone(p, ST_JOIN);
-        return true;
+    } else {
+        p.set(PCB_A0, r);
     }
-    p.set(PCB_A0, r);
-    false
+    unlock_proc();
+    sleeps
 }
 
 // join's result if thread `tid` has ended or cannot be joined, else E_BUSY.
 fn join_now(p: Proc, tid: Word, how: Word) -> Word {
+    debug_assert(proc_held());
     if how != JOIN_WAIT && how != JOIN_POLL || tid == p.pid() {
         return E_INVAL;
     }

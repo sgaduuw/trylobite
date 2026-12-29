@@ -99,8 +99,9 @@ struct Args {
 // A free slot of the process table, starting after the last one handed out, so a
 // process number is not reused until the table wraps: a message meant for a
 // process that just exited should not reach a new one. None when every slot is
-// taken.
+// taken. Under PROC, as are claim and next_slot.
 pub fn free_slot() -> Option[Proc] {
+    debug_assert(proc_held());
     let mut at = kdata::next_slot();
     for _ in 0..NPROC {
         if at >= Proc::end() {
@@ -119,6 +120,7 @@ pub fn free_slot() -> Option[Proc] {
 // itself for a process): a zeroed record, whose translations no hart holds yet.
 // The next free_slot looks after it.
 pub fn claim(s: Proc, own: Proc) {
+    debug_assert(proc_held());
     // Under its lock, which a hart that read the slot before it was freed may
     // hold or wait on (design section 3.3): one that takes it next finds the new
     // tenant whole. The lists' SCHED after it (design 6).
@@ -127,11 +129,12 @@ pub fn claim(s: Proc, own: Proc) {
     // All but its locks, F, D and P, the record's last three words.
     clear(s.addr() - 1, PCB_SIZE - 9);
     s.set(PCB_SPACE, own.pid()); // before anything reaches its descriptors
-    s.unlock();
     // The slot's last tenant had this ASID: a new epoch makes each hart drop its
-    // translations before running the new one (see resume).
+    // translations before running the new one (see resume). PROC's and the slot's
+    // lock's (design 3.1), as resume reads it once the thread is made ready.
     let epoch = kdata::epochs_at() + 3 * s.pid();
     store(epoch, load(epoch) + 1);
+    s.unlock();
     kdata::set_next_slot(s.next().addr());
 }
 
@@ -151,7 +154,10 @@ fn up_to(n: Word, unit: Word) -> Word {
 // in the parent's memory; below those a word per argument holding its address and
 // a 0 word (argv); and sp below all of it. It starts with a0 = `first` (argc,
 // but init's `how`), a1 = argv and a2 = the environment.
+// Under PROC: the slot, the parent, and what the child inherits (desc::inherit
+// among them, which burial's descriptor walk must not cross).
 fn spawn(par: Option[Proc], image: Word, above: Word, args: Args, first: Word) -> Word {
+    debug_assert(proc_held());
     let nenv = match par {
         Some(par) => env_len(par, par.get(PCB_ENVP)),
         None => 1, // a lone 0: an empty one
@@ -295,9 +301,12 @@ pub fn environ(p: Proc) -> Word {
 // where others have argc, in a0, it has `how`: what the boot ROM left in a2, 1
 // for single-user (tryst/init).
 pub fn init(how: Word) -> bool {
-    kdata::set_next_slot(kdata::procs_at()); // spawn starts with slot 0
     let image = pages::image(0);
-    spawn(None, image.page, image.above, Args { at: 0, len: 0, count: 0 }, how) >= 0
+    lock_proc();
+    kdata::set_next_slot(kdata::procs_at()); // spawn starts with slot 0
+    let r = spawn(None, image.page, image.above, Args { at: 0, len: 0, count: 0 }, how);
+    unlock_proc();
+    r >= 0
 }
 
 // spawn(program): start program image a1 as the caller's child. Its process
@@ -309,7 +318,10 @@ pub fn program(p: Proc) -> Word {
     }
     let image = pages::image(n);
     // A thread's are its process's.
-    spawn(Some(p.space()), image.page, image.above, Args { at: 0, len: 0, count: 0 }, 0)
+    lock_proc();
+    let r = spawn(Some(p.space()), image.page, image.above, Args { at: 0, len: 0, count: 0 }, 0);
+    unlock_proc();
+    r
 }
 
 // spawnw(window, for, args, n, uid): start the program file the caller has read
@@ -337,14 +349,17 @@ pub fn file_as(p: Proc) {
 }
 
 // Either, `as_record` for spawnas: the child's number in a0, or a failure, and the
-// trytes of its image still to come in a1.
+// trytes of its image still to come in a1. Under PROC throughout: the parent it
+// finds (a client's process, which may end) and the child it starts are one step.
 fn start(p: Proc, as_record: bool) {
+    lock_proc();
     let r = from_windows(p, as_record);
     p.set(PCB_A0, r);
     if r >= 0 {
         let c = Proc::of(r);
         p.set(PCB_A1, c.get(PCB_IMGSIZE) - c.get(PCB_LOADED));
     }
+    unlock_proc();
 }
 
 fn from_windows(p: Proc, as_record: bool) -> Word {
@@ -425,6 +440,7 @@ fn ids_at(p: Proc, at: Word) -> Option[RunAs] {
 // from window `w` on, past the first `skip`; once it has them all it starts. How
 // many it still needs.
 fn load_part(p: Proc, s: Proc, w: Word, skip: Word) -> Word {
+    debug_assert(proc_held()); // LOADED and LOADER are PROC's
     let mut end = w; // the first window it does not have
     while window_page(p.space(), end) != 0 {
         end += 1;
@@ -452,8 +468,16 @@ fn load_part(p: Proc, s: Proc, w: Word, skip: Word) -> Word {
 // waits for the caller, E_INVAL for a window the caller does not have. With a2
 // LOADW_ABANDON the loader gives the process up instead (it cannot finish it: a
 // block that fails its sum, a disk error), and it ends, killed, as nobody's child:
-// 0. The loader goes on, so nothing else would ever end it.
+// 0. The loader goes on, so nothing else would ever end it. Under PROC, which the
+// child's loading, its end and its parent are.
 pub fn loadw(p: Proc) -> Word {
+    lock_proc();
+    let r = loads(p);
+    unlock_proc();
+    r
+}
+
+fn loads(p: Proc) -> Word {
     let pid = p.get(PCB_A1);
     let w = p.get(PCB_A2);
     if !is_pid(pid) {
@@ -468,18 +492,10 @@ pub fn loadw(p: Proc) -> Word {
         // give up, never the child's number, so the caller could not wait for it:
         // left its child, it would be a zombie holding a slot until the caller
         // ends, one for each failed spawn of a long-lived shell or daemon. With no
-        // parent, bury frees the slot as soon as it ends. Under PROC, which its end
-        // and its parent are, so tested again there.
-        lock_proc();
-        let r = if s.state() == ST_LOADING && s.get(PCB_LOADER) == p.space().pid() {
-            s.set(PCB_PARENT, NO_PARENT);
-            abandon(s);
-            0
-        } else {
-            E_NOPROC
-        };
-        unlock_proc();
-        return r;
+        // parent, bury frees the slot as soon as it ends.
+        s.set(PCB_PARENT, NO_PARENT);
+        abandon(s);
+        return 0;
     }
     if window_page(p.space(), w) == 0 {
         return E_INVAL;

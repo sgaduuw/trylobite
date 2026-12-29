@@ -67,8 +67,17 @@ pub fn child(pid: Word, parent: Word) -> Option[Proc] {
 }
 
 // wait(pid): how child pid ended, in a0 and a1, or block until it has: whether
-// it does. Its bury then hands over a0 and a1.
+// it does. Its bury then hands over a0 and a1. Under PROC, as is bury: the test
+// and the sleep are one step against it (design 5.1).
 pub fn wait(p: Proc) -> bool {
+    lock_proc();
+    let r = waits(p);
+    unlock_proc();
+    r
+}
+
+fn waits(p: Proc) -> bool {
+    debug_assert(proc_held()); // PARENT, the child's
     match child(p.get(PCB_A1), p.space().pid()) {
         Some(c) => {
             // c's state, which its bury sets under c's lock, and p's own.
@@ -98,8 +107,15 @@ fn hand_over(c: Proc, p: Proc) {
 
 // waitpid(pid, options): wait, but with WAIT_UNTRACED also come back when the
 // child stops, once for each stop (jobs::stopped hands it to a parent already
-// waiting). As wait, whether it blocks.
+// waiting). As wait, whether it blocks; under PROC, which STOPWAIT is.
 pub fn waitpid(p: Proc) -> bool {
+    lock_proc();
+    let r = waitpids(p);
+    unlock_proc();
+    r
+}
+
+fn waitpids(p: Proc) -> bool {
     let opts = p.get(PCB_A2);
     if opts != 0 && opts != WAIT_UNTRACED {
         p.set(PCB_A0, E_INVAL);
@@ -115,7 +131,7 @@ pub fn waitpid(p: Proc) -> bool {
             }
         }
     }
-    wait(p)
+    waits(p)
 }
 
 // kill(pid, for, sig): send signal sig to pid, a child of the caller, or with
