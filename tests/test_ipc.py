@@ -20,6 +20,7 @@ from tests.kernel import (
     new_disk,
     run,
     run_image,
+    thread,
     wait_for,
 )
 from tests.test_files import PUTN, L, said
@@ -1198,8 +1199,14 @@ def notice_steps(rounds: int) -> int:
 # checked builds (#234, B4c-3; detrytus 2828e87), 3,159 and 7,997, and with
 # the walk back 4,641 and 9,533. Measured 2026-12-30 with receive taking
 # the kinds of notice in turn (take_notice, PCB_NOTE_NEXT): 3,278 and 8,243,
-# against 3,205 and 8,062 on main then.
-STEPS_PER_NOTICE = 8_800 if CHECKED else 3_900
+# against 3,205 and 8,062 on main then. Measured 2026-12-29 with call,
+# receive and reply run without K (#234, C1b; detrytus 2828e87): 3,479 and
+# 8,785, and with the walk back 4,961 and 10,321. A receive woken in its
+# sleep runs again giving K, in a counters window of its own, and takes K
+# after.
+# Measured 2026-12-30 with both, C1b on #460: 3,563 and 8,884 (the walk
+# back not measured again).
+STEPS_PER_NOTICE = 9_500 if CHECKED else 4_200
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)
@@ -1536,6 +1543,30 @@ def test_sigcont_wakes_a_server_asleep_with_only_a_stopped_caller(fails):
     ], result.console
     (left,) = result.words([image.labels["ptry_fails"] + image.symbols["KOFF"]])
     assert left == 0
+
+
+@pytest.mark.parametrize("harts", [1, 3, 6], indirect=True)
+def test_a_server_asleep_in_receive_is_killed_there():
+    # No caller will ever come, so only the kill wakes it, from receive's
+    # sleep, which runs without K (design 7, C1). Init sees it in
+    # ST_RECEIVE first, kills it, and waits for it.
+    server = f"""
+        .gp   USER_GP
+        li    a0, SYS_RECEIVE
+        sys
+        li    a1, 5
+        {EXIT}
+"""
+    init = report(
+        spawn(1, "s1"),
+        until_state("s1", "ST_RECEIVE"),
+        signal("SIGKILL", "s1"),
+        f"{wait_for('s1')}\n        mv a0, a1",
+    )
+    result = run_image(build(init, server))
+    assert result.exit_code == 0, result.console  # no deadlock
+    # It never got past receive (it would exit 5): a1 is the signal.
+    assert said(result) == [1, L["ST_RECEIVE"], 0, L["SIGKILL"]], result.console
 
 
 def test_a_stopped_callers_server_ending_fails_the_call_once():
@@ -2928,3 +2959,777 @@ pinfo:  .words PROCINFO / 3
     kill, now, state, copied, before, after, how = said(result)
     assert before < now < after, result.console  # the kill came in the window
     assert (kill, state, copied, how) == (0, k["ST_REPLY"], 0, k["WAIT_KILLED"])
+
+
+# The copy matrix's fates (design 8.2) at its largest size: a copy over more
+# than two pages, every fate of the client crossed with the server's, at 6
+# harts, the copy held in its window (copy_hold). The rest of the matrix,
+# pairwise over direction, size and page shape, is #461.
+FATE_COPY = 2 * 19683 + 2187  # PAGE (include/layout.s) twice, and LONG
+# Where each side's buffer is, on its stack below its own page: a program is
+# one page, and the copy's check grows the client's stack to reach it.
+FATE_AT = f"V_USER - 9842 - {FATE_COPY + 500}"
+
+
+# The client, process 2: with a sibling fate, a thread of it waits for the
+# first to be held (ST_REPLY), lets the server reach its copy, prints the
+# clock, and exits the process with 9 ("exits") or grows its heap two pages
+# and ends alone ("grows"). The first calls with its buffer and exits with
+# the sum of its trytes plus 1,000,000 times the call's result: a whole sum
+# with an error says the copy went in before the server ended.
+def fate_client(fate: str) -> str:
+    act = {
+        "exits": f"""li    a1, 9
+        {EXIT}""",
+        "grows": """li    a0, SYS_BRK
+        li    a1, BRK_QUERY
+        sys
+        li    t0, 2 * PAGE
+        add   a1, a0, t0
+        li    a0, SYS_BRK
+        sys
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys""",
+    }
+    sibling = ""
+    if fate in act:
+        sibling = f"""
+sib:    li    a0, SYS_GETPID
+        sys
+        mv    s1, a0
+6:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, cinfo
+        sys
+        la    t0, cinfo
+        lw    t0, PI_STATE(t0)
+        li    t1, ST_REPLY
+        bne   t0, t1, 6b
+        li    t0, 20000                # the server's way to its copy
+7:      addi  t0, t0, -1
+        bnez  t0, 7b
+        csrr  a0, time
+        call  cputn
+        {act[fate]}
+{PUTN.replace("putn", "cputn").replace("digits", "cdigits")}
+        .align 1
+cinfo:  .words PROCINFO / 3"""
+    return f"""
+        .gp   USER_GP
+        {thread("sib") if sibling else ""}
+        li    a0, SYS_CALL
+        li    a1, 1
+        li    a2, {FATE_AT}
+        sys
+        mv    s3, a0
+        li    a0, 0
+        li    t0, {FATE_AT}
+        li    t2, {FATE_COPY}
+1:      lt    t1, 0(t0)
+        add   a0, a0, t1
+        addi  t0, t0, 1
+        addi  t2, t2, -1
+        bnez  t2, 1b
+        li    t0, 1000000
+        mul   t0, s3, t0
+        add   a0, a0, t0
+        {exit_with("a0")}
+{sibling}
+"""
+
+
+def ended(register: str) -> str:
+    """Wait for it and print 1000 * how it ended + its code."""
+    return f"""{wait_for(register)}
+        li    t0, 1000
+        mul   a0, a0, t0
+        add   a0, a0, a1
+        call  putn"""
+
+
+def kill_now(register: str) -> str:
+    return f"""li    a0, SYS_KILL
+        mv    a1, {register}
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys"""
+
+
+@pytest.mark.parametrize("harts", [6], indirect=True)
+@pytest.mark.parametrize("server_fate", ["none", "killed"])
+@pytest.mark.parametrize("client_fate", ["none", "killed", "exits", "grows"])
+def test_a_long_copy_meets_each_fate_of_client_and_server(client_fate, server_fate):
+    # The server fills its buffer first, so that taking the call leads
+    # straight to the copy, as it does in LONG_SERVER.
+    fill_at = LONG_SERVER.index("        la    t0, here\n")
+    fill_end = LONG_SERVER.index("        li    a0, SYS_COPYOUT\n")
+    take_at = LONG_SERVER.index("1:      li    a0, SYS_RECEIVE")
+    moved = (
+        LONG_SERVER[:take_at]
+        + LONG_SERVER[fill_at:fill_end]
+        + LONG_SERVER[take_at:fill_at]
+        + LONG_SERVER[fill_end:]
+    )
+    server = (
+        moved.replace(f"li    t2, {LONG - 1}", f"li    t2, {FATE_COPY - 1}")
+        .replace(f"li    a4, {LONG}", f"li    a4, {FATE_COPY}")
+        .replace("        la    t0, here\n", f"        li    t0, {FATE_AT}\n")
+        .replace("        la    a2, here\n", f"        li    a2, {FATE_AT}\n")
+        .replace(
+            "        li    a0, SYS_COPYOUT\n",
+            "        csrr  s4, time\n        li    a0, SYS_COPYOUT\n",
+        )
+        .replace(
+            "        sys\n        call  sputn\n",
+            "        sys\n        csrr  s5, time\n        call  sputn\n"
+            "        mv    a0, s4\n        call  sputn\n        mv    a0, s5\n"
+            "        call  sputn\n",
+        )
+    )
+    assert server.count("csrr") == 2 and "la    t0, here" not in server
+    assert f"li    a4, {FATE_COPY}" in server and "la    a2, here" not in server
+    acts = []
+    if client_fate == "killed":
+        acts.append(kill_now("s2"))
+    if server_fate == "killed":
+        acts.append(kill_now("s1"))
+    act = ""
+    if acts:
+        act = """li    t0, 20000                # the server's way to its copy
+7:      addi  t0, t0, -1
+        bnez  t0, 7b
+        csrr  a0, time
+        call  putn
+        """ + "\n        ".join(acts)
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+6:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, s2
+        la    a2, pinfo
+        sys
+        la    t0, pinfo
+        lw    t0, PI_STATE(t0)
+        li    t1, ST_REPLY
+        bne   t0, t1, 6b
+        {act}
+        {ended("s2")}
+        {ended("s1")}
+        li    a1, 0
+        {EXIT}
+{PUTN}
+        .align 1
+pinfo:  .words PROCINFO / 3
+"""
+    kernel = kernel_with("data.s", COPY_HOLD, "copy_hold: .word 2000000")
+    image = build(init, server, fate_client(client_fate), kernel=str(kernel))
+    result = run_image(image, harts=6, max_steps=300_000_000)
+    assert result.exit_code == 0, result.console  # no panic, no deadlock
+    # Init prints the moment it acts, the sibling the moment it does; the
+    # server, alive, its copy's result and the clock either side; init, how
+    # the client ended and then the server. The client's end and the server's
+    # three come in either order: the copy's result, 0, is the server's first.
+    out = said(result)
+    actors = bool(acts) + (client_fate in ("exits", "grows"))  # init prints once
+    nows, middle, server_end = out[:actors], out[actors:-1], out[-1]
+    whole = FATE_COPY + 1  # every tryte 1 but the last, 2
+    lost = -2 * 1_000_000 + whole  # E_NOPROC, yet every tryte went in
+    client_end = {
+        "none": lost if server_fate == "killed" else whole,
+        "killed": 1000 * L["WAIT_KILLED"] + L["SIGKILL"],
+        "exits": 9,
+        "grows": lost if server_fate == "killed" else whole,
+    }[client_fate]
+    if server_fate == "killed":
+        assert server_end == 1000 * L["WAIT_KILLED"] + L["SIGKILL"], out
+        assert middle == [client_end], out
+    else:
+        assert server_end == 0, out
+        copy = middle[:3] if middle[0] == 0 else middle[1:]
+        assert sorted(middle) == sorted([client_end, *copy]), out
+        copied, before, after = copy
+        assert copied == 0, out
+        # Every act came while the bytes went, inside the window.
+        assert all(before < t < after for t in nows), out
+
+
+# --- calls without the kernel lock (#234, C1) ---------------------------------
+
+# kernel/data.s: how long start_call's window lasts, the caller in ST_CALL and
+# its server not yet rung.
+CALL_HOLD = "call_hold: .word 0"
+
+
+@pytest.mark.parametrize("harts", [2], indirect=True)
+def test_a_hart_held_in_a_call_is_not_taken_for_asleep():
+    # Two harts. The caller (process 2) calls ADDER on one and is held in
+    # start_call's window (call_hold): it has entered ST_CALL, so it looks
+    # asleep, while its hart runs the call without K. Init, on the other hart,
+    # then waits for a message nobody sends, and its hart finds nothing to run:
+    # every thread looks asleep, yet the call goes on. That hart must not say
+    # deadlock (design 5.4, the idle-list rule): the caller ends once the call
+    # is answered, and the deadlock, real by then, comes after. Init prints
+    # the clock as it waits, the caller the clock either side of its call and
+    # the call's result.
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+1:      csrr  t0, time
+        li    t1, 302000
+        blt   t0, t1, 1b
+        csrr  a0, time
+        call  putn
+        li    a0, SYS_RECV
+        sys
+{PUTN}
+"""
+    caller = f"""
+        .gp   USER_GP
+1:      csrr  t0, time
+        li    t1, 300000
+        blt   t0, t1, 1b
+        li    s1, 1
+        csrr  s4, time
+        {call("s1", 1, 2, 3, 4)}
+        mv    s3, a1                   # w1 + w2
+        csrr  s5, time
+        mv    a0, s4
+        call  sputn
+        mv    a0, s5
+        call  sputn
+        mv    a0, s3
+        call  sputn
+        li    a1, 0
+        {EXIT}
+{PUTN.replace("putn", "sputn").replace("digits", "sdigits")}
+"""
+    kernel = kernel_with("data.s", CALL_HOLD, "call_hold: .word 200000")
+    image = build(init, ADDER, caller, kernel=str(kernel))
+    result = run_image(image, harts=2, max_steps=6_000_000)
+    waited, before, after, sum_ = said(result)
+    # Init waited while the call was held, well after it began to wait: the
+    # call ends some 600000 after init's print held, 215 after it unheld
+    # (5738 with checks; MEASURED 2026-12-29), so init's hart has looked
+    # for work, and found none, inside the window.
+    assert before < waited and after - waited > 300_000, result.console
+    assert sum_ == 1 + 2, result.console
+    assert result.code_of(2) == 0, result.console
+    out = result.console
+    assert "deadlock" in out, out[-300:]  # real, once the caller has gone
+    assert out.index("process 2 exited") < out.index("deadlock"), out[-300:]
+
+
+# How many calls each client of ping-pong makes.
+PINGS = 200
+
+
+def ping_pong(servers: int) -> str:
+    """Init for ping-pong: `servers` servers (ADDER, program 1) and two
+    clients (program 2) for each, told their server by init's word, then
+    the sum of how the clients ended."""
+    serving = [f"s{i}" for i in range(1, servers + 1)]
+    clients = [f"s{i}" for i in range(servers + 1, 3 * servers + 1)]
+    tell = "".join(
+        f"\n        li a0, SYS_SEND\n        mv a1, {c}\n"
+        f"        mv a2, {serving[k % servers]}\n        sys"
+        for k, c in enumerate(clients)
+    )
+    waits = "".join(
+        f"\n        {wait_for(c)}\n        add   s8, s8, a1" for c in clients
+    )
+    return f"""
+        .gp   USER_GP
+        {spawns(1, *serving)}
+        {spawns(2, *clients)}{tell}
+        li    s8, 0{waits}
+        mv    a1, s8
+        {EXIT}
+"""
+
+
+# A client of ping-pong: PINGS calls to the server init names, each with
+# the count left, and ends with the sum of the replies' w1 + w2. Before
+# each call it spins 0 to 40 rounds, one more each time: harts step in
+# lockstep, so a fixed gap would land each call at the same point of its
+# server's way to sleep, and a window there would be hit always or never.
+PING = f"""
+        .gp   USER_GP
+        li    a0, SYS_RECV             # a1: its server
+        sys
+        mv    s1, a1
+        li    s3, {PINGS}
+        li    s4, 0
+        li    s5, 0
+1:      mv    t0, s5
+2:      addi  t0, t0, -1
+        bgez  t0, 2b
+        addi  s5, s5, 1
+        li    t0, 40
+        blt   s5, t0, 3f
+        li    s5, 0
+3:      {call("s1", "s3", 1, 1, 1)}
+        add   s4, s4, a1
+        addi  s3, s3, -1
+        bnez  s3, 1b
+        {exit_with("s4")}
+"""
+
+
+@pytest.mark.parametrize("harts", [1, 3, 6], indirect=True)
+def test_ping_pong_runs_to_its_count_with_no_wake_up_lost():
+    # Call and receive test and sleep under one P each (design 5.1), with
+    # no K: two servers, two clients each calling its server PINGS times,
+    # so at 3 and 6 harts one client's call lands while its server goes to
+    # sleep, on another hart, from answering the other's, and a lost wake-up
+    # stalls them until max_steps. Each reply's w1 + w2 is the count
+    # left + 1.
+    result = run(ping_pong(2), ADDER, PING, max_steps=60_000_000)
+    each = sum(k + 1 for k in range(1, PINGS + 1))
+    assert result.code_of(0) == 4 * each, result.console[-300:]
+
+
+@pytest.mark.parametrize("harts", [2], indirect=True)
+@pytest.mark.parametrize("victim", ["caller", "server"])
+def test_a_kill_racing_a_call_held_in_its_window(victim):
+    # The caller (process 2) calls ADDER (process 1) on one hart and is held
+    # in start_call's window (call_hold), holding both their locks, its call
+    # half made. Init, on the other hart, kills one of them meanwhile: the
+    # kill waits for the lock the call holds, and lands after it, so the
+    # caller is either killed with its call queued, never to be received
+    # (init then calls ADDER itself, which answers), or the server is buried
+    # with the call queued, which fails it once (E_NOPROC). Init prints the
+    # clock either side of the kill, how the victim ended, and then the
+    # caller's result or the code of its own call.
+    target = "s2" if victim == "caller" else "s1"
+    after = (
+        f"""{call("s1", 1, 2, 3, 4)}
+        mv    a0, a1                   # w1 + w2
+        call  putn"""
+        if victim == "caller"
+        else f"""{wait_for("s2")}
+        mv    a0, a1                   # the caller's exit code
+        call  putn"""
+    )
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+1:      csrr  t0, time
+        li    t1, 302000
+        blt   t0, t1, 1b
+        csrr  s3, time
+        li    a0, SYS_KILL
+        mv    a1, {target}
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys
+        csrr  s4, time
+        mv    a0, s3
+        call  putn
+        mv    a0, s4
+        call  putn
+        {wait_for(target)}
+        call  putn                     # a0: how it ended
+        {after}
+        li    a1, 0
+        {EXIT}
+{PUTN}
+"""
+    caller = f"""
+        .gp   USER_GP
+1:      csrr  t0, time
+        li    t1, 300000
+        blt   t0, t1, 1b
+        li    s1, 1
+        {call("s1", 1, 2, 3, 4)}
+        {exit_with("a0")}
+"""
+    kernel = kernel_with("data.s", CALL_HOLD, "call_hold: .word 200000")
+    image = build(init, ADDER, caller, kernel=str(kernel))
+    result = run_image(image, harts=2, max_steps=8_000_000)
+    k = image.symbols
+    sent, back, how, last = said(result)
+    # The kill came while the call was held, and waited for its lock: the
+    # hold lasts some 600000 (MEASURED 2026-12-29, plain and checked).
+    assert back - sent > 300_000, result.console
+    assert how == k["WAIT_KILLED"], result.console
+    assert last == (1 + 2 if victim == "caller" else E_NOPROC), result.console
+
+
+# kernel/data.s: how long receive's window lasts, the caller chosen by the
+# walk and its lock not yet taken. lock::hold counts turns of a loop of three
+# steps, so the window is some three times as many steps.
+TAKE_HOLD = "take_hold: .word 0"
+TAKE_HELD = 200_000
+TAKE_AT = 300_000  # when init receives
+CONT_AT = TAKE_AT + 4 * TAKE_HELD  # when s1 goes on, past the window
+
+
+@pytest.mark.parametrize("harts", [2], indirect=True)
+def test_a_caller_stopped_after_receive_chose_it_is_not_taken():
+    # Two harts. s1 (slot 1, above init) has its call to init queued. Init
+    # receives, and its walk chooses s1, which is running then; init is held
+    # in take_hold's window, before it takes s1's lock. s2, spinning on the
+    # other hart, stops s1 there, and sets it going again well after. The
+    # walk read s1 without its lock, so receive must test it again once it
+    # holds it, and pass over it: the call of a stopped process waits whole
+    # for SIGCONT, and init takes it only then. Taken in the window, the call
+    # would be a stopped job's, init's receive ending with the hold. s2 exits
+    # with the clock as it stopped s1, or with what a kill returned if not
+    # what it should. s2 spins rather than waits, as a hart with nothing to
+    # run looks again only at its next tick; and init sets no alarm, whose
+    # tick would wait on init's lock, which init holds in the window.
+    stopper = f"""
+        .gp   USER_GP
+        li    s1, 1                        # whom to stop
+1:      csrr  t0, time
+        li    t1, {TAKE_AT + 20_000 * CHECKED_STEPS}
+        blt   t0, t1, 1b
+        csrr  s3, time
+        {signal("SIGSTOP", "s1").replace("FOR_SELF", "KILL_ANY")}
+        mv    a1, a0
+        li    t0, KILL_STOPPED
+        bne   a0, t0, 3f
+2:      csrr  t0, time
+        li    t1, {CONT_AT}
+        blt   t0, t1, 2b
+        {signal("SIGCONT", "s1").replace("FOR_SELF", "KILL_ANY")}
+        mv    a1, a0
+        li    t0, KILL_CAUGHT
+        bne   a0, t0, 3f
+        mv    a1, s3
+3:      {EXIT}
+"""
+    receive_at = f"""
+6:      csrr  a0, time
+        li    t0, {TAKE_AT}
+        blt   a0, t0, 6b"""
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        tell("s1", 0),
+        until_state("s1", "ST_CALL"),
+        receive_at,
+        TAKE_CALL,
+        "csrr  a0, time",
+        REPLY_42,
+        f"{wait_for('s1')}\n        mv a0, a1",
+        f"{wait_for('s2')}\n        mv a0, a1",
+    )
+    kernel = kernel_with("data.s", TAKE_HOLD, f"take_hold: .word {TAKE_HELD}")
+    image = build(init, QUEUED_CALLER, stopper, kernel=str(kernel))
+    result = run_image(image, harts=2, max_steps=8_000_000)
+    out = said(result)
+    assert len(out) == 10, result.console
+    before, got, after, stopped = out[4], out[5], out[6], out[9]
+    # The stop came inside the window: after the walk (a receive's entry and
+    # walk take some thousands of steps, not 15,000 per CHECKED_STEPS), and
+    # before the hold was out. receive lasted the hold at least either way.
+    assert TAKE_AT <= before < TAKE_AT + 1_000, out
+    assert before + 15_000 * CHECKED_STEPS < stopped < before + TAKE_HELD, out
+    assert after - before > TAKE_HELD, out
+    assert got == taken(1), result.console
+    # Taken once s1 went on, not as the hold ended: it was stopped.
+    assert after > CONT_AT, out
+    assert out == [1, 2, 0, L["ST_CALL"], before, taken(1), after, 0, 42, stopped]
+
+
+# kernel/data.s: how long procinfo's so_far holds, a stretch open in the
+# state it read and its time word not yet read (three steps a turn).
+INFO_HOLD = "info_hold: .word 0"
+INFO_HELD = 100_000
+LOOK_AT = 1_000_000  # when init first looks at s1
+TAKE_LATE = 50_000  # take_hold's turns, so that s2 takes inside the look
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_callers_time_in_calls_never_goes_back_as_its_call_is_taken():
+    # Three harts, one each. s1 calls s2 early and waits there, queued. Init
+    # looks at s1 twice with proc; s2 takes the call while the first look is
+    # held in so_far's window, between reading the stretch s1 is in (its
+    # call, since it called) and reading its PCB_TCALL. Proc::enter, as the
+    # take moves s1 to ST_REPLY, adds that stretch to PCB_TCALL and starts
+    # another: read across it without s1's lock, the stretch counts twice,
+    # and the second look, later, shows less time in calls than the first.
+    # Under s1's lock the take waits for the look. proc runs under K, and a
+    # hart's tick takes K, so s2 is in receive before the look and is held
+    # there (take_hold) until it is under way: spinning in user mode, it
+    # would stop at its tick until the look was done. s2 exits with the clock
+    # as it began to receive, and holds the call until both looks are done.
+    server = f"""
+        .gp   USER_GP
+1:      csrr  t0, time
+        li    t1, {LOOK_AT}
+        blt   t0, t1, 1b
+        csrr  s6, time
+        {TAKE_CALL}
+2:      csrr  t0, time
+        li    t1, {LOOK_AT + 12 * INFO_HELD}
+        blt   t0, t1, 2b
+        {REPLY_42}
+        mv    a1, s6
+        {EXIT}
+"""
+    look = "li a0, SYS_PROC\n        mv a1, s1\n        la a2, pinfo\n        sys"
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        tell("s1", 2),
+        f"""
+6:      csrr  a0, time
+        li    t0, {LOOK_AT}
+        blt   a0, t0, 6b""",
+        f"{look}\n        lw a0, pinfo + PI_STATE",
+        "lw    a0, pinfo + PI_CALL",
+        "csrr  a0, time",
+        f"{look}\n        lw a0, pinfo + PI_STATE",
+        "lw    a0, pinfo + PI_CALL",
+        f"{wait_for('s1')}\n        mv a0, a1",
+        f"{wait_for('s2')}\n        mv a0, a1",
+    )
+    kernel = kernel_with("data.s", INFO_HOLD, f"info_hold: .word {INFO_HELD}")
+    data = kernel.parent / "data.s"
+    text = data.read_text()
+    assert text.count(TAKE_HOLD) == 1, "kernel/data.s has changed"
+    data.write_text(text.replace(TAKE_HOLD, f"take_hold: .word {TAKE_LATE}"))
+    image = build(init, QUEUED_CALLER, server, kernel=str(kernel))
+    result = run_image(image, harts=3, max_steps=8_000_000)
+    out = said(result)
+    assert len(out) == 11, result.console
+    before, state1, call1, after, state2, call2 = out[3:9]
+    took = out[10] + 3 * TAKE_LATE  # when s2's hold was out, at the soonest
+    # s2 was out of its hold inside the first look's window: after the look
+    # reached so_far (some thousands of steps, not 15,000 per CHECKED_STEPS),
+    # and well before the look's hold was out, as a walk takes some thousands
+    # of steps; and the looks saw s1 in its call, then in the call s2 held.
+    assert TAKE_LATE < INFO_HELD, "s2's hold must end inside the look's"
+    assert before + 15_000 * CHECKED_STEPS < took, out
+    assert took + 30_000 * CHECKED_STEPS < before + 3 * INFO_HELD, out
+    assert after - before > 3 * INFO_HELD, out
+    assert (state1, state2) == (L["ST_CALL"], L["ST_REPLY"]), out
+    assert out[:3] == [1, 2, 0] and out[9] == 42, out
+    assert call2 >= call1, out
+
+
+# kernel/data.s: how long interrupted_caller holds (three steps a turn),
+# a caller's mark read as this server's and not yet tested under its lock
+# (intr_hold), or tested under it and not yet cleared (clear_hold).
+INTR_HELD = 300_000
+INTR_AT = 300_000  # when s1 first calls
+
+
+def until(at: int, label: int = 7) -> str:
+    """Spin until the clock reaches `at`."""
+    return f"""
+{label}:      csrr  t0, time
+        li    t1, {at}
+        blt   t0, t1, {label}b"""
+
+
+GAP_HELD = 300_000
+GAP_AT = 300_000
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_mark_made_in_the_walks_lock_gap_is_not_lost():
+    # s1 (pid 1) and s3 (pid 3) both call s2 (pid 2), which takes both
+    # calls. init signals s1 (caught): mark_held marks it for s2. s2 replies
+    # to s1 without receiving, so the mark is stale, then receives: its walk
+    # takes s1's mark and holds (intr_hold) with s2's lock held. During the
+    # hold init signals s3, whose call s2 still holds: mark_held(s3) waits
+    # for s2's lock. The walk finds s1 no longer held and gives s2's lock at
+    # its end (p.unlock(); p.lock()): the waiting marker sets s2's INTRS and
+    # PENDING and rouses it, but s2 runs, so nothing wakes it. receive then
+    # finds no caller and sleeps with the notice waiting (found by the
+    # whole-diff review of C1b). Correct: s2's
+    # receive gives NOTE_INTR for s3, s2 replies 42, s3 exits 42 * 10 + 1.
+    t0 = GAP_AT + 60_000 * CHECKED_STEPS  # signal s1
+    t1 = GAP_AT + 100_000 * CHECKED_STEPS  # s2 replies to s1, then receives
+    t4 = t1 + 100_000 * CHECKED_STEPS  # signal s3, inside the hold
+    caller = f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGUSR1
+        li    a2, SIG_CATCH
+        la    a3, c_h
+        sys
+        li    a0, SYS_GETPID
+        sys
+        mv    s6, a0
+        li    t0, 1
+        bne   s6, t0, 9f
+        {until(GAP_AT)}
+        li    a0, SYS_CALL
+        li    a1, 2
+        li    a2, 1
+        sys
+6:      li    a0, SYS_RECV
+        sys
+        j     6b
+9:      {until(GAP_AT + 10_000 * CHECKED_STEPS, 5)}
+        li    a0, SYS_CALL
+        li    a1, 2
+        li    a2, 3
+        sys
+        li    t0, 10
+        mul   a1, a0, t0
+        lw    t0, c_hits
+        add   a1, a1, t0
+        {EXIT}
+c_h:    lw    t0, c_hits
+        addi  t0, t0, 1
+        sw    t0, c_hits
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+c_hits: .word 0
+"""
+    server = f"""
+        .gp   USER_GP
+        {until(GAP_AT + 20_000 * CHECKED_STEPS)}
+        {TAKE_CALL}
+        {TAKE_CALL.replace("5:", "4:").replace("5b", "4b")}
+        {until(t1)}
+        li    a0, SYS_REPLY
+        li    a1, 1
+        li    a2, 7
+        sys
+8:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        bne   a0, t0, 8b
+        li    t0, NOTE_INTR
+        bne   a1, t0, 8b
+        mv    a1, a2
+        li    a0, SYS_REPLY
+        li    a2, 42
+        sys
+        j     8b
+"""
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        spawn(1, "s3"),
+        until(t0) + "\n        " + signal("SIGUSR1", "s1"),
+        until(t4) + "\n        " + signal("SIGUSR1", "s3"),
+        f"{wait_for('s3')}\n        mv a0, a1",
+        signal("SIGKILL", "s2"),
+        wait_for("s2"),
+        signal("SIGKILL", "s1"),
+        wait_for("s1"),
+    )
+    kernel = kernel_with("data.s", "intr_hold: .word 0", f"intr_hold: .word {GAP_HELD}")
+    image = build(init, caller, server, kernel=str(kernel))
+    result = run_image(image, harts=3, max_steps=12_000_000)
+    out = said(result)
+    assert out[:3] == [1, 2, 3], result.console
+    assert len(out) >= 6 and out[5] == 421, result.console
+    # It came by the gap: receive looked again once, for s3's mark.
+    (seen,) = result.words([image.labels["gap_seen"] + image.symbols["KOFF"]])
+    assert seen == 1, seen
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+@pytest.mark.parametrize("hold", ["intr_hold", "clear_hold"])
+def test_a_servers_stale_mark_never_erases_the_next_servers_notice(hold):
+    # Three harts, one each. s1 calls s2, which takes the call; init sends
+    # s1 a caught SIGUSR1, which marks the call held (PCB_INTR, mark_held)
+    # for s2. s2 replies without receiving, so the mark is left, and then
+    # receives: its walk reads s1's mark as its own, and is held there
+    # (intr_hold). Meanwhile s1 calls init, init takes the call, and a second
+    # SIGUSR1 marks it held for init, the same word. The walk read s1 without
+    # its lock, so it must test the mark again under it and leave it, as s1
+    # calls init now: erased, init's receive would give no NOTE_INTR for the
+    # call it holds, only its alarm. s1 exits with init's reply * 10 + its
+    # handler's runs; s2 prints the clock as it began to receive. Held at
+    # clear_hold instead, the walk has tested the mark, and only the caller's
+    # lock keeps s1 from calling init before it is cleared.
+    t0 = INTR_AT + 60_000 * CHECKED_STEPS  # the first SIGUSR1
+    t1 = INTR_AT + 100_000 * CHECKED_STEPS  # s2 replies
+    t2 = t1 + 50_000 * CHECKED_STEPS  # s1 calls init
+    t3 = t2 + 30_000 * CHECKED_STEPS  # init takes it
+    t4 = t3 + 30_000 * CHECKED_STEPS  # the second SIGUSR1
+    t5 = t1 + 4 * INTR_HELD  # init receives, past the window
+    caller = f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGUSR1
+        li    a2, SIG_CATCH
+        la    a3, c_h
+        sys
+        {until(INTR_AT)}
+        li    a0, SYS_CALL
+        li    a1, 2
+        li    a2, 1
+        sys
+        {until(t2)}
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 2
+        li    a3, 0
+        li    a4, 0
+        li    a5, 0
+        sys
+        li    t0, 10
+        mul   a1, a0, t0
+        lw    t0, c_hits
+        add   a1, a1, t0
+        {EXIT}
+c_h:    lw    t0, c_hits
+        addi  t0, t0, 1
+        sw    t0, c_hits
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+c_hits: .word 0
+"""
+    server = f"""
+        .gp   USER_GP
+        {until(INTR_AT + 20_000 * CHECKED_STEPS)}
+        {TAKE_CALL}
+        {until(t1)}
+        li    a0, SYS_REPLY
+        mv    a1, s4
+        li    a2, 7
+        sys
+        csrr  a0, time
+        call  sputn
+8:      li    a0, SYS_RECEIVE
+        sys
+        j     8b
+{PUTN.replace("putn", "sputn").replace("digits", "sdigits")}
+"""
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        until(t0) + "\n        " + signal("SIGUSR1", "s1"),
+        until(t3) + TAKE_CALL,
+        until(t4) + "\n        " + signal("SIGUSR1", "s1"),
+        until(t5) + ALARMED_RECEIVE,
+        REPLY_42,
+        f"{wait_for('s1')}\n        mv a0, a1",
+        signal("SIGKILL", "s2"),
+        wait_for("s2"),
+    )
+    kernel = kernel_with("data.s", f"{hold}: .word 0", f"{hold}: .word {INTR_HELD}")
+    image = build(init, caller, server, kernel=str(kernel))
+    result = run_image(image, harts=3, max_steps=8_000_000)
+    out = said(result)
+    assert len(out) == 11, result.console
+    walked = out[3]
+    # s2's walk read s1's mark before s1 called init (a receive reaches it in
+    # some thousands of steps, not 15,000 per CHECKED_STEPS), and was still
+    # held when the second mark was made.
+    assert t1 <= walked and walked + 15_000 * CHECKED_STEPS < t2, out
+    assert t4 + 30_000 * CHECKED_STEPS < walked + 3 * INTR_HELD, out
+    caught = L["KILL_CAUGHT"]
+    assert out[:3] == [1, 2, caught] and out[4:6] == [1 * 10_000 + 2000, caught], out
+    assert out[6] == L["FROM_KERNEL"] * 1000 + L["NOTE_INTR"], result.console
+    assert out[7:9] == [0, 42 * 10 + 2], out

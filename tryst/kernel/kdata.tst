@@ -1,6 +1,8 @@
 // The kernel's globals, defined in kernel/data.s. Each function here reads
-// or writes one under the kernel lock, which every entry of the section is
-// called with.
+// or writes one under the lock kernel/data.s names for it (the accessors'
+// SAFETY notes predate the split and say the kernel lock: #234's phase B
+// put every word under its own; the words a call without K touches, phase
+// C1, are SCHED's, taken for them, by an audit of the call paths).
 
 use globals;
 use lock;
@@ -32,6 +34,48 @@ pub fn con_lk() -> Word {
 pub fn proc_lk() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::proc_lk) as Word }
+}
+
+// K's address, for a check that a call holds it or not (syscall::run).
+pub fn klock() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::klock) as Word }
+}
+
+// The hold words' addresses, for lock::hold (ipc.tst).
+pub fn copy_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::copy_hold) as Word }
+}
+
+pub fn call_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::call_hold) as Word }
+}
+
+pub fn take_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::take_hold) as Word }
+}
+
+pub fn intr_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::intr_hold) as Word }
+}
+
+pub fn clear_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::clear_hold) as Word }
+}
+
+pub fn info_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::info_hold) as Word }
+}
+
+pub fn gap_seen() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::gap_seen) as Word }
 }
 
 pub fn names_lk() -> Word {

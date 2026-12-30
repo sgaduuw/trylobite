@@ -2,6 +2,7 @@
 // for the clock (sleep, alarm). The kernel keeps a name and a count of
 // user-mode ticks in each record for this; the tools format.
 
+use kdata;
 use layout::ALARM_NOTICE;
 use layout::ALARM_SIGNAL;
 use layout::E_FAULT;
@@ -83,6 +84,11 @@ pub fn info(p: Proc) -> Word {
         Some(b) => b,
         None => return E_FAULT,
     };
+    // q's state, its PCB_T words and its name are its lock's (Proc::enter
+    // writes the first two together, and a call without K enters a state
+    // under it alone, design 7, C1): taken for them, so the times it shows
+    // never go back.
+    q.lock();
     let mut state = q.state();
     if state != ST_ZOMBIE && state != ST_DYING && q.space().halted() {
         state = ST_STOPPED; // whatever its threads are doing, it is stopped
@@ -101,6 +107,7 @@ pub fn info(p: Proc) -> Word {
     for k in 0..PROC_NAME {
         store_tryte(b.at(PI_NAME + k), load_tryte(q.addr() + PCB_NAME + k));
     }
+    q.unlock();
     // Signals: the slot's own mask, as a thread's is its own, and its
     // process's actions (consd's SIGTTIN decides by them). Read without the
     // PROC they are under (design 3.3), as are the parent and halted above:
@@ -164,6 +171,9 @@ fn times(q: Proc, b: Span) {
 fn so_far(q: Proc, w: Word, now: Word) -> Word {
     let since = q.get(PCB_SINCE);
     let open = since != 0 && time_word(q.state()) == w;
+    if open {
+        lock::hold(kdata::info_hold()); // a window, in tests: the stretch read, not w
+    }
     q.get(w) + if open { now - since } else { 0 }
 }
 

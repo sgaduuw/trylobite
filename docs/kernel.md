@@ -445,9 +445,14 @@ change goes through one function (`Proc::enter`, proc.tst), which adds
 the ticks since the last to the word of the state it leaves. Each word
 goes past the largest word, +H27, after some 44 days at a microsecond a
 tick, as `PI_CPU` does. `PI_LOCK` is the part of `PI_SYS` the slot
-waited for the kernel's locks. A slot waits for the kernel lock only as
-it enters the kernel from user mode, and `ktrap` adds the wait once it
-holds the lock, in its hart's window (`lfold`, kernel/lock.s); a wait for
+waited for the kernel's locks. A slot waits for the kernel lock as it
+enters the kernel from user mode, and `ktrap` adds the wait once it
+holds the lock, in its hart's window (`lfold`, kernel/lock.s); a call
+that runs without it (`call`, `receive`, `reply`, `read`, `write`,
+`iocall` and the copies, `free_calls` in kernel/data.s) waits for it
+after the call instead, and adds the wait the same way, unless the call
+sleeps, when the wait is its hart's alone, as another hart may run the
+slot by then; a wait for
 any other lock is added as its hart resumes a slot, so a wait under
 way counts as kernel time until it ends and neither word ever shows less
 than it did; kernel work is `PI_SYS` less `PI_LOCK`, which one reading
@@ -557,9 +562,10 @@ time with `receive`, which says who called; while it holds a call, it
 may copy to and from the caller's memory with `copyin` and `copyout`,
 which is how a path or a buffer named in the call travels. A copy of
 more than `COPY_UNLOCKED` trytes (`tryst/kernel/ipc.tst`) is made with
-the kernel lock given: both ranges are checked whole under it, which may
-grow a stack, the caller is pinned (`PCB_PINNED`), and the lock is taken
-again once the trytes are across. While pinned, the caller's pages stay:
+the caller's lock given (the copies run without the kernel lock): both
+ranges are checked whole under it, which may grow a stack, the caller is
+pinned (`PCB_PINNED`), and the lock is taken again once the trytes are
+across. While pinned, the caller's pages stay:
 only the server thread holding its call can answer it, a signal never
 cuts a held call short, and a kill leaves it held until the copy unpins
 it, which then readies it to end. Pages, once mapped, stay while their
@@ -915,7 +921,10 @@ signal. Every held thread's server is told, so that one which ignores
 the notice cannot keep the handler waiting behind a call another would
 answer; the first answer lets a thread take the signal, and the other
 notices then name nobody. Two servers that answer before the handler
-runs may both answer `E_INTR`, which is true of each call. The server
+runs may both answer `E_INTR`, which is true of each call. A notice may
+also come for a signal taken, or masked, just as the server looks: the
+kernel reads the signal words without their locks, so the answer is an
+`E_INTR` for nothing, which calling again puts right. The server
 answers as the call stands: `E_INTR` for a call nothing of has
 happened, so that calling again is right, or what has happened, such
 as a write's count. The handler runs as the reply takes the thread back

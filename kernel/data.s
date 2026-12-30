@@ -27,8 +27,25 @@ next_wakeh: .word 0                    # low word and high (TIMEH_TICKS)
 clock_secs: .word 0                    # the time of day's offset from the real-time
 clock_us:   .word 0                    # clock: seconds, then 0..999,999 µs (SYS_STEPCLOCK)
 
-copy_hold: .word 0                     # kernel/lock.s, kunlock: 0 but in tests
+copy_hold: .word 0                     # ipc.tst, copy_call: 0 but in tests
+call_hold: .word 0                     # ipc.tst, start_call: 0 but in tests
+take_hold: .word 0                     # ipc.tst, receive: 0 but in tests
+intr_hold: .word 0                     # ipc.tst, interrupted_caller: 0 but in tests
+clear_hold: .word 0                    # ipc.tst, interrupted_caller: 0 but in tests
+info_hold: .word 0                     # procinfo.tst, so_far: 0 but in tests
+free_calls:                            # 1 for a call that runs without K, by
+        .word 1                        # its number less SYS_IOCALL (syscall.s,
+        .word 1                        # kfree_call; syscall.tst checks it):
+        .word 1                        # design 7, C1. Each takes the locks of
+        .word 0                        # what it touches, and K after it. One
+        .word 1                        # word a call, as every trap looks: a
+        .word 1                        # walk of the calls cost one that keeps K
+        .word 1                        # 57 steps in 361 (MEASURED 2026-12-30).
+        .word 1                        # IOCALL READ WRITE FDFLAGS CALL RECEIVE
+        .word 1                        # REPLY COPYIN COPYOUT, 19 to 27
 ptry_fails: .word 0                    # kernel/lock.s, ptry: 0 but in tests
+free_kills: .word 0                    # trap.s, ktrap's 8: endings it took K for, for tests
+gap_seen:   .word 0                    # ipc.tst, receive: notices it looked again for, for tests
 klock:  .word 0                        # the kernel lock, K: 0 while free, else the
                                        # hart holding it, from 1 (kernel/lock.s)
 sched_lk:   .word 0                    # SCHED: the run queue, the sleepers' list,

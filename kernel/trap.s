@@ -33,8 +33,16 @@ ktrap:
         la    t2, hart_left            # the one word written before the
         add   t2, t2, t5               # lock (tests/test_proc_times.py)
         sw    t0, 0(t2)
+        li    s1, 0                    # s1: 1 for a call that runs without
+        csrr  t0, stcause              # K (free_calls, kernel/data.s), which
+        li    t1, CAUSE_SYSCALL        # syscall.s takes after it; 0 for every
+        bne   t0, t1, 6f               # other trap, which takes K here
+        lw    a0, PCB_A0(s0)
+        call  kfree_call
+        mv    s1, a0
+6:      bnez  s1, 7f
         call  klock_take
-        call  hopen                    # this hart's counters, in its window:
+7:      call  hopen                    # this hart's counters, in its window:
         mv    t2, s0                   # what it waited for K is the
         call  lfold                    # process's, of its kernel time
                                        # (hopen's fence: hart_left, then the floor, 5.5)
@@ -67,7 +75,7 @@ ktrap:
         shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
         add   sp, sp, t0
         lw    t0, PCB_KILLED(s0)       # killed while it ran: it goes before
-        bnez  t0, on_kill              # anything it asked for happens
+        bnez  t0, 8f                   # anything it asked for happens
 
         csrr  t0, stcause
         li    t1, CAUSE_TIMER
@@ -77,6 +85,14 @@ ktrap:
         li    t1, CAUSE_EXTERNAL
         beq   t0, t1, on_external
         j     on_fault
+8:      beqz  s1, on_kill              # a call that skipped K: the ending
+        li    a0, 0                    # needs it, and its wait is the
+        call  krelock                  # hart's (lfold)
+        la    t0, free_kills           # counted, under K, so a test can
+        lw    t1, 0(t0)                # tell it came this way
+        addi  t1, t1, 1
+        sw    t1, 0(t0)
+        j     on_kill
 
 # Run the process whose record is in s0: switch to its page table (the
 # kernel is mapped, globally, in every one) just before it returns, let the
@@ -178,7 +194,18 @@ resume:
 # map, mem.tst).
 retry:
         sw    zero, PCB_RETRY(s0)
-        li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
+        lw    a0, PCB_A0(s0)           # a call that runs without K runs so
+        call  kfree_call               # again (s1, as ktrap sets it): resume
+        mv    s1, a0                   # held K, and nothing else
+        beqz  s1, 1f
+        addi  t5, tp, HART_MAX         # the thread is this hart's from here,
+        shi   t5, t5, 1                # as resume makes it (in a window,
+        call  hopen                    # design 5.5): its call runs here, and
+        sw    tp, PCB_HART(s0)         # its waits in it are its own (lfold,
+        fence w, w                     # syscall.s), wherever it ran before
+        call  hclose
+        call  klock_give
+1:      li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
         shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
         add   sp, sp, t0
         j     syscall_again

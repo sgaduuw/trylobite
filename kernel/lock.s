@@ -1,10 +1,11 @@
 # The kernel's locks (#234). K, the kernel lock, is taken once a trap has
 # saved the process's registers and given back just before returning to a
-# process, so only one hart at a time runs kernel code; it still guards
-# the process table and the rest of kernel data. The finer locks are being
+# process, so only one hart at a time runs the kernel code that takes it.
+# The calls in free_calls (kernel/data.s) run without it, and take it only
+# after (phase C1, syscall.s). The finer locks were
 # added under it, one subsystem at a time, each taken at every writer of
 # what it guards as if K were gone (docs/superpowers/specs/2026-12-26-
-# kernel-lock-split-design.md, phase B). So far PROC, NAMES, DEV, SCHED and the
+# kernel-lock-split-design.md, phase B): PROC, NAMES, DEV, SCHED and the
 # leaves, PAGES, CLOCK and C (kernel/data.s says what each guards); D and
 # F, words in each process's record (PCB_DLOCK, desc.tst; PCB_FLOCK,
 # thread.tst's futex); and P, a word in
@@ -175,8 +176,9 @@ ptry:
 
 # klock_take, klock_give: K. As ltake and lgive. With checks, a give of K
 # while it holds any other lock panics: it gives K to run a process, to
-# idle or to copy without it (kunlock), and a lock it kept, a P above all, would be held by a hart in
-# neither, so the next to take it would wait for ever.
+# idle or to run a call without it (retry), and a lock it kept, a P above
+# all, would be held by a hart in neither, so the next to take it would
+# wait for ever.
 klock_take:
         la    t0, klock
         li    t1, LOCK_K
@@ -380,22 +382,9 @@ kpgive:
         addi  t0, a0, PCB_LOCK
         j     pgive
 
-# kunlock, krelock(thread): K given and taken again, for the kernel's
-# Tryst, around a copy made without it (ipc.tst, copy_call); krelock folds
-# what it waited into the thread's PCB_TLOCK, or with 0 into none, as a
-# starting hart takes K (ksecondary). kunlock waits copy_hold steps
-# after it gives K, 0 but in tests, so that another hart may act in the
-# copy's window.
-kunlock:
-        mv    t5, ra
-        call  klock_give
-        lw    t0, copy_hold
-1:      blez  t0, 2f
-        addi  t0, t0, -1
-        j     1b
-2:      mv    ra, t5
-        ret
-
+# krelock(thread): K taken, and what it waited folded into the thread's
+# PCB_TLOCK, or with 0 into none: a starting hart (ksecondary), a call
+# that ran without it (syscall.s, ktrap).
 krelock:
         mv    a1, ra
         call  klock_take
@@ -406,6 +395,24 @@ krelock:
         call  lfold
         call  hclose
         mv    ra, a1
+        ret
+
+# khold(at): wait as many steps as the word at a0 says, 0 but in tests, so
+# that another hart may act in a window (copy_hold, call_hold, take_hold,
+# intr_hold, clear_hold, info_hold: kernel/data.s).
+khold:
+        lw    t0, 0(a0)
+1:      blez  t0, 2f
+        addi  t0, t0, -1
+        j     1b
+2:      ret
+
+# kcount(at): add 1 to the word at a0, a count for tests (gap_seen,
+# kernel/data.s). Not atomic: a count one hart makes in a test.
+kcount:
+        lw    t0, 0(a0)
+        addi  t0, t0, 1
+        sw    t0, 0(a0)
         ret
 
 # A take out of order, a give of a lock it does not hold, or of K while

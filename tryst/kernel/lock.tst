@@ -6,6 +6,8 @@
 extern fn ltake_a(lock: Word, rank: Word);
 extern fn lgive_a(lock: Word, rank: Word);
 extern fn lheld(lock: Word) -> Word;
+extern fn khold(at: Word);
+extern fn kcount(at: Word);
 
 // Wait until this hart holds the lock at `lock`, of rank `rank`; out of order
 // is a panic.
@@ -26,6 +28,19 @@ pub fn held(lock: Word) -> bool {
     // SAFETY: it reads the lock word.
     let says = unsafe { lheld(lock) };
     says != 0
+}
+
+// Wait as many steps as the word at `at` says, 0 but in tests: a window
+// another hart may act in (kdata::copy_hold and the other holds).
+pub fn hold(at: Word) {
+    // SAFETY: kernel/lock.s's: it reads the word only.
+    unsafe { khold(at) }
+}
+
+// Add 1 to the word at `at`, a count for tests (kdata::gap_seen).
+pub fn count(at: Word) {
+    // SAFETY: kernel/lock.s's: it writes that word only.
+    unsafe { kcount(at) }
 }
 
 // H[h], a hart's counters: no lock but a sequence count (kernel/lock.s,

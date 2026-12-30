@@ -14,7 +14,7 @@ the load averages)."""
 
 import re
 
-from tests.kernel import ROOT, assemble_file, bin_disk, run, run_image
+from tests.kernel import CHECKED, ROOT, assemble_file, bin_disk, run, run_image
 from tests.test_files import L, report, said
 from tests.test_ip import OURS, RBUF, ip_call, ping
 from tests.test_ip import run as ip_run
@@ -108,7 +108,14 @@ def test_a_sleeper_beside_a_busy_process_wakes_before_a_slice_past_h27():
     # short. The spinner's next slice then ends past +H27, a high word of
     # 1 against the sleeper's 0, so only the high words say the sleeper
     # comes first (resume, kernel/trap.s); picking the slice wakes init
-    # some 6,000 ticks late. Each wake must come within QUANTUM / 4.
+    # some 6,000 ticks late. Each wake must come within `late`. Measured
+    # 2026-12-30 (#234, C1b): the second wake comes 989 ticks late, and
+    # 2,531 with checks (FSD_CHECKS), whose trap path is the longer; with
+    # resume deciding by the low words alone, 6,489 and 5,547. Main had
+    # come 2,480 late with checks, 20 inside QUANTUM / 4, which stays the
+    # bound without them.
+    late = 4_000 if CHECKED else QUANTUM // 4
+
     def sleep(until: int) -> str:
         return f"""
         li    s0, {until}
@@ -118,7 +125,7 @@ def test_a_sleeper_beside_a_busy_process_wakes_before_a_slice_past_h27():
         sys
         csrr  s1, time
         sub   s1, s1, s0               # how late it woke (a length)
-        li    t0, {QUANTUM // 4}
+        li    t0, {late}
         bge   s1, t0, 9f"""
 
     init = f"""

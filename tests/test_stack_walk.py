@@ -311,7 +311,7 @@ def test_the_tryst_build_says_when_the_rust_part_is_not_built(tmp_path):
 REACHES = [
     ("ltake_a", "ltake_f"),
     ("lgive_a", "lgive_f"),
-    ("kunlock", "lgive_f"),
+    ("hart_leave", "lgive_f"),
     ("krelock", "ltake_f"),
     ("krelock", "hopen_f"),
     ("krelock", "lfold_f"),
