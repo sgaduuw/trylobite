@@ -652,7 +652,6 @@ pub fn timers(inout srv: Server) {
             }
             continue;
         }
-        back_off(inout srv.tcp.tcbs[k], Time::later);
         if state == State::ArpWait {
             let hop = srv.tcp.tcbs[k].hop; // ask ARP again
             let _ = arp::ask(inout srv, hop);
@@ -661,6 +660,12 @@ pub fn timers(inout srv: Server) {
         } else {
             syn(inout srv, k);
         }
+        // The next wait is counted from now, once it has gone (RFC 6298, 5.5
+        // and 5.6), not from before: sending a window again can take longer
+        // than the wait, and the alarm, due by the next receive, would then
+        // come again before anything that came meanwhile, such as the ACKs
+        // that make sending it again needless.
+        back_off(inout srv.tcp.tcbs[k], Time::later);
     }
 }
 

@@ -582,6 +582,66 @@ def test_notify_gives_one_notice_however_often_it_came():
     assert said(result) == [0, 0, E_SELF, E_NOPROC, 304], result.console
 
 
+def test_an_alarm_due_at_every_receive_does_not_starve_a_notification():
+    # Init notifies the server once. The server then sets an alarm long
+    # past before each of four receives, and sleeps so that it rings: an
+    # alarm and the notification wait at every receive. Receive takes the
+    # kinds of notice in turn, from the kind after the one it gave last, so
+    # the notification comes second, after one alarm; taken in a fixed
+    # order it would never come (#234: ipd's retransmit alarm, due again
+    # by each receive, kept netd's notice of a frame from it). The code:
+    # ten for each alarm before it, and which receive gave it (0: none).
+    server = f"""
+        .gp   USER_GP
+        {sleep_for(3000)}
+        li    s2, 0                    # s2: alarms so far
+        li    s3, 1                    # s3: the receive, from 1
+1:      li    a0, SYS_ALARM
+        li    a1, 0                    # long past
+        li    a2, 0
+        li    a3, ALARM_NOTICE
+        sys
+        {sleep_for(3000)}
+        li    a0, SYS_RECEIVE
+        sys
+        li    t0, NOTE_SIGNAL
+        beq   a1, t0, 2f
+        addi  s2, s2, 10
+        addi  s3, s3, 1
+        li    t0, 5
+        blt   s3, t0, 1b
+        li    s3, 0
+2:      add   a1, s2, s3
+        li    a0, SYS_EXIT
+        sys
+"""
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        li    a0, SYS_NOTIFY
+        mv    a1, s1
+        sys
+        {wait_for("s1")}
+        mv    a0, a1
+        call  putn
+        li    a1, 0
+        {EXIT}
+{PUTN}
+"""
+    result = run(init, server)
+    assert said(result) == [12], result.console
+
+
+def sleep_for(ticks: int) -> str:
+    """Sleep `ticks` from now; clobbers a0 to a2 and t0."""
+    return f"""csrr  a1, time
+        li    t0, {ticks}
+        add   a1, a1, t0
+        li    a2, 0
+        li    a0, SYS_SLEEP
+        sys"""
+
+
 def test_an_alarm_wakes_receive_once_its_time_has_come():
     # A later alarm replaces an earlier one, NO_ALARM cancels, and the
     # alarm alone keeps the machine on: nobody is stuck while it is set.
@@ -1136,7 +1196,9 @@ def notice_steps(rounds: int) -> int:
 # saves, so each build has its bound, about halfway between its two.
 # Measured 2026-12-28 with every write to a record asserting its lock in
 # checked builds (#234, B4c-3; detrytus 2828e87), 3,159 and 7,997, and with
-# the walk back 4,641 and 9,533.
+# the walk back 4,641 and 9,533. Measured 2026-12-30 with receive taking
+# the kinds of notice in turn (take_notice, PCB_NOTE_NEXT): 3,278 and 8,243,
+# against 3,205 and 8,062 on main then.
 STEPS_PER_NOTICE = 8_800 if CHECKED else 3_900
 
 
