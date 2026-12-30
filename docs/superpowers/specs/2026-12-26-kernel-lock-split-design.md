@@ -157,7 +157,7 @@ holds that record's lock too (section 6).
 | `PCB_LISTED`, `PCB_ALARM`, `PCB_ALARMH` | `sleeps_until`, `wake_sleepers`, `unlist`; `alarm`, both `bury`s | `LISTED` under `SCHED`; the alarm's time under `P[x]` (`alarm` sets it under `P[x]`, then lists it under `SCHED`; its kind, `PCB_SIGALRM`, is `P[x]`'s too, as `wake_sleepers` reads it holding `P[x]`, where `PROC` cannot be taken: B6c) |
 | `PCB_PEER` | `call`, `pass` | `P[x]`, and the server's `P` as the call is queued (6.1) |
 | Server side: `CALLERS`, the calling set `PCB_CALLING`, `TURN`, `SERVES`, `RETRY` | `call`, `receive`, `take`, `Proc::ready`, `retry_if` | `P[server]` |
-| Notices: `PENDING`, `IRQS`, `RANG`, `CLOSED`, `SIGNALS`, `NOTES`, `NFLAGS`, `INTRS` | `rouse` and callers, `mark_held`, `take_notice` | `P[x]` |
+| Notices: `PENDING`, `IRQS`, `RANG`, `CLOSED`, `SIGNALS`, `NOTES`, `NFLAGS`, `INTRS`, `NOTE_NEXT` | `rouse` and callers, `mark_held`, `take_notice` | `P[x]` |
 | `PCB_INTR` | `mark_held`, `interrupted_caller` | `P[server]`, the server its call is to: the mark is about that call, `mark_held` holds `P[server]` to rouse it, and `interrupted_caller` writes it inside `receive`'s hold (a caller's own `P` would be a take below `P[server]` for every lower caller). A stale mark, its call answered or its caller gone since, costs the server one `E_NOPROC` reply |
 | `PCB_MAIL`, `PCB_FULL` | `send`, `recv` | `P[receiver]` |
 | `PCB_RESV`, `PCB_PINNED` | `reserve`, `fill`, `release`; the copy | `P[client]` |

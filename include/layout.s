@@ -1510,6 +1510,9 @@
                                           # 123): 1 at PCB_IRQS + s - 1 when source
                                           # s, which it drives, has interrupted
                                           # since receive last told it
+        .equ  PCB_NOTE_NEXT, 126          # the turn receive looks at first, 0
+                                          # to 2 (ipc.tst, take_notice): the
+                                          # one after the turn that gave last
         .equ  PCB_RETRY,  129             # 1: run its system call again when it
                                           # next runs (ipc.tst wakes a server so)
         .equ  PCB_PENDING, 135            # 1 when a notice may wait for receive
@@ -1713,7 +1716,7 @@
         .assert (PCB_NOTES + 1) % 3 == 0, "receive reads PCB_NOTES a word at a time"
         .assert (PCB_SIGNALS + 1) % 3 == 0, "receive reads PCB_SIGNALS a word at a time"
         .assert (NPROC % 3 == 0) * (NHANDLE % 3 == 0), "receive reads PCB_NOTES and PCB_CLOSED a word at a time"
-        .assert PCB_IRQS + NSRC <= 125, "PCB_IRQS runs into PCB_RETRY's word"
+        .assert PCB_IRQS + NSRC <= 125, "PCB_IRQS runs into PCB_NOTE_NEXT's word"
         .assert (PCB_CALLING + 1) % 3 == 0, "PCB_CALLING starts mid-word"
         .equ  PAGES_PER_PROCESS, 4
 

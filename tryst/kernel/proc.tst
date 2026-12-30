@@ -46,6 +46,7 @@ use layout::PCB_SPACE;
 use layout::PCB_STATE;
 use layout::PCB_STOP;
 use layout::PCB_TURN;
+use layout::PCB_NOTE_NEXT;
 use layout::PROC_NAME;
 use layout::ST_CALL;
 use layout::ST_EXITED;
@@ -110,6 +111,7 @@ fn p_owns(f: Word) -> bool {
         || f == PCB_RESV
         || f == PCB_NFLAGS
         || f == PCB_TURN
+        || f == PCB_NOTE_NEXT
         || f == PCB_ALARM
         || f == PCB_ALARMH
         || f == PCB_SIGALRM

@@ -595,6 +595,15 @@ timeouts; a process has one alarm, and setting it again replaces it.
 A process waiting for an alarm keeps the machine on, as a sleeper
 does.
 
+A `receive` gives one notice, and when several wait it takes them in
+turn: an interrupt's, the alarm's, and the rest (a closed handle's, a
+notification's, an ending's, in that order), starting from the one after
+the turn that gave last. An alarm set again before each `receive`, and
+already due by it, therefore cannot keep a notification waiting more
+than one `receive`; in a fixed order it could keep it waiting for ever,
+which once stopped the IP server hearing of frames while it sent a
+window again.
+
 A third tells a server that a caller whose call it holds has a caught
 signal waiting: `NOTE_INTR`, naming the caller (Signals). The server
 may answer the call now with what it has done so far, `E_INTR` if

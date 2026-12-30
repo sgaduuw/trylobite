@@ -60,6 +60,7 @@ use layout::PCB_KILLED;
 use layout::PCB_MAIL;
 use layout::PCB_NFLAGS;
 use layout::PCB_NOTES;
+use layout::PCB_NOTE_NEXT;
 use layout::PCB_PARENT;
 use layout::PCB_PEER;
 use layout::PCB_PENDING;
@@ -283,14 +284,17 @@ fn take(p: Proc, c: Proc) {
     p.set(PCB_A5, c.space().pid()); // its process: a thread's differs
 }
 
-// receive's notices, in order: a held caller's caught signal or stop, then an
-// interrupt's, then its alarm's, then a closed handle's, then a notification's,
-// then an ending's. Whether there is one, which is then the caller's result.
+// receive's notices: a held caller's caught signal or stop first, then in
+// turn an interrupt's, its alarm's and the counted flags' (a closed handle's,
+// a notification's, an ending's), from the turn after the one that gave last
+// (PCB_NOTE_NEXT, KINDS): with one of each waiting they come in that order.
+// Whether there is one, which is then the caller's result.
 fn take_notice(p: Proc) -> bool {
     // A held caller's first: it is about a call the server holds now, and checked
     // as it is given, so it costs the others nothing, while any other could have
     // the server answer that call otherwise (the console's interrupt, a stopped
-    // reader handed what was typed after Ctrl-Z).
+    // reader handed what was typed after Ctrl-Z). Each mark names a call once, so
+    // it cannot keep the others waiting.
     if p.get(PCB_INTRS) != 0 {
         let c = interrupted_caller(p);
         if c != NONE {
@@ -298,16 +302,54 @@ fn take_notice(p: Proc) -> bool {
         }
         p.set(PCB_INTRS, 0); // none left
     }
-    let src = first_set(p.addr() + PCB_IRQS, NSRC);
-    if src != NONE {
-        return notice(p, NOTE_IRQ, src + 1);
+    // The others in turn: in a fixed order a kind that waits again by each
+    // receive (an alarm the server sets anew, already due when it receives)
+    // would keep every later kind from it for ever (#234: ipd's retransmit
+    // alarm kept netd's notice of a frame from it). None waiting, what most
+    // receives after a notice find, costs no turn; any word in PCB_NOTE_NEXT
+    // costs the order, never a notice.
+    if !any_set(p.addr() + PCB_IRQS, NSRC) && p.get(PCB_RANG) == 0 && p.get(PCB_NFLAGS) == 0 {
+        return false;
     }
-    if p.get(PCB_RANG) != 0 {
+    let next = p.get(PCB_NOTE_NEXT);
+    let first = if next > 0 && next < KINDS { next } else { 0 };
+    for i in 0..KINDS {
+        let k = (first + i) % KINDS;
+        if take_kind(p, k) {
+            p.set(PCB_NOTE_NEXT, (k + 1) % KINDS);
+            return true;
+        }
+    }
+    // Counted but none set: the count was kept wrong. Mend it, so that a mistake
+    // costs walks, never a notice.
+    p.set(PCB_NFLAGS, 0);
+    false
+}
+
+// The turns take_notice takes after a held caller's: an interrupt, the
+// alarm, and the counted flags. ponytail: the flags keep one order among
+// themselves (a closed handle's, a notification's, an ending's, and by number
+// in each), which every kind of them had before: each waits again only once
+// some other process acts again, unlike an alarm set anew or a device's
+// level, and a turn of each would walk every one's flags (81 words for the
+// endings) on the receives that most often find a notice, a frame's.
+const KINDS: Word = 3;
+
+// take_notice's turn `k`, 0 to KINDS - 1. Whether a notice waited there,
+// which is then the caller's result.
+fn take_kind(p: Proc, k: Word) -> bool {
+    if k == 0 {
+        let src = first_set(p.addr() + PCB_IRQS, NSRC);
+        return src != NONE && notice(p, NOTE_IRQ, src + 1);
+    }
+    if k == 1 {
+        if p.get(PCB_RANG) == 0 {
+            return false;
+        }
         p.set(PCB_RANG, 0);
         return notice(p, NOTE_ALARM, 0);
     }
-    // The flags below are counted (PCB_NFLAGS): with none set there is nothing to
-    // walk, which is what most receives after a notice find.
+    // The flags are counted (PCB_NFLAGS): with none set there is nothing to walk.
     if p.get(PCB_NFLAGS) == 0 {
         return false;
     }
@@ -320,13 +362,7 @@ fn take_notice(p: Proc) -> bool {
         return flagged(p, NOTE_SIGNAL, sender);
     }
     let gone = first_flag(p.addr() + PCB_NOTES, NPROC);
-    if gone != NONE {
-        return flagged(p, NOTE_ENDED, gone);
-    }
-    // Counted but none set: the count was kept wrong. Mend it, so that a mistake
-    // costs walks, never a notice.
-    p.set(PCB_NFLAGS, 0);
-    false
+    gone != NONE && flagged(p, NOTE_ENDED, gone)
 }
 
 // receive's result for a counted flag first_flag took (and cleared).
@@ -440,6 +476,16 @@ fn first_set(at: Word, n: Word) -> Word {
         }
     }
     NONE
+}
+
+// Whether any of the `n` flags from `at` is set: first_set's test, taking none.
+fn any_set(at: Word, n: Word) -> bool {
+    for k in 0..n {
+        if load_tryte(at + k) != 0 {
+            return true;
+        }
+    }
+    false
 }
 
 // first_set for `n` flags, a multiple of 3, from `at`, where `at + 1` is a word's
