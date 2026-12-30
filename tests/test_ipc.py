@@ -20,6 +20,7 @@ from tests.kernel import (
     new_disk,
     run,
     run_image,
+    thread,
     wait_for,
 )
 from tests.test_files import PUTN, L, said
@@ -2958,6 +2959,204 @@ pinfo:  .words PROCINFO / 3
     kill, now, state, copied, before, after, how = said(result)
     assert before < now < after, result.console  # the kill came in the window
     assert (kill, state, copied, how) == (0, k["ST_REPLY"], 0, k["WAIT_KILLED"])
+
+
+# The copy matrix's fates (design 8.2) at its largest size: a copy over more
+# than two pages, every fate of the client crossed with the server's, at 6
+# harts, the copy held in its window (copy_hold). The rest of the matrix,
+# pairwise over direction, size and page shape, is #461.
+FATE_COPY = 2 * 19683 + 2187  # PAGE (include/layout.s) twice, and LONG
+# Where each side's buffer is, on its stack below its own page: a program is
+# one page, and the copy's check grows the client's stack to reach it.
+FATE_AT = f"V_USER - 9842 - {FATE_COPY + 500}"
+
+
+# The client, process 2: with a sibling fate, a thread of it waits for the
+# first to be held (ST_REPLY), lets the server reach its copy, prints the
+# clock, and exits the process with 9 ("exits") or grows its heap two pages
+# and ends alone ("grows"). The first calls with its buffer and exits with
+# the sum of its trytes plus 1,000,000 times the call's result: a whole sum
+# with an error says the copy went in before the server ended.
+def fate_client(fate: str) -> str:
+    act = {
+        "exits": f"""li    a1, 9
+        {EXIT}""",
+        "grows": """li    a0, SYS_BRK
+        li    a1, BRK_QUERY
+        sys
+        li    t0, 2 * PAGE
+        add   a1, a0, t0
+        li    a0, SYS_BRK
+        sys
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys""",
+    }
+    sibling = ""
+    if fate in act:
+        sibling = f"""
+sib:    li    a0, SYS_GETPID
+        sys
+        mv    s1, a0
+6:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, cinfo
+        sys
+        la    t0, cinfo
+        lw    t0, PI_STATE(t0)
+        li    t1, ST_REPLY
+        bne   t0, t1, 6b
+        li    t0, 20000                # the server's way to its copy
+7:      addi  t0, t0, -1
+        bnez  t0, 7b
+        csrr  a0, time
+        call  cputn
+        {act[fate]}
+{PUTN.replace("putn", "cputn").replace("digits", "cdigits")}
+        .align 1
+cinfo:  .words PROCINFO / 3"""
+    return f"""
+        .gp   USER_GP
+        {thread("sib") if sibling else ""}
+        li    a0, SYS_CALL
+        li    a1, 1
+        li    a2, {FATE_AT}
+        sys
+        mv    s3, a0
+        li    a0, 0
+        li    t0, {FATE_AT}
+        li    t2, {FATE_COPY}
+1:      lt    t1, 0(t0)
+        add   a0, a0, t1
+        addi  t0, t0, 1
+        addi  t2, t2, -1
+        bnez  t2, 1b
+        li    t0, 1000000
+        mul   t0, s3, t0
+        add   a0, a0, t0
+        {exit_with("a0")}
+{sibling}
+"""
+
+
+def ended(register: str) -> str:
+    """Wait for it and print 1000 * how it ended + its code."""
+    return f"""{wait_for(register)}
+        li    t0, 1000
+        mul   a0, a0, t0
+        add   a0, a0, a1
+        call  putn"""
+
+
+def kill_now(register: str) -> str:
+    return f"""li    a0, SYS_KILL
+        mv    a1, {register}
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys"""
+
+
+@pytest.mark.parametrize("harts", [6], indirect=True)
+@pytest.mark.parametrize("server_fate", ["none", "killed"])
+@pytest.mark.parametrize("client_fate", ["none", "killed", "exits", "grows"])
+def test_a_long_copy_meets_each_fate_of_client_and_server(client_fate, server_fate):
+    # The server fills its buffer first, so that taking the call leads
+    # straight to the copy, as it does in LONG_SERVER.
+    fill_at = LONG_SERVER.index("        la    t0, here\n")
+    fill_end = LONG_SERVER.index("        li    a0, SYS_COPYOUT\n")
+    take_at = LONG_SERVER.index("1:      li    a0, SYS_RECEIVE")
+    moved = (
+        LONG_SERVER[:take_at]
+        + LONG_SERVER[fill_at:fill_end]
+        + LONG_SERVER[take_at:fill_at]
+        + LONG_SERVER[fill_end:]
+    )
+    server = (
+        moved.replace(f"li    t2, {LONG - 1}", f"li    t2, {FATE_COPY - 1}")
+        .replace(f"li    a4, {LONG}", f"li    a4, {FATE_COPY}")
+        .replace("        la    t0, here\n", f"        li    t0, {FATE_AT}\n")
+        .replace("        la    a2, here\n", f"        li    a2, {FATE_AT}\n")
+        .replace(
+            "        li    a0, SYS_COPYOUT\n",
+            "        csrr  s4, time\n        li    a0, SYS_COPYOUT\n",
+        )
+        .replace(
+            "        sys\n        call  sputn\n",
+            "        sys\n        csrr  s5, time\n        call  sputn\n"
+            "        mv    a0, s4\n        call  sputn\n        mv    a0, s5\n"
+            "        call  sputn\n",
+        )
+    )
+    assert server.count("csrr") == 2 and "la    t0, here" not in server
+    assert f"li    a4, {FATE_COPY}" in server and "la    a2, here" not in server
+    acts = []
+    if client_fate == "killed":
+        acts.append(kill_now("s2"))
+    if server_fate == "killed":
+        acts.append(kill_now("s1"))
+    act = ""
+    if acts:
+        act = """li    t0, 20000                # the server's way to its copy
+7:      addi  t0, t0, -1
+        bnez  t0, 7b
+        csrr  a0, time
+        call  putn
+        """ + "\n        ".join(acts)
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+6:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, s2
+        la    a2, pinfo
+        sys
+        la    t0, pinfo
+        lw    t0, PI_STATE(t0)
+        li    t1, ST_REPLY
+        bne   t0, t1, 6b
+        {act}
+        {ended("s2")}
+        {ended("s1")}
+        li    a1, 0
+        {EXIT}
+{PUTN}
+        .align 1
+pinfo:  .words PROCINFO / 3
+"""
+    kernel = kernel_with("data.s", COPY_HOLD, "copy_hold: .word 2000000")
+    image = build(init, server, fate_client(client_fate), kernel=str(kernel))
+    result = run_image(image, harts=6, max_steps=300_000_000)
+    assert result.exit_code == 0, result.console  # no panic, no deadlock
+    # Init prints the moment it acts, the sibling the moment it does; the
+    # server, alive, its copy's result and the clock either side; init, how
+    # the client ended and then the server. The client's end and the server's
+    # three come in either order: the copy's result, 0, is the server's first.
+    out = said(result)
+    actors = bool(acts) + (client_fate in ("exits", "grows"))  # init prints once
+    nows, middle, server_end = out[:actors], out[actors:-1], out[-1]
+    whole = FATE_COPY + 1  # every tryte 1 but the last, 2
+    lost = -2 * 1_000_000 + whole  # E_NOPROC, yet every tryte went in
+    client_end = {
+        "none": lost if server_fate == "killed" else whole,
+        "killed": 1000 * L["WAIT_KILLED"] + L["SIGKILL"],
+        "exits": 9,
+        "grows": lost if server_fate == "killed" else whole,
+    }[client_fate]
+    if server_fate == "killed":
+        assert server_end == 1000 * L["WAIT_KILLED"] + L["SIGKILL"], out
+        assert middle == [client_end], out
+    else:
+        assert server_end == 0, out
+        copy = middle[:3] if middle[0] == 0 else middle[1:]
+        assert sorted(middle) == sorted([client_end, *copy]), out
+        copied, before, after = copy
+        assert copied == 0, out
+        # Every act came while the bytes went, inside the window.
+        assert all(before < t < after for t in nows), out
 
 
 # --- calls without the kernel lock (#234, C1) ---------------------------------

@@ -895,6 +895,16 @@ is the author's choice (Q-H).
   `space::free`); with the `thread::end` skip removed, that assert must
   fire. A debug hold point in the unlocked copy, released by the test,
   hits the window every run (Q-I: adopted, debug builds only).
+
+  C1b brings the fates at the largest size and 6 harts
+  (`tests/test_ipc.py`, `test_a_long_copy_meets_each_fate_of_client_and_server`),
+  and #461 the pairwise cases over direction, size and page shape. The
+  pinned-page guard is `wait::release`'s assert that a thread released is
+  not pinned rather than one in `space::free`: a process's pages go only
+  after its last thread is released, so a pinned client reaches the first
+  before its pages reach the second. With the `thread::end` skip removed,
+  it fires in each fate that ends the client mid-copy (MEASURED
+  2026-12-30, checked).
 - Deadlock and power-off: `msg_done`, `msg_deadlock` and shutdown at 1
   and 6 harts; mutant: `stuck` deciding with another hart awake must
   power off early.
