@@ -1544,6 +1544,30 @@ def test_sigcont_wakes_a_server_asleep_with_only_a_stopped_caller(fails):
     assert left == 0
 
 
+@pytest.mark.parametrize("harts", [1, 3, 6], indirect=True)
+def test_a_server_asleep_in_receive_is_killed_there():
+    # No caller will ever come, so only the kill wakes it, from receive's
+    # sleep, which runs without K (design 7, C1). Init sees it in
+    # ST_RECEIVE first, kills it, and waits for it.
+    server = f"""
+        .gp   USER_GP
+        li    a0, SYS_RECEIVE
+        sys
+        li    a1, 5
+        {EXIT}
+"""
+    init = report(
+        spawn(1, "s1"),
+        until_state("s1", "ST_RECEIVE"),
+        signal("SIGKILL", "s1"),
+        f"{wait_for('s1')}\n        mv a0, a1",
+    )
+    result = run_image(build(init, server))
+    assert result.exit_code == 0, result.console  # no deadlock
+    # It never got past receive (it would exit 5): a1 is the signal.
+    assert said(result) == [1, L["ST_RECEIVE"], 0, L["SIGKILL"]], result.console
+
+
 def test_a_stopped_callers_server_ending_fails_the_call_once():
     # The server ends while the caller is stopped with its call queued:
     # the call fails, E_NOPROC, which the caller sees once it goes on.
