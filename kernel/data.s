@@ -44,6 +44,8 @@ free_calls:                            # 1 for a call that runs without K, by
         .word 1                        # IOCALL READ WRITE FDFLAGS CALL RECEIVE
         .word 1                        # REPLY COPYIN COPYOUT, 19 to 27
 ptry_fails: .word 0                    # kernel/lock.s, ptry: 0 but in tests
+free_kills: .word 0                    # trap.s, ktrap's 8: endings it took K for, for tests
+gap_seen:   .word 0                    # ipc.tst, receive: notices it looked again for, for tests
 klock:  .word 0                        # the kernel lock, K: 0 while free, else the
                                        # hart holding it, from 1 (kernel/lock.s)
 sched_lk:   .word 0                    # SCHED: the run queue, the sleepers' list,

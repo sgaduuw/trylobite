@@ -407,6 +407,14 @@ khold:
         j     1b
 2:      ret
 
+# kcount(at): add 1 to the word at a0, a count for tests (gap_seen,
+# kernel/data.s). Not atomic: a count one hart makes in a test.
+kcount:
+        lw    t0, 0(a0)
+        addi  t0, t0, 1
+        sw    t0, 0(a0)
+        ret
+
 # A take out of order, a give of a lock it does not hold, or of K while
 # it holds another, a driver's
 # output with a kernel line pending (kconout), or a window misused: a

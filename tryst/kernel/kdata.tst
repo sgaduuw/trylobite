@@ -73,6 +73,11 @@ pub fn info_hold() -> Word {
     unsafe { builtin::addr(globals::info_hold) as Word }
 }
 
+pub fn gap_seen() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::gap_seen) as Word }
+}
+
 pub fn names_lk() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::names_lk) as Word }

@@ -51,6 +51,7 @@ pub extern static take_hold: Word;
 pub extern static intr_hold: Word;
 pub extern static clear_hold: Word;
 pub extern static info_hold: Word;
+pub extern static gap_seen: Word;
 pub extern static nup: Word;
 pub extern static idle_harts: [Word; NHART];
 pub extern static leaving: [Word; NHART];

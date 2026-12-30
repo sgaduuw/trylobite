@@ -70,8 +70,9 @@ def test_kill_ends_a_child_blocked_in_recv():
 # after a stretch in user mode far longer than the call, so that a kill
 # lands there and its next trap is the call. How long is timing: with the
 # path made to panic, spin(300) reached it in none of 2 and 3 harts by 3
-# kill delays, spin(3000) in all 6 (MEASURED 2026-12-30, checked). A test
-# that stops reaching it passes, so measure again when the call's cost moves.
+# kill delays, spin(3000) in all 6 (MEASURED 2026-12-30, checked). ktrap
+# counts each ending that came this way (free_kills), and the test asserts
+# one did, so a change in timing that stops reaching it fails.
 FREE_CALLS = f"""
 1:      {spin(3000)}
         li    a0, SYS_READ
@@ -89,14 +90,16 @@ def test_kill_ends_a_child_killed_as_it_makes_a_call_without_k(harts):
     # trap, nearly always one of its calls: one that skipped K, which its
     # ending takes again first (kernel/trap.s, ktrap's 8:). Checked, giving
     # back a K it never took panics (lgive).
-    result = run(
+    image = build(
         spawn_and_wait(before_wait=spin(2000) + "\n        " + kill("s1")),
         FREE_CALLS,
-        harts=harts,
     )
+    result = run_image(image, max_steps=20_000_000, harts=harts)
     assert result.exit_code == 0, result.console
     assert "process 1 killed" in result.console
     assert result.code_of(0) == 1000 * WAIT_KILLED + SIGKILL
+    (came,) = result.words([image.labels["free_kills"] + image.symbols["KOFF"]])
+    assert came == 1, came  # its one ending came by ktrap's 8:
 
 
 def test_kill_refuses_a_process_that_is_not_a_child():

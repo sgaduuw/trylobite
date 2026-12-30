@@ -88,6 +88,10 @@ ktrap:
 8:      beqz  s1, on_kill              # a call that skipped K: the ending
         li    a0, 0                    # needs it, and its wait is the
         call  krelock                  # hart's (lfold)
+        la    t0, free_kills           # counted, under K, so a test can
+        lw    t1, 0(t0)                # tell it came this way
+        addi  t1, t1, 1
+        sw    t1, 0(t0)
         j     on_kill
 
 # Run the process whose record is in s0: switch to its page table (the

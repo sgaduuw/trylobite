@@ -3533,6 +3533,109 @@ def until(at: int, label: int = 7) -> str:
         blt   t0, t1, {label}b"""
 
 
+GAP_HELD = 300_000
+GAP_AT = 300_000
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_mark_made_in_the_walks_lock_gap_is_not_lost():
+    # s1 (pid 1) and s3 (pid 3) both call s2 (pid 2), which takes both
+    # calls. init signals s1 (caught): mark_held marks it for s2. s2 replies
+    # to s1 without receiving, so the mark is stale, then receives: its walk
+    # takes s1's mark and holds (intr_hold) with s2's lock held. During the
+    # hold init signals s3, whose call s2 still holds: mark_held(s3) waits
+    # for s2's lock. The walk finds s1 no longer held and gives s2's lock at
+    # its end (p.unlock(); p.lock()): the waiting marker sets s2's INTRS and
+    # PENDING and rouses it, but s2 runs, so nothing wakes it. receive then
+    # finds no caller and sleeps with the notice waiting (found by the
+    # whole-diff review of C1b). Correct: s2's
+    # receive gives NOTE_INTR for s3, s2 replies 42, s3 exits 42 * 10 + 1.
+    t0 = GAP_AT + 60_000 * CHECKED_STEPS  # signal s1
+    t1 = GAP_AT + 100_000 * CHECKED_STEPS  # s2 replies to s1, then receives
+    t4 = t1 + 100_000 * CHECKED_STEPS  # signal s3, inside the hold
+    caller = f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGUSR1
+        li    a2, SIG_CATCH
+        la    a3, c_h
+        sys
+        li    a0, SYS_GETPID
+        sys
+        mv    s6, a0
+        li    t0, 1
+        bne   s6, t0, 9f
+        {until(GAP_AT)}
+        li    a0, SYS_CALL
+        li    a1, 2
+        li    a2, 1
+        sys
+6:      li    a0, SYS_RECV
+        sys
+        j     6b
+9:      {until(GAP_AT + 10_000 * CHECKED_STEPS, 5)}
+        li    a0, SYS_CALL
+        li    a1, 2
+        li    a2, 3
+        sys
+        li    t0, 10
+        mul   a1, a0, t0
+        lw    t0, c_hits
+        add   a1, a1, t0
+        {EXIT}
+c_h:    lw    t0, c_hits
+        addi  t0, t0, 1
+        sw    t0, c_hits
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+c_hits: .word 0
+"""
+    server = f"""
+        .gp   USER_GP
+        {until(GAP_AT + 20_000 * CHECKED_STEPS)}
+        {TAKE_CALL}
+        {TAKE_CALL.replace("5:", "4:").replace("5b", "4b")}
+        {until(t1)}
+        li    a0, SYS_REPLY
+        li    a1, 1
+        li    a2, 7
+        sys
+8:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        bne   a0, t0, 8b
+        li    t0, NOTE_INTR
+        bne   a1, t0, 8b
+        mv    a1, a2
+        li    a0, SYS_REPLY
+        li    a2, 42
+        sys
+        j     8b
+"""
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        spawn(1, "s3"),
+        until(t0) + "\n        " + signal("SIGUSR1", "s1"),
+        until(t4) + "\n        " + signal("SIGUSR1", "s3"),
+        f"{wait_for('s3')}\n        mv a0, a1",
+        signal("SIGKILL", "s2"),
+        wait_for("s2"),
+        signal("SIGKILL", "s1"),
+        wait_for("s1"),
+    )
+    kernel = kernel_with("data.s", "intr_hold: .word 0", f"intr_hold: .word {GAP_HELD}")
+    image = build(init, caller, server, kernel=str(kernel))
+    result = run_image(image, harts=3, max_steps=12_000_000)
+    out = said(result)
+    assert out[:3] == [1, 2, 3], result.console
+    assert len(out) >= 6 and out[5] == 421, result.console
+    # It came by the gap: receive looked again once, for s3's mark.
+    (seen,) = result.words([image.labels["gap_seen"] + image.symbols["KOFF"]])
+    assert seen == 1, seen
+
+
 @pytest.mark.parametrize("harts", [3], indirect=True)
 @pytest.mark.parametrize("hold", ["intr_hold", "clear_hold"])
 def test_a_servers_stale_mark_never_erases_the_next_servers_notice(hold):

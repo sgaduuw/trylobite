@@ -202,18 +202,24 @@ fn sleep_in_receive(p: Proc) -> bool {
 // sleep until rouse wakes it. Whether it sleeps.
 pub fn receive(p: Proc) -> bool {
     // What it chooses from is its own, and call's test is under its lock, which
-    // it gives only to wait for a caller it chose.
+    // it gives only to wait for a caller it chose, or in take_notice's walk of
+    // the held callers (interrupted_caller).
     p.lock();
     loop {
         p.set(PCB_SERVES, 1);
         if p.get(PCB_PENDING) != 0 {
             // Cleared first, as take_notice may give p's lock (interrupted_caller),
-            // and a notice made then rouses it again.
+            // and a notice made then sets it again. Its rouse finds p running and
+            // wakes nobody, so p looks again rather than sleep on it.
             p.set(PCB_PENDING, 0);
             if take_notice(p) {
                 p.set(PCB_PENDING, 1); // more may be left
                 p.unlock();
                 return false;
+            }
+            if p.get(PCB_PENDING) != 0 {
+                lock::count(kdata::gap_seen()); // for tests: it came this way
+                continue;
             }
         }
         let callers = p.get(PCB_CALLERS);
@@ -310,7 +316,8 @@ fn take_notice(p: Proc) -> bool {
     // it cannot keep the others waiting.
     if p.get(PCB_INTRS) != 0 {
         // Cleared first: the walk may give p's lock, and a mark made then sets
-        // it again (mark_held), to be found by the next receive.
+        // it again (mark_held): found past c by the next receive, or, if the
+        // walk found none, by this one looking again (receive).
         p.set(PCB_INTRS, 0);
         let c = interrupted_caller(p);
         if c != NONE {
@@ -645,14 +652,13 @@ pub fn copyout(p: Proc) -> Word {
     }
 }
 
-// A copy of more trytes than this is made without the kernel lock: below it,
-// giving the lock and taking it again holds the lock longer than the copy
-// would. Where the two cross, measured (docs/decisions, 2026-12-26, copies
-// outside the kernel lock).
+// A copy of more trytes than this is made with the client's lock given: below
+// it, giving the lock and taking it again holds the lock longer than the copy
+// would. Where the two crossed for the kernel lock, which a copy gave before
+// C1, measured (docs/decisions, 2026-12-26, copies outside the kernel lock);
+// not measured again for a P, whose give and take are cheaper.
 pub const COPY_UNLOCKED: Word = 570;
 
-// kernel/lock.s: give the kernel lock, and take it again, counting the ticks
-// waited into hart_lock and the thread's PCB_TLOCK.
 // copy_mem for server `p`, which holds client `c`'s call: a long copy is made
 // with `c`'s lock given. Both ranges are checked whole under the lock first,
 // which may grow a stack; then `c` is pinned (PCB_PINNED), so its pages stay
