@@ -1827,7 +1827,8 @@ NOTICER = f"""
 def test_receive_gives_the_notices_waiting_in_one_order():
     # One of each kind waits at once: a held caller's signal, the console's
     # interrupt, the alarm, a closed handle, a notification and an ending
-    # come in that order, whatever came first.
+    # come in that order, whatever came first: a fresh process's receive
+    # takes its turns from the first (take_notice, PCB_NOTE_NEXT).
     result = run(
         f"""
         .gp   USER_GP

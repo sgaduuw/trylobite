@@ -313,14 +313,12 @@ fn take_notice(p: Proc) -> bool {
     }
     let next = p.get(PCB_NOTE_NEXT);
     let first = if next > 0 && next < KINDS { next } else { 0 };
-    let mut i = 0;
-    while i < KINDS {
-        let k = if first + i < KINDS { first + i } else { first + i - KINDS };
+    for i in 0..KINDS {
+        let k = (first + i) % KINDS;
         if take_kind(p, k) {
-            p.set(PCB_NOTE_NEXT, if k + 1 < KINDS { k + 1 } else { 0 });
+            p.set(PCB_NOTE_NEXT, (k + 1) % KINDS);
             return true;
         }
-        i += 1;
     }
     // Counted but none set: the count was kept wrong. Mend it, so that a mistake
     // costs walks, never a notice.
