@@ -3295,9 +3295,9 @@ def test_a_callers_time_in_calls_never_goes_back_as_its_call_is_taken():
     assert call2 >= call1, out
 
 
-# kernel/data.s: how long interrupted_caller holds, a caller's mark read as
-# this server's and not yet tested under its lock (three steps a turn).
-INTR_HOLD = "intr_hold: .word 0"
+# kernel/data.s: how long interrupted_caller holds (three steps a turn),
+# a caller's mark read as this server's and not yet tested under its lock
+# (intr_hold), or tested under it and not yet cleared (clear_hold).
 INTR_HELD = 300_000
 INTR_AT = 300_000  # when s1 first calls
 
@@ -3311,7 +3311,8 @@ def until(at: int, label: int = 7) -> str:
 
 
 @pytest.mark.parametrize("harts", [3], indirect=True)
-def test_a_servers_stale_mark_never_erases_the_next_servers_notice():
+@pytest.mark.parametrize("hold", ["intr_hold", "clear_hold"])
+def test_a_servers_stale_mark_never_erases_the_next_servers_notice(hold):
     # Three harts, one each. s1 calls s2, which takes the call; init sends
     # s1 a caught SIGUSR1, which marks the call held (PCB_INTR, mark_held)
     # for s2. s2 replies without receiving, so the mark is left, and then
@@ -3321,7 +3322,9 @@ def test_a_servers_stale_mark_never_erases_the_next_servers_notice():
     # its lock, so it must test the mark again under it and leave it, as s1
     # calls init now: erased, init's receive would give no NOTE_INTR for the
     # call it holds, only its alarm. s1 exits with init's reply * 10 + its
-    # handler's runs; s2 prints the clock as it began to receive.
+    # handler's runs; s2 prints the clock as it began to receive. Held at
+    # clear_hold instead, the walk has tested the mark, and only the caller's
+    # lock keeps s1 from calling init before it is cleared.
     t0 = INTR_AT + 60_000 * CHECKED_STEPS  # the first SIGUSR1
     t1 = INTR_AT + 100_000 * CHECKED_STEPS  # s2 replies
     t2 = t1 + 50_000 * CHECKED_STEPS  # s1 calls init
@@ -3389,7 +3392,7 @@ c_hits: .word 0
         signal("SIGKILL", "s2"),
         wait_for("s2"),
     )
-    kernel = kernel_with("data.s", INTR_HOLD, f"intr_hold: .word {INTR_HELD}")
+    kernel = kernel_with("data.s", f"{hold}: .word 0", f"{hold}: .word {INTR_HELD}")
     image = build(init, caller, server, kernel=str(kernel))
     result = run_image(image, harts=3, max_steps=8_000_000)
     out = said(result)

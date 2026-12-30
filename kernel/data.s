@@ -31,6 +31,7 @@ copy_hold: .word 0                     # ipc.tst, copy_call: 0 but in tests
 call_hold: .word 0                     # ipc.tst, start_call: 0 but in tests
 take_hold: .word 0                     # ipc.tst, receive: 0 but in tests
 intr_hold: .word 0                     # ipc.tst, interrupted_caller: 0 but in tests
+clear_hold: .word 0                    # ipc.tst, interrupted_caller: 0 but in tests
 info_hold: .word 0                     # procinfo.tst, so_far: 0 but in tests
 free_calls:                            # 1 for a call that runs without K, by
         .word 1                        # its number less SYS_IOCALL (syscall.s,

@@ -425,6 +425,7 @@ fn interrupted_caller(p: Proc) -> Word {
                 p.lock_with(c);
             }
             let mine = c.get(PCB_INTR) != 0 && c.get(PCB_PEER) == me;
+            lock::hold(kdata::clear_hold()); // a window, in tests: tested, not yet cleared
             if mine {
                 c.set(PCB_INTR, 0);
             }

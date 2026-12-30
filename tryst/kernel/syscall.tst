@@ -121,13 +121,23 @@ const YIELD: Word = 3; // it can run again, after those ready
 // A second in microseconds.
 const MICROS: Word = 1000000;
 
+// The calls whose handlers here take the locks of what they touch and run
+// without K (design 7, C1). Written here, by the handlers, and not read from
+// free_calls (kernel/data.s), the table ktrap goes by: run's assert holds each
+// to the other, which a check reading the table could not. As a range, as the
+// assert runs on every call of a checked kernel, and eight compares there were
+// enough to move test_syscalls's clock test (MEASURED 2026-12-30).
+fn runs_free(n: Word) -> bool {
+    n >= SYS_IOCALL && n <= SYS_COPYOUT && n != SYS_FDFLAGS
+}
+
 // on_syscall (lib.tst): the number is in `p`'s saved a0, the arguments in a1 to
 // a5. A call that gives a value has it stored in the saved a0 here; the others,
 // which may block, end the caller or set more registers, do so themselves.
 pub fn run(p: Proc) -> Word {
     // A call in free_calls comes without K (kernel/trap.s, ktrap and retry),
     // every other with it.
-    debug_assert(lock::held(kdata::klock()) != kdata::frees_k(p.get(PCB_A0)));
+    debug_assert(lock::held(kdata::klock()) != runs_free(p.get(PCB_A0)));
     let r = match p.get(PCB_A0) {
         SYS_PUTC => {
             console::putc(p.get(PCB_A1));

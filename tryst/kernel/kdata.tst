@@ -5,7 +5,6 @@
 // C1, are SCHED's, taken for them, by an audit of the call paths).
 
 use globals;
-use layout::SYS_IOCALL;
 use lock;
 use word::Time;
 use word::load_tryte;
@@ -64,17 +63,14 @@ pub fn intr_hold() -> Word {
     unsafe { builtin::addr(globals::intr_hold) as Word }
 }
 
+pub fn clear_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::clear_hold) as Word }
+}
+
 pub fn info_hold() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::info_hold) as Word }
-}
-
-// Whether system call `n` runs without K (free_calls, kernel/data.s, by
-// its number less SYS_IOCALL, as syscall.s's kfree_call reads it).
-pub fn frees_k(n: Word) -> bool {
-    let i = n - SYS_IOCALL;
-    // SAFETY: a table of kernel/data.s, constant, read in its bounds.
-    i >= 0 && i < 9 && unsafe { globals::free_calls[i] } != 0
 }
 
 pub fn names_lk() -> Word {
