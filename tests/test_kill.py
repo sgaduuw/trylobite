@@ -102,6 +102,21 @@ def test_kill_ends_a_child_killed_as_it_makes_a_call_without_k(harts):
     assert came == 1, came  # its one ending came by ktrap's 8:
 
 
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_timer_traps_kill_ending_is_not_counted_as_a_free_calls(harts):
+    # FOREVER makes no call: killed while it runs on another hart, its ending
+    # comes at a timer trap, which skips K too (ktrap's 8:, s1 = 1), and
+    # free_kills must not count it, or test_kill's came == 1 cannot tell.
+    image = build(
+        spawn_and_wait(before_wait=spin(2000) + "\n        " + kill("s1")), FOREVER
+    )
+    result = run_image(image, harts=harts)
+    assert result.exit_code == 0, result.console
+    assert result.code_of(0) == 1000 * WAIT_KILLED + SIGKILL
+    (came,) = result.words([image.labels["free_kills"] + image.symbols["KOFF"]])
+    assert came == 0, came
+
+
 def test_kill_refuses_a_process_that_is_not_a_child():
     init = f"""
         li    a0, SYS_KILL
