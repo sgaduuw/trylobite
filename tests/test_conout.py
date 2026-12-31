@@ -7,6 +7,7 @@ import re
 import pytest
 
 from tests import kernel
+from tests.test_brk import HEAP_START
 from tests.test_files import L, report
 from tests.test_wait import spin
 
@@ -117,7 +118,6 @@ def test_a_kernel_line_never_lands_inside_a_programs(delay):
     assert all(re.fullmatch(whole, s) for s in lines), result.console
 
 
-HEAP = "(V_USER + 9842)"  # a one-page program's heap (test_brk)
 LONG = 3000
 
 
@@ -126,13 +126,13 @@ def test_a_buffer_across_two_pages_prints_whole_while_another_hart_prints():
     # line can land between two only if its printer does not wait for K
     # (MEASURED 2026-12-31: putc's, when C4a first let it run without
     # K). LONG x's straddle the heap's two pages, half in each.
-    at = f"{HEAP} + PAGE - {LONG // 2}"
+    at = f"{HEAP_START} + PAGE - {LONG // 2}"
     program = f"""
         li    a0, SYS_DRIVE
         li    a1, SRC_CONSOLE
         sys
         li    a0, SYS_BRK
-        li    a1, {HEAP} + PAGE + 1
+        li    a1, {HEAP_START} + PAGE + 1
         sys
         li    t0, {at}
         li    t1, {LONG}

@@ -227,7 +227,8 @@ HARTS_BUSY = f"""
         li    a1, 2
         sys
         li    s1, {SPIN // 10}
-1:      li    a0, SYS_GETPID
+1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)
+        li    a1, -1
         sys
         addi  s1, s1, -1
         bnez  s1, 1b
@@ -265,7 +266,8 @@ hinfo:  .words HARTINFO / 3
 
 CALLS_FOREVER = """
         .gp   USER_GP
-1:      li    a0, SYS_GETPID
+1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)
+        li    a1, -1
         sys
         j     1b
 """
@@ -274,7 +276,8 @@ CALLS_FOREVER = """
 # The same, with nobody calling: init only counts down, its children spin.
 # Harts still meet at the lock now and then (at boot, on timer ticks).
 HARTS_QUIET = HARTS_BUSY.replace(
-    "1:      li    a0, SYS_GETPID\n        sys\n        addi  s1, s1, -1",
+    "1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)\n"
+    "        li    a1, -1\n        sys\n        addi  s1, s1, -1",
     "1:      addi  s1, s1, -1",
 )
 assert HARTS_QUIET != HARTS_BUSY
@@ -766,7 +769,8 @@ LOCKS_BUSY = f"""
         li    a1, 2
         sys
         li    s1, {SPIN // 10}
-1:      li    a0, SYS_GETPID
+1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)
+        li    a1, -1
         sys
         addi  s1, s1, -1
         bnez  s1, 1b

@@ -1152,13 +1152,17 @@ def test_a_program_loads_on_as_another_process_ends_until_it_is_given_up(abandon
 {loadw("s1", "LOADW_ABANDON")}
         li    a1, 1                    # it was there to give up
         bnez  a0, 1f
-        li    a0, SYS_YIELD
-        sys
-        li    a0, SYS_PROC
+        li    s2, 1000                 # it ends killed on a hart of its
+2:      li    a0, SYS_YIELD            # own, which proc, without K (C4a),
+        sys                            # may see before it has: so ask
+        li    a0, SYS_PROC             # until it is gone, a while at most
         mv    a1, s1
         la    a2, pinfo
         sys
         mv    a1, a0
+        bnez  a0, 1f
+        addi  s2, s2, -1
+        bnez  s2, 2b
 1:      {exit_with("a1")}"""
     init = f"""
 {read_into(0, first)}
