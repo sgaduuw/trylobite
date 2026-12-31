@@ -118,6 +118,13 @@ pub fn start(p: Proc) -> Word {
 
 fn starts(p: Proc) -> Word {
     let own = p.space();
+    // Without K (C4b) an end may have come since ktrap's look at PCB_KILLED:
+    // it marked each thread killed, this one too, which goes at resume, and a
+    // thread started now would run on unkilled and the process never end.
+    if own.get(PCB_ENDING) != 0 {
+        lock::count(kdata::start_refused()); // for tests: it came this way
+        return E_NOSLOT;
+    }
     let t = match free_slot() {
         Some(t) => t,
         None => return E_NOSLOT,

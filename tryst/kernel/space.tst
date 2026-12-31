@@ -213,7 +213,7 @@ pub fn fault(p: Proc, cause: Word, a: Word) -> bool {
     if cause == CAUSE_DIV_ZERO {
         return signal::fault(p);
     }
-    if cause != CAUSE_LOAD_PAGE && cause != CAUSE_STORE_PAGE {
+    if !page_fault(cause) {
         return false;
     }
     let own = p.space();
@@ -222,6 +222,13 @@ pub fn fault(p: Proc, cause: Word, a: Word) -> bool {
     }
     let need = stack_pages(a);
     need > own.get(PCB_STACK) && grow_stack(own, need)
+}
+
+// Whether a fault of `cause` is a load's or a store's on a page: the faults
+// that run without K (kernel/trap.s, ktrap, which tests the same two causes;
+// lib.tst's fault asserts each to the other, C4b).
+pub fn page_fault(cause: Word) -> bool {
+    cause == CAUSE_LOAD_PAGE || cause == CAUSE_STORE_PAGE
 }
 
 // Whether user address `a` of process `own` has a leaf entry. A page fault on

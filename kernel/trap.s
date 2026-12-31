@@ -34,17 +34,23 @@ ktrap:
         add   t2, t2, t5               # lock (tests/test_proc_times.py)
         sw    t0, 0(t2)
         li    s1, 1                    # s1: 1 for a trap that runs without K,
-        csrr  t0, stcause              # the timer's (C2), the devices' (C3)
-        li    t1, CAUSE_TIMER          # and a call in free_calls
-        beq   t0, t1, 7f               # (kernel/data.s); 0 for every other,
-        li    t1, CAUSE_EXTERNAL       # which takes K here and gives it
-        beq   t0, t1, 7f               # before resume, pick or schedule,
-        li    s1, 0                    # which run without it
-        li    t1, CAUSE_SYSCALL
-        bne   t0, t1, 6f
+        csrr  t0, stcause              # the timer's (C2), the devices' (C3),
+        li    t1, CAUSE_TIMER          # a call in free_calls (kernel/data.s)
+        beq   t0, t1, 7f               # and a load's or store's page fault
+        li    t1, CAUSE_EXTERNAL       # (C4b, space.tst's page_fault); 0 for
+        beq   t0, t1, 7f               # every other, which takes K here and
+        li    s1, 0                    # gives it before resume, pick or
+        li    t1, CAUSE_SYSCALL        # schedule, which run without it
+        bne   t0, t1, 4f
         lw    a0, PCB_A0(s0)
         call  kfree_call
         mv    s1, a0
+        j     6f
+4:      li    t1, CAUSE_LOAD_PAGE      # after the call's test, which every
+        beq   t0, t1, 3f               # call passes
+        li    t1, CAUSE_STORE_PAGE
+        bne   t0, t1, 6f
+3:      li    s1, 1
 6:      bnez  s1, 7f
         call  klock_take
 7:      call  hopen                    # this hart's counters, in its window:
@@ -255,17 +261,21 @@ on_external:
 # that missed a new entry), let it walk again; if its stack has reached
 # pages it does not have yet, map them; and if it divided by zero and
 # catches SIGFPE, start its handler, and let it go on (k$fault); else
-# report it, end it, and carry on with the others.
+# report it, end it, and carry on with the others. A load's or store's
+# page fault comes without K (s1, C4b), which it takes only to end.
 on_fault:
         mv    a0, s0
         csrr  a1, stcause
         csrr  a2, stval
         call  k$fault
         beqz  a0, 2f
+        bnez  s1, resume               # a page fault, which came without K
         call  klock_give               # (leaves a0)
         j     resume
-2:
-        la    a0, msg_fault            # still holding K, for release
+2:      beqz  s1, 3f
+        li    a0, 0                    # a page fault that ends: release
+        call  krelock                  # needs K, its wait the hart's (lfold)
+3:      la    a0, msg_fault            # holding K, for release
         call  kputs
         call  current_pid
         call  kputn

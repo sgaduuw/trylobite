@@ -1,7 +1,8 @@
 """A process's page tables under PAGES (tryst/kernel/space.tst): an entry
 another of its threads mapped first stays, the page cleared for it goes
 back, and no reserved page is lost. With the kernel lock held no two threads
-can race, so each race is made by patching the compiled kernel."""
+could race, so each race is made by patching the compiled kernel; since C4b,
+which runs these paths without it, they are run as well (at the end)."""
 
 from pathlib import Path
 
@@ -41,10 +42,10 @@ GROWS_AFTER_ANOTHER = """k$space.grow_stack$4:
 # brk, after its own pages are mapped and before its raise: another
 # thread's brk maps the next page and raises the heap past this one's need.
 # s1 is the process, s2 the heap's first leaf entry, s6 the pages it needs.
-RAISES = """k$space.brk$10:
+RAISES = """k$space.brk$12:
         li    a1, 132
 """
-RAISES_AFTER_ANOTHER = """k$space.brk$10:
+RAISES_AFTER_ANOTHER = """k$space.brk$12:
         li    a0, 1
         call  k$pages.reserve
         call  k$pages.alloc
@@ -136,16 +137,16 @@ def test_brk_answers_the_break_another_thread_raised():
     assert code(ONE_PAGE, (RAISES, RAISES_AFTER_ANOTHER)) == 2
 
 
-# fault, as it starts on a load or store page fault (a0 the thread): another
+# fault, as it starts on a load or store page fault (t0 the thread): another
 # thread maps the faulting page first, as after a walk that missed its entry
 # (detrytus isa.md 9.7). The page, its leaf entry 1, and a2, the address, are
 # LOADS_UNMAPPED's, set as constants; a1, the cause, is not read again.
 FAULTS = """k$space.fault$4:
-        lw    a0, 141(a0)
+        lw    a0, 141(t0)
 """
 FAULTS_AFTER_A_MAP = """k$space.fault$4:
         addi  sp, sp, -3
-        sw    a0, 0(sp)
+        sw    t0, 0(sp)
         li    a0, 1
         call  k$pages.reserve
         call  k$pages.alloc
@@ -159,10 +160,10 @@ FAULTS_AFTER_A_MAP = """k$space.fault$4:
         add   a0, a0, t0
         li    a1, 1
         call  k$space.map
-        lw    a0, 0(sp)
+        lw    t0, 0(sp)
         addi  sp, sp, 3
         li    a2, V_USER + 9843
-        lw    a0, PCB_SPACE(a0)
+        lw    a0, PCB_SPACE(t0)
 """
 
 # A load from the heap's first page, which brk never gave (its first word):
