@@ -1774,6 +1774,57 @@ def test_zero_window_with_scaling_probes_and_resumes():
     assert peer.probes[0].seq == 1 + (9000 << 3)
 
 
+@pytest.mark.parametrize("window", [0, 1], ids=["closed", "one-octet"])
+def test_a_closed_connection_is_given_up_on_whatever_its_peer_answers(window):
+    # The program has closed, with octets left to send, and the peer
+    # answers all that comes, taking none of it, or an octet at a time:
+    # ipd resets the connection once CLOSING (tryst/ipd/tcb.tst) has
+    # passed. With --clock real time is a microsecond a tick, and the
+    # program spins, so that the five minutes take seconds of the host's.
+    grow, start, _ = heap_end(50_000)
+    image = build(
+        f"""
+        .gp   USER_GP
+        {grow}
+        {ip_call("IP_LISTEN", 9000, 0)}
+        {ip_call("IP_ACCEPT")}
+        mv    s1, a0
+        {io("SYS_WRITE", "s1", start, 50_000)}
+        {close("s1")}
+        li    t0, 200000000            # two steps each: 400,000,000 ticks
+1:      addi  t0, t0, -1
+        bnez  t0, 1b
+        {exit_with("zero")}
+""",
+        ip=True,
+    )
+    answered = 0
+    reset = False
+
+    def talk(wire):
+        nonlocal answered, reset
+        peer = tcp_peer.Peer(wire, 9000, ws=None, window=window)
+        peer.open()
+        end = time.monotonic() + 60
+        while not reset and time.monotonic() < end:
+            seg = peer.next(1.0)
+            if seg is None:
+                continue
+            reset = bool(seg.flags & tcp_peer.F_RST)
+            if seg.data and not reset:
+                if window and seg.seq == peer.rcv:
+                    peer.rcv += 1
+                time.sleep(0.002)  # 50,000 octets one by one take longer than CLOSING
+                peer.send(tcp_peer.F_ACK, peer.nxt)
+                answered += 1
+
+    tcp_peer.run_with_peer(
+        image, build_ram_pages(image, False), talk, options=("--clock", "0")
+    )
+    assert answered > 6  # more than TRIES
+    assert reset
+
+
 def ipd_pages() -> str:
     """a0 = the pages the IP server, process 2, holds (heap included)."""
     return """

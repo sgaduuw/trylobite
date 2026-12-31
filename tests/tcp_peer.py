@@ -316,11 +316,13 @@ def run_with_peer(
     talk: Callable[[socket.socket], None],
     disk: tuple[Path, int] | None = None,
     typed: str = "",
+    options: tuple[str, ...] = (),
 ):
     """Run image live with its network device's link a UDP socket of the
     test's, and call talk with that socket while it runs: the Run, once
-    the machine has stopped. disk is as run_image's, and typed what the
-    console has to read, then its end."""
+    the machine has stopped. disk is as run_image's, typed what the
+    console has to read, then its end, and options any other options of
+    `detrytus run`."""
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     assert binary, "no detrytus command"
     wire = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -336,6 +338,7 @@ def run_with_peer(
         *("--max-steps", "2000000000", "--harts", str(kernel.HARTS)),
         *("--net", f"udp:{machine},127.0.0.1:{wire.getsockname()[1]}"),
         *kernel.disk_options(disk),
+        *options,
         str(image.path),
     ]
     proc = subprocess.Popen(

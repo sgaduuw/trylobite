@@ -93,8 +93,8 @@ pub fn thread(arg: Word) -> Word {
     if arg == WATCH_SIGN_IN {
         time::sleep_nanos(SIGN_IN_LIMIT);
         // Ending the process closes the connection, wherever the client keeps
-        // the first thread waiting. The IP server keeps one whose client
-        // goes on answering that it has no room for what is to be sent.
+        // the first thread waiting. The IP server gives one whose client
+        // makes no room for what is to be sent five minutes more.
         if SIGNED_IN.load(Order::Acquire) == 0 {
             io::eprint("sshd: a client did not sign in in time");
             process::exit(1);

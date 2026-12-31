@@ -49,7 +49,8 @@
 // measured round trips, as RFC 6298 has it: one segment at a time is
 // timed, never one sent again (Karn's rule). Sequence numbers are
 // modulo 2^32. There is no TIME-WAIT: a connection is forgotten once
-// both FINs are acknowledged and its descriptor has closed.
+// both FINs are acknowledged and its descriptor has closed. One whose
+// other end keeps that from happening is reset (`tcb::outstayed`).
 //
 // Calls wait as held calls, one per calling thread (held.tst, by the
 // thread's number): a read, a write or an accept; a listener and its
@@ -120,6 +121,7 @@ use tcp::tcb::back_off;
 use tcp::tcb::die;
 use tcp::tcb::echo;
 use tcp::tcb::next_segment;
+use tcp::tcb::outstayed;
 use tcp::tcb::rewind;
 use tcp::tcb::ttime;
 use udp::ECHO;
@@ -590,6 +592,11 @@ fn step(inout srv: Server, k: Word) {
     } else if state == State::Est {
         if srv.tcp.tcbs[k].echo {
             echo(inout srv.tcp.tcbs[k]);
+        }
+        if outstayed(inout srv.tcp.tcbs[k], sys::uptime) {
+            rst(inout srv, k);
+            srv.tcp.tcbs[k].state = State::Free;
+            return;
         }
         push(inout srv, k); // send what the window takes
         linger(inout srv.tcp.tcbs[k]);

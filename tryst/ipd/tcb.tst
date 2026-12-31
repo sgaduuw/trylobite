@@ -44,6 +44,13 @@ const WMAX: Word = 65535;
 pub const RTO: Word = 1000000;
 const RTOMIN: Word = 100000;
 pub const RTOMAX: Word = 2400000;
+// Seconds of real time a connection may take to end once its last
+// descriptor has closed. Its other end may keep its window closed, or
+// open it an octet at a time, and answer every probe, for ever: nobody is
+// left to wait for that, and it would hold its entry, one of its port's
+// few. Not in ticks, which a busy machine counts many times faster: this
+// is what a reader that has paused has to come back.
+const CLOSING: Word = 300;
 // The longest round trip `rtt` takes as it is: one longer counts as this.
 // An eighth of the largest word, so that its sums (`7 * srtt + r`, and
 // `srtt + 4 * rttvar`) stay in a word. Far past `RTOMAX`, so the RTO is
@@ -89,6 +96,7 @@ pub struct Tcb[T] {
     pub fin_acked: bool, // acknowledged,
     pub fin_rcvd: bool,  // and the other end's has come
     pub shut: bool,      // its last descriptor has closed: what comes is dropped
+    pub shut_at: Option[Word], // the uptime, in seconds, `outstayed` first saw that
     pub parent: Option[Word], // the listener, until accepted
     pub cpid: Option[Word],   // the connecting process, until answered
     pub cfd: Word,       // the descriptor reserved for `cpid`
@@ -148,6 +156,7 @@ impl[T] Tcb[T] {
             fin_acked: false,
             fin_rcvd: false,
             shut: false,
+            shut_at: None,
             parent: None,
             cpid: None,
             cfd: 0,
@@ -250,6 +259,18 @@ pub fn die[T](inout t: Tcb[T], e: Word) {
     t.err = e;
     t.state = State::Dead;
     t.dead = None;
+}
+
+// Whether connection `t` has closed and not ended in CLOSING seconds, the
+// machine being `up` seconds up.
+pub fn outstayed[T, C](inout t: Tcb[T], up: C) -> bool where C: Fn() -> Word {
+    if !t.shut {
+        return false;
+    }
+    let now = up();
+    let since = t.shut_at.unwrap_or(now);
+    t.shut_at = Some(since);
+    now - since >= CLOSING
 }
 
 // What a segment acknowledging `ack` with window field `wnd` acknowledges
@@ -713,6 +734,20 @@ fn a_dead_connection_keeps_its_error() {
     assert(t.state == State::Dead);
     assert_eq(t.err, -26);
     assert(t.dead.is_none());
+}
+
+// A closed connection has CLOSING seconds to end, from when it closed,
+// whatever its other end acknowledges meanwhile; an open one any time.
+#[test]
+fn a_closed_connection_has_its_time_to_end() {
+    let mut t = open(8, 5);
+    assert(!outstayed(inout t, fn() 0));
+    assert(!outstayed(inout t, fn() 10000));
+    t.shut = true;
+    assert(!outstayed(inout t, fn() 10007));
+    acked(inout t, field(1), field(0), clock, later);
+    assert(!outstayed(inout t, fn() 10006 + CLOSING));
+    assert(outstayed(inout t, fn() 10007 + CLOSING));
 }
 
 // The echo service closes once the other end has and all it sent is on

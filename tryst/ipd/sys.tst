@@ -26,6 +26,7 @@ use layout::SYS_CALL;
 use layout::SYS_FILL;
 use layout::SYS_IOCALL;
 use layout::SYS_LOOKUP;
+use layout::SYS_MONOTONIC;
 use layout::SYS_RECEIVE;
 use layout::SYS_REPLY;
 use layout::SYS_RESERVE;
@@ -156,6 +157,12 @@ pub fn now() -> (Word, Word) {
 pub fn time() -> Word {
     // SAFETY: reads a CSR and touches no memory.
     unsafe { ip_time() }
+}
+
+// Whole seconds of real time since the machine started.
+pub fn uptime() -> Word {
+    // SAFETY: names no memory.
+    unsafe { builtin::sys(SYS_MONOTONIC, 0, 0, 0, 0, 0) }
 }
 
 // The time `ticks` from now (0 <= ticks), its low and high words: a low
