@@ -19,6 +19,7 @@ pub mod files;
 pub mod kex;
 pub mod keys;
 pub mod msg;
+pub mod patterns;
 pub mod private;
 pub mod transport;
 pub mod wire;

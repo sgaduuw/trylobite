@@ -11,9 +11,11 @@ use trycrypto::base64ct::{Base64, Encoding};
 use trycrypto::chacha20::ChaCha20Legacy;
 use trycrypto::chacha20::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
 use trycrypto::ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use trycrypto::hmac::{Hmac, Mac};
 use trycrypto::password::{HASH_MAX, ROUNDS, SALT, hash_with, verify};
 use trycrypto::poly1305::Poly1305;
 use trycrypto::poly1305::universal_hash::KeyInit;
+use trycrypto::sha1::Sha1;
 use trycrypto::sha2::{Digest, Sha256};
 use trycrypto::subtle::ConstantTimeEq;
 
@@ -76,6 +78,19 @@ pub unsafe extern "C" fn tst_password_hash(
 pub unsafe extern "C" fn tst_sha256(data: *const u8, n: usize, out: *mut [u8; 32]) {
     // SAFETY: the caller's promise.
     unsafe { *out = Sha256::digest(bytes(data, n)).into() }
+}
+
+/// The HMAC-SHA1 of the `m` bytes at `data` with the key of `n` bytes at `key`.
+/// SAFETY: the pointer rule above.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tst_hmac_sha1(key: *const u8, n: usize, data: *const u8, m: usize, out: *mut [u8; 20]) {
+    // SAFETY: the caller's promise.
+    let (key, data) = unsafe { (bytes(key, n), bytes(data, m)) };
+    // HMAC takes a key of any length, so there is always one.
+    if let Ok(mac) = <Hmac<Sha1> as KeyInit>::new_from_slice(key) {
+        // SAFETY: the caller's promise.
+        unsafe { *out = mac.chain_update(data).finalize().into_bytes().into() }
+    }
 }
 
 /// X25519 of the secret `scalar` and the other side's `point`.

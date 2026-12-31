@@ -4,6 +4,8 @@
 //! programs have them through lib/tryst-crypto.rs.
 //!
 //! - `sha2`: SHA-256 and SHA-512.
+//! - `sha1` with `hmac`: for the host names OpenSSH hashes in known_hosts
+//!   alone.
 //! - `chacha20`, `poly1305`: the stream cipher (with the original 64-bit
 //!   nonce, `ChaCha20Legacy`, which OpenSSH's chacha20-poly1305 uses)
 //!   and the one-time authenticator.
@@ -24,8 +26,10 @@ pub use base64ct;
 pub use chacha20;
 pub use curve25519_dalek;
 pub use ed25519_dalek;
+pub use hmac;
 pub use pbkdf2;
 pub use poly1305;
+pub use sha1;
 pub use sha2;
 pub use subtle;
 pub use x25519_dalek;

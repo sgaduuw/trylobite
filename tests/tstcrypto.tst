@@ -26,6 +26,7 @@ fn hex(name: [Tryte], octets: [Tryte]) {
 pub fn run(argc: Word, argv: Word) -> Word {
     hex("sha256", crypto::sha256("abc")[..]);
     hex("nothing", crypto::sha256("")[..]);
+    hex("hmacsha1", crypto::hmac_sha1("key", "abc")[..]);
     hex("x25519", crypto::x25519_public([7; 32])[..]);
 
     let seed: [Tryte; 32] = [9; 32];

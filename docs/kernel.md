@@ -1655,7 +1655,10 @@ it asks for with their shell's `-c`, or the shell, with `USER`,
 error on one pipe, as a terminal would have them; with a terminal
 asked for, Ctrl-C reaches the program as `SIGINT`. The client checks
 the server's key against `~/.ssh/known_hosts`, adding a host it has
-not seen and refusing one whose key changed, signs in with
+not seen and refusing one whose key changed. A line's names may be patterns
+(`*`, `?`, `!`) or hashed, as `ssh-keygen -H` leaves them, and a key on a
+`@revoked` line is refused for the hosts it names, whatever other lines say;
+a `@cert-authority` line is passed over. It signs in with
 `~/.ssh/id_ed25519`, or a password typed on the console if the server
 takes one, and asks for a terminal when it runs on the console: `~.`
 at the start of a line ends it. It exits with the remote program's

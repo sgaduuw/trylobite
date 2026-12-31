@@ -16,6 +16,8 @@ EXPECTED = {
     # hashlib.sha256(b"abc") and of nothing
     "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     "nothing": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    # hmac.digest(b"key", b"abc", "sha1")
+    "hmacsha1": "4fd0b215276ef12f2b3e4c8ecac2811498b656fc",
     # X25519PrivateKey.from_private_bytes(bytes([7] * 32)).public_key()
     "x25519": "13be4feaeaf204c7fd3358fc9c00721881d174278128227ec674f37f7fe97b6d",
     # Ed25519PrivateKey.from_private_bytes(bytes([9] * 32)): key, sign(b"abc")

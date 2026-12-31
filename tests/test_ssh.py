@@ -3,6 +3,8 @@ authorized, and used to reach a shell and run commands, both ends on one
 machine over a loop link, sshd started by /etc/init; users of
 /etc/passwd signing in by key or password and running as themselves."""
 
+import base64
+import hmac
 import re
 
 import pytest
@@ -436,6 +438,80 @@ def test_a_comment_in_known_hosts_is_not_a_key(shell):
         known="10.0.0.2,box ssh-rsa AAAAB3NzaC1yc2E= my ssh-ed25519\n",
     )
     assert "\nin\n" in out, out
+
+
+# What to type first: root's key made and let in, and after a first sign-in
+# the host's line of known_hosts kept in first, and its key in key.
+KNOW_HOST = (
+    "ssh-keygen -C test\ncp /.ssh/id_ed25519.pub /.ssh/authorized_keys\n"
+    "touch e\nsleep 2000000\nssh 10.0.0.2 echo in first < e\n"
+    "cp /.ssh/known_hosts first\n"
+    "ssh-keygen -y -f /etc/ssh/ssh_host_ed25519_key > key\n"
+)
+
+
+def try_with(name: str, *parts: str) -> str:
+    """What to type to sign in with those files' text as known_hosts."""
+    known = "/.ssh/known_hosts"
+    more = "".join(f"cat {part} >> {known}\n" for part in parts[1:])
+    return f"cp {parts[0]} {known}\n{more}ssh 10.0.0.2 echo in {name} < e\n"
+
+
+def hashed(name: str) -> str:
+    """name as ssh-keygen -H writes it."""
+    salt = bytes(range(20))
+    parts = salt, hmac.digest(salt, name.encode(), "sha1")
+    return "|1|" + "|".join(base64.b64encode(part).decode() for part in parts)
+
+
+def test_a_hashed_name_in_known_hosts_is_the_hosts(shell):
+    out = session(
+        shell,
+        KNOW_HOST
+        + try_with("hashed", "hashed", "key")
+        + try_with("other", "other")
+        + try_with("stranger", "stranger"),
+        sshd(4),
+        hashed=hashed("10.0.0.2") + " ",
+        other=f"{hashed('10.0.0.2')} ssh-ed25519 {OTHER_KEY}\n",
+        stranger=f"{hashed('10.0.0.3')} ssh-ed25519 {OTHER_KEY}\n",
+    )
+    assert re.findall("^in .*", out, re.M) == ["in first", "in hashed", "in stranger"]
+    assert out.count("the key of 10.0.0.2 has changed") == 1, out
+    assert out.count("Permanently added") == 2, out  # the first and the stranger's
+
+
+def test_a_revoked_key_is_taken_from_no_host_it_names(shell):
+    out = session(
+        shell,
+        KNOW_HOST
+        # A line that has the key as good, before or after, changes nothing.
+        + try_with("revoked", "first", "revoked", "key")
+        + try_with("again", "revoked", "key", "first")
+        + try_with("other", "other", "first"),
+        sshd(4),
+        revoked="@revoked * ",
+        other=f"@revoked * ssh-ed25519 {OTHER_KEY}\n",
+    )
+    assert re.findall("^in .*", out, re.M) == ["in first", "in other"], out
+    assert len(re.findall("the key of 10.0.0.2, SHA256:.*, is revoked in", out)) == 2
+    assert out.count("Permanently added") == 1, out
+
+
+def test_names_in_known_hosts_may_be_patterns(shell):
+    out = session(
+        shell,
+        KNOW_HOST
+        + try_with("like", "like")
+        + try_with("not", "not")
+        + try_with("authority", "authority"),
+        sshd(4),
+        like=f"a.example,10.0.?.* ssh-ed25519 {OTHER_KEY}\n",
+        **{"not": f"*,!10.0.0.2 ssh-ed25519 {OTHER_KEY}\n"},
+        authority=f"@cert-authority * ssh-ed25519 {OTHER_KEY}\n",
+    )
+    assert re.findall("^in .*", out, re.M) == ["in first", "in not", "in authority"]
+    assert out.count("the key of 10.0.0.2 has changed") == 1, out
 
 
 def test_known_hosts_that_cannot_be_read_trusts_no_host(shell):

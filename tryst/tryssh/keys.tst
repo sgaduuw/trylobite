@@ -113,6 +113,24 @@ pub fn next_line(text: [Tryte], inout at: Word) -> Option[Line] {
     None
 }
 
+// The same of a known_hosts text, and whether the line has @revoked before
+// its host names: the key is never to be taken from them. A line with
+// another marker (@cert-authority) is passed over.
+pub fn next_known(text: [Tryte], inout at: Word) -> Option[(bool, Line)] {
+    while let Some(line) = text::next_line(text, inout at) {
+        let marker = next_word(text, line.start, line.end);
+        let revoked = marker.is_some_and(fn(m) m.of(text).same("@revoked"));
+        let rest = match marker {
+            Some(marker) => if revoked { Span { start: marker.end, end: line.end } } else { line },
+            None => line,
+        };
+        if let Some(found) = key_in(text, rest) {
+            return Some((revoked, found));
+        }
+    }
+    None
+}
+
 fn key_in(text: [Tryte], line: Span) -> Option[Line] {
     let first = first_field(text, line)?;
     if text[first.start] == '#' {
