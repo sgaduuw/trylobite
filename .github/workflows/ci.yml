@@ -230,9 +230,6 @@ jobs:
       # it builds detrytus.
       - name: Tryst tryfs's escape.tst is Rust's
         run: make tryst-escape
-      - name: tryhttp's host tests
-        run: cargo test
-        working-directory: crates/tryhttp
       - name: rust-subset's tests
         run: cargo test
         working-directory: tools/rust/subset

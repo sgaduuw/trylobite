@@ -43,7 +43,7 @@ PAGES = {
     "bin/tar": 1,
     "bin/vi": 1,
     "sbin/fsck": 2,
-    "sbin/httpd": 3,
+    "sbin/httpd": 2,
     "sbin/logd": 1,
     "sbin/ntpd": 1,
     "sbin/svcd": 1,
@@ -75,6 +75,7 @@ PAGES = {
     "tests/tcpmany.rs": 1,
     "tests/tcpthreads.rs": 1,
     "tests/tcptimeout.rs": 1,
+    "tests/tstthreads.tst": 1,
 }
 
 # Programs of bin/ and sbin/ that may cross into a page more: the SSH

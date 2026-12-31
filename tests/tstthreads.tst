@@ -1,18 +1,21 @@
 // tstthreads WHAT ARG...: tryst/trystd's thread and sync from inside, for
 // tests/test_trystd_threads.py. Every thread starts at `thread` below,
 // told apart by its argument: 0 to THREADS - 1 count, SLEEPER takes the
-// lock once.
+// lock once, WAITER and up wait for GATE to open.
 
 use layout::ST_FUTEX;
 use trystd::env;
 use trystd::env::Args;
 use trystd::os;
+use trystd::sync::Condvar;
+use trystd::sync::Mutex;
 use trystd::sync::RawLock;
 use trystd::thread;
 
 const THREADS: Word = 4;
 const STACK: Word = 600; // words of each thread's stack
 const SLEEPER: Word = 100;
+const WAITER: Word = 200;
 
 static LOCK: RawLock = RawLock::new();
 static mut STACKS: [Word; 2400] = [0; 2400]; // THREADS * STACK
@@ -20,6 +23,10 @@ static mut COUNT: Word = 0; // LOCK guards it
 static mut ROUNDS: Word = 0; // set before any thread starts
 // Whether a thread found the lock taken: what makes the count a test.
 static CONTENDED: AtomicWord = AtomicWord::new(0);
+
+// How many wait, or below 0 once it is open, and what they wait on.
+struct Gate { waiting: Mutex[Word], opened: Condvar }
+static mut GATE: Option[Gate] = None; // set before any thread starts
 
 // Thread `n`'s stack: the word above the last of its part of STACKS.
 fn stack(n: Word) -> Word {
@@ -38,6 +45,11 @@ pub fn thread(arg: Word) -> Word {
         LOCK.lock();
         LOCK.unlock();
         return 7;
+    }
+    if arg >= WAITER {
+        // SAFETY: GATE was set before this thread started.
+        unsafe { pass(GATE) };
+        return arg;
     }
     // SAFETY: ROUNDS was set before this thread started.
     let rounds = unsafe { ROUNDS };
@@ -96,6 +108,44 @@ fn sleeps() {
     println("asleep {} code {}", asleep, code);
 }
 
+fn pass(gate: Option[Gate]) {
+    if let Some(g) = gate {
+        g.waiting.with(fn(inout n) { n += 1; });
+        let _: bool = g.waiting.wait(g.opened, fn(inout n) if n < 0 { Some(true) } else { None });
+    }
+}
+
+// Open `gate` once THREADS wait for it.
+fn open(gate: Option[Gate]) {
+    if let Some(g) = gate {
+        while !g.waiting.with(fn(inout n) {
+            if n < THREADS {
+                return false;
+            }
+            n = -1;
+            true
+        }) {}
+        g.opened.notify_all();
+    }
+}
+
+// all: THREADS threads wait on one Condvar, and one notify_all wakes them.
+fn all() {
+    // SAFETY: no thread runs yet.
+    unsafe { GATE = Some(Gate { waiting: Mutex::new(0), opened: Condvar::new() }) };
+    let mut tids = [0; 4];
+    for n in 0..THREADS {
+        tids[n] = start(WAITER + n, n);
+    }
+    // SAFETY: as in thread.
+    unsafe { open(GATE) };
+    let mut codes = 0;
+    for n in 0..THREADS {
+        codes += thread::join(tids[n]).unwrap();
+    }
+    println("codes {}", codes);
+}
+
 // tries: try_lock takes a free lock, not a taken one; and join refuses
 // the caller itself.
 fn tries() {
@@ -114,5 +164,6 @@ pub fn run(argc: Word, argv: Word) -> Word {
     if what.same("count") { count(args); }
     if what.same("sleeps") { sleeps(); }
     if what.same("tries") { tries(); }
+    if what.same("all") { all(); }
     0
 }

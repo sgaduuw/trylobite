@@ -10,6 +10,7 @@ use layout::DATAGRAM_MAX;
 use layout::E_INVAL;
 use layout::E_IO;
 use layout::IO_SHUTDOWN;
+use layout::IO_TIMEOUT;
 use layout::IP_ACCEPT;
 use layout::IP_ADDRESS;
 use layout::IP_BIND;
@@ -208,21 +209,52 @@ pub fn connect(to: Address, port: Word) -> Result[Connection, Word] {
 }
 
 // Take connections to `port` from now on, in place of any port this
-// process listened on; 0 stops.
-pub fn listen(port: Word) -> Result[(), Word] {
-    call(IP_LISTEN, port, 0, 0)?;
+// process listened on; 0 stops. The port holds at most `limit` at once,
+// accepted or not, and the IP server keeps that many for it, E_NOSPC if it
+// cannot: 0 for LISTEN_DEFAULT.
+pub fn listen(port: Word, limit: Word) -> Result[(), Word] {
+    call(IP_LISTEN, port, limit, 0)?;
     Ok(())
 }
 
-// Wait for a connection to the port this process listens on.
-pub fn accept() -> Result[Connection, Word] {
-    Ok(Connection { fd: call(IP_ACCEPT, 0, 0, 0)? })
+// One end of a connection.
+#[derive(Copy, Clone)]
+pub struct End { pub address: Address, pub port: Word }
+
+impl Show for End {
+    fn show[W: Writer](self, inout w: W) {
+        write(inout w, "{}:{}", self.address, self.port);
+    }
+}
+
+// Wait for a connection to the port this process listens on: it, and its
+// other end.
+pub fn accept() -> Result[(Connection, End), Word] {
+    let pid = ip()?;
+    let mut more: [Word; 3] = [0; 3];
+    // SAFETY: the call names no memory, and the rest of its answer goes to
+    // all words of more, which is this call's alone.
+    let got = unsafe { tst_sys2(SYS_CALL, pid, IP_ACCEPT, 0, builtin::addr_mut(more[0]) as Word) };
+    if got < 0 {
+        return Err(got);
+    }
+    let end = End { address: Address { bits: U32::wrap(more[0]) }, port: more[1] };
+    Ok((Connection { fd: got }, end))
 }
 
 impl Connection {
     // Its descriptor, for io's calls while the connection is there: a read
     // gives 0 once the other end has closed.
     pub fn fd(self) -> Word { self.fd }
+
+    // From now on a read that waits `read` ticks with nothing coming is
+    // E_TIMEDOUT, and so is a write that waits `write` with nothing going:
+    // 0 for no limit. The connection stays as it was.
+    pub fn set_limits(self, read: Word, write: Word) -> Result[(), Word] {
+        // SAFETY: the call names no memory.
+        let got = unsafe { tst_sys(SYS_IOCALL, self.fd, IO_TIMEOUT, read, write, 0) };
+        if got < 0 { Err(got) } else { Ok(()) }
+    }
 
     // No more writing: the other end reads to its end.
     pub fn end_writing(self) -> Result[(), Word] {

@@ -225,7 +225,7 @@ raw byte, since `u8` is not a piece). A type of a program's own
 implements `Piece`. A crate that must run `cargo test` on the host
 cannot depend on trystd, whose language items meet std's there, so it
 writes to an `FnMut(&[u8])` instead, as `Word::write_decimal` does
-(`tryhttp`'s `http_date`, `ConfigError::write_message`).
+(`tryhttp`'s `http_date` did, until httpd moved to Tryst).
 
 `trystd` has no `print!` family, `write_fmt` or `Display` impls since
 #223: `say!` and its kin are the only way it prints.
@@ -240,7 +240,7 @@ it.
 What it costs today:
 
 - **49 derives in 14 files** (the baseline), most in `trystd` (`fs.rs` 10,
-  `net.rs` 8), the rest in `tryhttp` and `bin/sh`.
+  `net.rs` 8), the rest in `tryhttp` and `bin/sh`, both gone since.
 - **No code at run time.** Not one `Debug` impl of a trylobite type
   survives pruning in any of the 67 translations measured (The
   measurement), and none of the 57 `fmt` functions those translations
@@ -405,14 +405,14 @@ as `tests/test_rust_subset.py::test_the_tree_is_within_its_baseline`.
 and the baseline's:
 
 ```
-sbin/httpd/main.rs: fmt-macro: 23, baseline 22: outside the Rust subset (docs/rust-subset.md)
+sbin/sshd/main.rs: fmt-macro: 23, baseline 22: outside the Rust subset (docs/rust-subset.md)
 ```
 
 means the change added a `format!`, `write!` or `eprintln!` to
-`sbin/httpd/main.rs`. Run the checker on the file to find the line:
+`sbin/sshd/main.rs`. Run the checker on the file to find the line:
 
 ```sh
-cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- sbin/httpd/main.rs
+cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- sbin/sshd/main.rs
 ```
 
 It prints `FILE<TAB>LINE<TAB>RULE` for every violation. Write the code
@@ -420,14 +420,14 @@ the "Instead" column gives. A new file or rule that is not in the
 baseline at all reads the same way, with `baseline 0`.
 
 ```
-sbin/httpd/main.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools/subset.py --update)
+sbin/sshd/main.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools/subset.py --update)
 ```
 
 means the change removed one: good, and the baseline has to say so, or
 the next change could add one back unnoticed. Run `--update` and commit
 the lowered baseline with the change. `--update` only lowers counts and
 drops entries that reach zero, printing each as
-`sbin/httpd/main.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
+`sbin/sshd/main.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
 the baseline.
 
 A count in the baseline is raised by hand only with the reason stated in
@@ -448,7 +448,7 @@ baseline after #223, and why (the plans,
   the owner 2026-12-08); a new use is a decision for the owner. The
   programs whose threads share a value keep theirs for the same reason
   (#223, decision 6): `ssh` (4), `sshd` (6),
-  `httpd` (3, the cache's bodies since #293), `rthreads` (2), and the tests `rclone` (2) and
+  `rthreads` (2), and the tests `rclone` (2) and
   `rstd` (3).
 - **`trystd`'s own binary values** (`int-binary`, 103 in 11 files).
   Every binary form that had a word twin went in #223, the word forms
@@ -538,7 +538,7 @@ crates reach.
 
 **Per translation** (functions from `core`, from `alloc`, and all
 defined), as counted then: `login`, `passwd`, `su`, `vi`, `sh`,
-`date`, `fetch`, `ntpd`, `ntpctl` and `fsck` have since moved to Tryst.
+`date`, `fetch`, `ntpd`, `ntpctl`, `fsck` and `httpd` have since moved to Tryst.
 
 | | core | alloc | all |
 |---|---:|---:|---:|

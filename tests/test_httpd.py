@@ -1,4 +1,4 @@
-"""httpd (sbin/httpd/main.rs): static files from a document root over HTTP/1.1,
+"""httpd (sbin/httpd/main.tst): static files from a document root over HTTP/1.1,
 with content types, index files, redirects for directories, HEAD, 304s
 and files streamed in pieces, as nc sees its replies on a looped link;
 and as svcd runs it from its service file: vhosts, a refused config,
@@ -18,7 +18,7 @@ from tests.test_svctl import output_of
 from tools.fs import Filesystem, L, main, put_shipped
 
 PORT = 8080
-NO_CLOCK = 1_700_000_000  # 2023: before tryhttp's CLOCK_SET, so no Date
+NO_CLOCK = 1_700_000_000  # 2023: before CLOCK_SET (sbin/httpd/date.tst), so no Date
 MTIME = 1_800_000_000  # every file's modification time
 LAST_MODIFIED = formatdate(MTIME, usegmt=True)  # Fri, 15 Jan 2027 08:00:00 GMT
 INDEX = "<h1>trylobite</h1>\n"
@@ -259,15 +259,11 @@ def test_httpd_not_modified(shell):
 # the assembly IP server (measured 2026-12-03, P_PROG0 8), and the Rust
 # one takes 17 more, its image's second page twice, a stack page, and its
 # heap with the buffers of two connections, nc's end and httpd's
-# (tests/kernel.py's ipd_pages); httpd's threads 2 more, one worker's
-# stack and the logger's, 16,384 trytes each from its heap (the default
-# 8 workers wanted 176, measured 2026-12-05); and a file of 408,000
-# bytes, more than all the memory free on it before httpd starts. The
-# shell in Tryst takes 10 pages less than the Rust one did, at 160: 147 was
-# the smallest of those tried that worked, and 145 failed (measured
-# 2026-12-23). ipd's send ring takes 4 more, its two windows, its sender's
-# stack and its record: 151 was the smallest that worked, and 150 failed
-# (measured 2026-12-25).
+# (tests/kernel.py's ipd_pages); httpd's threads, one worker's stack and
+# the logger's, 6,561 trytes each from its heap; and a file of 408,000
+# bytes, more than all the memory free on it before httpd starts. ipd's
+# send ring takes 4, its two windows, its sender's stack and its record.
+# 151 was the smallest that worked, and 150 failed (measured 2026-12-31).
 SMALL_RAM_PAGES = L["P_PROG0"] + 154
 BIG = "".join(f"line {i:06d}\n" for i in range(34_000))
 
@@ -1451,3 +1447,40 @@ def test_httpd_streams_a_file_in_whole_segments(shell):
     # The peer's window and ipd's buffer cut some segments short, and one
     # might be cut to 54; a tail a block was 11 or 12 of them.
     assert sizes.count(54) <= 1, sizes
+
+
+def test_the_root_directory_can_be_the_document_root(shell):
+    disk = www_disk(FILES, requests=[get("/index.html"), get("/")])
+    made = Filesystem.load(disk[0])
+    made.write("index.html", INDEX)
+    made.save(disk[0])
+    replies, log, _ = serve(shell, disk, 2, httpd="wwwroot=/ httpd {}")
+    for reply in replies:
+        status, _, body = parse(reply)
+        assert (status, body) == ("HTTP/1.1 200 OK", INDEX), log
+
+
+def test_a_tab_parts_the_words_of_a_date_too(shell):
+    when = formatdate(MTIME + 86400, usegmt=True)
+    since = [when, when.replace(" ", "\t", 1)]
+    requests = [get("/", headers=f"If-Modified-Since: {w}\r\n") for w in since]
+    disk = www_disk(FILES, requests=requests)
+    replies, log, _ = serve(shell, disk, 2, clock=MTIME + 172800)
+    assert [parse(r)[0] for r in replies] == ["HTTP/1.1 304 Not Modified"] * 2, log
+
+
+def test_no_host_is_the_default_whatever_a_vhost_is_named(shell):
+    # ":8080" is an empty name once its port is off.
+    disk = www_disk(
+        {"index.html": "default\n"},
+        roots={"/srv/a": {"index.html": "a\n"}},
+        requests=[get("/", headers="Host: a.test\r\n"), get("/")],
+        etc_init=SVCD_INIT,
+        services={
+            "httpd": "svc.cmd=httpd -p 8080\nvhost.a.name=a.test :8080\n"
+            "vhost.a.wwwroot=/srv/a\n"
+        },
+    )
+    console, made = boot(shell, disk, sends(2) + "\n")
+    bodies = [parse(made.read(f"rep{i}"))[2] for i in (1, 2)]
+    assert bodies == ["a\n", "default\n"], console

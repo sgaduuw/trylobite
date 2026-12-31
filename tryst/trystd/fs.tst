@@ -312,7 +312,7 @@ pub fn space() -> Result[Space, Word] {
 }
 
 // A moment, in seconds since 1970 began and nanoseconds past that second.
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Eq)]
 pub struct Time { pub secs: Word, pub nanos: Word }
 
 // What the file server says of a file: `kind` is a T_ number, `mode` its

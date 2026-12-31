@@ -835,8 +835,8 @@ are a deadlock. trystd's `thread` and `sync` (`spawn`, `JoinHandle`,
 `Mutex`, `Condvar`, `Arc`) are built on these, and `bin/rthreads` counts
 primes in threads on two harts. A Tryst program's are `thread::tst_thread`,
 which starts each thread at the program's `fn thread(arg)` on a stack the
-caller gives (lib/tryst-thread.s), `join` and `me`, and `sync::RawLock`
-and `sync::Condvar`, which sleep with `FUTEX_WAIT_WORD`. The IP server is the first server
+caller gives (lib/tryst-thread.s), `join` and `me`, and `sync`'s `RawLock`,
+`Mutex` and `Condvar`, which sleep with `FUTEX_WAIT_WORD`. The IP server is the first server
 with a second thread, its own start code making it (The network, Its two
 threads).
 
@@ -2405,7 +2405,7 @@ copy). `_dhcp` and `_httpd` have their own groups, a locked password and
 there: a home of `/` would be root's, whose `/.ssh/authorized_keys` would
 then sign in as them.
 
-**`httpd`** (`sbin/httpd/main.rs`, with `crates/tryhttp`) is a static web
+**`httpd`** (`sbin/httpd/main.tst`) is a static web
 server. Its shipped file is `svc.cmd=httpd`, so port 80 (`_httpd` may
 bind it), off like the others. It reads its sites from the service's
 environment, which is the file's keys:
@@ -2483,21 +2483,20 @@ file can have; an unreadable file `403`, a path that climbs out of its
 root (`..`, `%2e%2e`, `%2f`) `400`, as is a request line that is not
 `METHOD TARGET HTTP/x.y` (or a target of neither origin nor absolute
 form), and a head not ended within 4,096 bytes `431`. A file streams in
-a 19,629-byte buffer (`CHUNK`), so its size is not bounded by the heap: a
+a 19,629-byte buffer (`PIECE`), so its size is not bounded by the heap: a
 408,000-byte file was served byte-identical on the test's smallest machine
-(160 RAM pages past `P_PROG0`) with `workers=1`, where the earlier httpd, which read it whole, exited 101
+(154 RAM pages past `P_PROG0`) with `workers=1`, where the earlier httpd, which read it whole, exited 101
 (tests/test_httpd.py, first measured 2026-12-03 at d2acd8f). The buffer is
 filled before each send: a read of fsd's stops at the end of a block, and
 the 54 bytes left of each would go out in a frame of their own. The floors
-move with the worker pool, each thread costing a stack page: measured
-156-159 pages for `workers=1`, 171-175 for the default 8 and 201-205 for
-24, all past `P_PROG0` (the runs are in
-[httpd, second batch: workers, timeouts, HTTP/1.1, sizes](decisions/2026-12-05-httpd-second-batch-workers-timeouts-http-1-1-sizes.md)).
+move with the worker pool: 155 pages for `workers=1`, 166 for the default 8
+and 191 for 24, all past `P_PROG0` (measured 2026-12-31, with `nc` and `wc` taking the
+reply on the same machine).
 The file's first
 piece is read before the head is sent, so a read that fails there is
 the status: `503 Service Unavailable` when the machine is out of memory
 (fsd with no page for a window, 158 pages past `P_PROG0` with
-`workers=1`, measured 2026-12-14), `500` for anything else, each logged
+`workers=1`, measured 2026-12-14 on the Rust httpd), `500` for anything else, each logged
 with the path; a lookup or open out of memory is a `503` too. A read that fails later can no longer change the status:
 the connection ends short of `Content-Length`, which tells the client,
 and the error is logged. Every
@@ -2565,12 +2564,12 @@ steps, so on a busy machine a one-second slice may be short. A line for
 the log that finds its queue (256 lines) full is dropped, not waited for,
 and counted: the logger says `httpd: N log lines dropped` on standard
 error before the next lines it writes. With `-n COUNT`, the worker that
-answers the COUNTth request closes the queue and the last worker to end
-waits for the logger and ends the process, so every line is written first.
-Each thread's stack is a 16,384-tryte block of the heap and each worker
+answers the COUNTth request closes the queue, the last worker to end closes
+the log, and the logger ends the process once every line is written.
+Each thread's stack is a 6,561-tryte block of the heap and each worker
 holds a 19,629-byte buffer and a 4,096-byte head buffer: a worker is
-about 40,000 trytes (two pages), so the default 8 take about 16 pages
-and 24 about 49; a machine of RAM too small for them cannot start httpd
+about 30,300 trytes, so the default 8 take about 13 pages
+and 24 about 37; a machine of RAM too small for them cannot start httpd
 (`workers=1` is the key for a small one).
 
 **The listen limit.** httpd's port may hold `min(2 * workers + 1, 20)`
@@ -2587,10 +2586,9 @@ listener's, such as one `nc -l` (the default 4); a listen past them is
 refused with `E_NOSPC`, "no space left", until a listener stops. A listen ipd cannot fit makes httpd say `httpd: no space left`
 and exit 1, so it shows in `svctl ls stopped`, as a refused config does.
 
-httpd's program is 61,879 trytes (4 image pages), up from 48,698 (3) on
-main before HTTP/1.1 and the pool (measured 2026-12-05, `built`), and from
-27,778 (2 pages) for the demo it replaced (2026-12-03, b92a52c).
-The figures and what they cost are in
+httpd's program is 43,800 trytes (3 image pages), down from 61,605 (4) in
+Rust ([Programs in Tryst: `httpd`](decisions/2026-12-31-programs-in-tryst-httpd.md),
+measured 2026-12-31). Its earlier figures and what they cost are in
 [httpd serves static sites](decisions/2026-12-03-httpd-serves-static-sites.md)
 (the demo) and
 [httpd, second batch: workers, timeouts, HTTP/1.1, sizes](decisions/2026-12-05-httpd-second-batch-workers-timeouts-http-1-1-sizes.md).
