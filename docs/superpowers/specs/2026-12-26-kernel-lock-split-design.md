@@ -379,14 +379,19 @@ once (`ring`), so it counts awake until it waits again. A hart woken by
 its timer or an interrupt stays on the list until it takes `SCHED`; the
 first paragraph's order (off the list before anything else) holds
 while `idle` takes `K` before `SCHED`, since `stuck`'s hart holds `K`
-then. C2, which drops `K` from `idle`, must keep that order. `HC_STATE`
+then. C2, which drops `K` from `idle`, keeps that order: `idle` takes
+`SCHED` and leaves the list before anything else, hart 0's events and
+device work after it (kernel/sched.s). `HC_STATE`
 would be wrong too: a hart plugged in is present before it is started,
 and one leaving is present, and running, until it stops.
 
 B6d takes `PROC` for `down::idle` as above, but does not test the run
 queue again once `SCHED` is back: under `K` nothing joins it in between,
-so the test could not be exercised. It lands in C2 with the idle-list
-rule, as a `stuck` answer that sends the hart back to `pick`.
+so the test could not be exercised. It landed in C2 with the idle-list
+rule, as a `stuck` answer that sends the hart back to `pick` (-1). It has
+no test of its own (REASONED): it only shortens a wait, since a hart that
+missed the queued one goes on the idle list in the same hold, and
+`wake_one` rings it as the queuer returns to a process.
 
 ### 5.5 Time counters (3.4.6)
 
@@ -542,11 +547,13 @@ which:
 - **Collect, then act.** `wake_sleepers` collects a due sleeper
   under `SCHED`, one at a time in its own hold (since B3; `pick` and
   `requeue` call it before their own holds, `requeue` with `P[p]`
-  given), gives it, and runs `down::step(true)` (`sched.tst`) only
-  after, under `PROC`; then takes each `P[q]` and tests again; an alarm
-  that sends SIGALRM does so with nothing held (before `K` goes it must test,
-  under `PROC`, that `q` is still the tenant it found, as `post_held` tests
-  only `ENDING`: found by B6d's review, for C2) (`post` takes `PROC`
+  given), gives it, and runs `down::due` (`down.tst`) only after, under
+  `PROC`, which steps the stage only if its time is still up then (C2:
+  two harts can find it up at once); then takes each `P[q]` and tests
+  again; an alarm that sends SIGALRM does so with nothing held, and tests,
+  under `PROC`, that `q`'s slot still has the epoch it found, as
+  `post_held` tests only `ENDING` (found by B6d's review, landed in C2,
+  `tests/test_signals.py`) (`post` takes `PROC`
   first; `post` has a second form, `post_held`, for callers already
   holding `PROC`: `bury`, `jobs::stopped` and `jobs::orphaned`, the
   shutdown's `down::start`, and `given_up` (a mask that lets fewer in,
@@ -846,6 +853,22 @@ so each speedup and each new concurrency is measured and tested alone:
   And `pick`'s `leaving`, read before its `SCHED` hold: `ask_to_leave` can
   land between that read and `idle`'s insert, find the hart not yet on the
   list and not ring it, so `leaving` is tested again inside the hold.
+
+  C2 landed (2026-12-31). `ktrap` skips `K` for a timer trap as for a free
+  call; `pick`, `requeue` and `idle` hold `SCHED` alone, and `resume` takes
+  `K` only for its kill and signal exits (`krelock(0)`: the thread's
+  `PCB_HART` may be another hart's yet). Hart 0 takes `K` around
+  `device_irqs` alone (C3's), a call that ends takes it for `release`,
+  and `kentry` and `ksecondary` give it before their first `pick`. Checked
+  builds assert `K` held (`device_irqs`, `release`, `fault`, `on_kill`,
+  `take_signal`) or not held (`pick`, `requeue`, `wake_one`). Four windows
+  `K` used to close got a fix each: `idle`'s second look at `leaving`
+  (above), the alarm's epoch test (section 6), `down::due`'s second look
+  at the stage's time (section 6), and `stuck`'s look at the queue (5.4).
+  The first three have a test each, held in its window by a hold in ticks
+  (`khold_ticks`: a step of `khold` costs a different number of ticks
+  with other harts busy), each RED with its fix undone; hart 0 does not
+  hold in `pick`, as it takes the events that ask a hart to go.
 - **C3.** futex, `send`, `recv`, `notify`, device interrupts.
 - **C4.** Everything else, and `K` itself deleted: `ktrap` and `resume`
   take no global lock, the other harts wait for init on a boot word

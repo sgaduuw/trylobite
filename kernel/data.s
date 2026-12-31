@@ -40,7 +40,7 @@ free_calls:                            # 1 for a call that runs without K, by
         .word 1                        # its number less SYS_IOCALL (syscall.s,
         .word 1                        # kfree_call; syscall.tst checks it):
         .word 1                        # design 7, C1. Each takes the locks of
-        .word 0                        # what it touches, and K after it. One
+        .word 0                        # what it touches, and K only to end. One
         .word 1                        # word a call, as every trap looks: a
         .word 1                        # walk of the calls cost one that keeps K
         .word 1                        # 57 steps in 361 (MEASURED 2026-12-30).
