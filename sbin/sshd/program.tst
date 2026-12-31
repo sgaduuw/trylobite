@@ -4,6 +4,7 @@
 
 use layout::NPROC;
 use layout::SIGINT;
+use trystd::env::Environ;
 use trystd::fd;
 use trystd::io;
 use trystd::io::STDERR;
@@ -43,17 +44,26 @@ pub struct Program {
 }
 
 // Start the shell of `user`, a line of `known`, or `SHELL -c` with the part
-// `command` of `m`: it, and the pipe to its standard input. Nothing reads
+// `command` of `m`, or with `forced` whatever was asked: it, and the pipe to its standard input. Nothing reads
 // its output yet.
 pub fn start(
     known: Table,
     user: Row,
     command: Option[Span],
     m: [Tryte],
+    forced: Option[String],
     terminal: bool,
 ) -> Result[(Program, Word), Word] {
     let mut args: Vec[Tryte] = Vec::new();
-    if let Some(command) = command {
+    let mut environ = Environ::new();
+    if let Some(forced) = forced {
+        args.append("-c\0");
+        args.append(forced[..]);
+        args.push(0);
+        if let Some(command) = command {
+            environ.set("SSH_ORIGINAL_COMMAND", command.of(m))?;
+        }
+    } else if let Some(command) = command {
         args.append("-c\0");
         args.append(command.of(m));
         args.push(0);
@@ -69,6 +79,7 @@ pub fn start(
         }
     };
     let started = lend(theirs, input, output, written, fn() session::start(
+        environ,
         known.field(user, users::NAME),
         session::or(known.field(user, users::HOME), "/")[..],
         session::or(known.field(user, users::SHELL), "/bin/sh")[..],

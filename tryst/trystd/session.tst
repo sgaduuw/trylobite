@@ -28,17 +28,23 @@ pub fn shell(me: [Tryte], known: Table, user: Row, args: [Tryte], home: bool) ->
         let _ = fs::change_dir("/");
     }
     let shell = or(known.field(user, users::SHELL), "/bin/sh");
-    match start(name, dir[..], shell[..], args).and_then(fn(pid) process::wait(pid, false)) {
+    match start(Environ::new(), name, dir[..], shell[..], args).and_then(fn(pid) process::wait(pid, false)) {
         Ok(End::Exited(code)) => code,
         Ok(_) => 1,
         Err(_) => cannot(me, "start", shell[..]),
     }
 }
 
-// Start `shell` with `args` (each ended by a 0) after its name and the
-// environment of user `name` at `home`: its process number.
-pub fn start(name: [Tryte], home: [Tryte], shell: [Tryte], args: [Tryte]) -> Result[Word, Word] {
-    let mut environ = Environ::new();
+// Start `shell` with `args` (each ended by a 0) after its name and, in
+// `environ`, what user `name` at `home` has there: its process number.
+pub fn start(
+    sink environ: Environ,
+    name: [Tryte],
+    home: [Tryte],
+    shell: [Tryte],
+    args: [Tryte],
+) -> Result[Word, Word] {
+    let mut environ = environ;
     environ.set("USER", name)?;
     environ.set("LOGNAME", name)?;
     environ.set("HOME", home)?;

@@ -1,0 +1,29 @@
+# 2026-12-31 · sshd holds to an authorized key's options
+
+sshd passed over what stands before the key in an `authorized_keys` line, so a
+key limited to one command got a shell, one past its `expiry-time` still
+signed in, and one marked `cert-authority` was a key like any other.
+
+**What an option means is OpenSSH's.** `command`, `from`, `expiry-time`, `pty`
+and `no-pty`, `restrict` and `cert-authority` are held to
+(`sbin/sshd/allowed.tst`). Those about what sshd does not do are known and
+change nothing: forwarding, `~/.ssh/rc`, keys on a token, `tunnel`,
+`principals`, and `environment`, which OpenSSH leaves off by default too.
+
+**A line that is not understood lets nobody in,** as with OpenSSH, and sshd says
+why. Whoever wrote the option meant to keep something out.
+
+**`from` takes addresses only.** OpenSSH matches host names only with `UseDNS`,
+which is off by default, and there is no reverse lookup here. A network with
+bits past its prefix is a mistake and the line is not used, or a `!` before it
+would keep nobody out without a word.
+
+**`expiry-time` is in UTC,** with a `Z` or without: there are no time zones.
+
+**The key is where the grammar has it.** A line's key was the first
+`ssh-ed25519` in it, wherever that was, so a key in the comment of another type's
+line was let in. It is now the first field, or the second after options, whose
+quotes may hold spaces. The same holds for `known_hosts`.
+
+**The client's address comes from the listening sshd,** which gives it to the
+connection's process as `-r`. Without one, a key with a `from` lets nobody in.

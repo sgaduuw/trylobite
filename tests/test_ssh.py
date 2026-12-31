@@ -279,6 +279,93 @@ def test_each_user_has_their_own_authorized_keys(shell):
     assert "/home/ada/.ssh/authorized_keys: not trusted" in out
 
 
+def with_options(*lines: str) -> tuple[str, dict[str, str]]:
+    """What to type to make root's authorized_keys of these lines, each
+    without its newline, with KEY for the key made, and the disk's files it
+    takes."""
+    files = {}
+    typed = "ssh-keygen -C test\ntouch e\n"
+    for i, line in enumerate(lines):
+        before, after = line.split("KEY")
+        assert not after
+        files[f"line{i}"] = before
+        typed += f"cp line{i} keys{i}\ncat /.ssh/id_ed25519.pub >> keys{i}\n"
+    return typed, files
+
+
+def test_a_keys_command_runs_in_place_of_what_is_asked(shell):
+    # The type's name in the quotes is not where the key is.
+    typed, files = with_options(
+        'command="echo asked: $SSH_ORIGINAL_COMMAND; echo \\"ssh-ed25519  x\\"" KEY'
+    )
+    out = session(
+        shell,
+        typed + "cp keys0 /.ssh/authorized_keys\nsleep 2000000\n"
+        "ssh 10.0.0.2 'echo in; whoami' < e\nssh -T 10.0.0.2 < e\n",
+        sshd(2),
+        **files,
+    )
+    assert "\nasked: echo in; whoami\nssh-ed25519  x\n$ " in out, out
+    assert "\nasked:\nssh-ed25519  x\n$ " in out, out
+    assert "\nin\n" not in out and "\nroot\n" not in out, out
+
+
+def test_a_key_is_used_only_from_where_its_options_say(shell):
+    # Over the loop link the client is at 10.0.0.2 too. A line that does not
+    # let it in leaves it to the next.
+    typed, files = with_options(
+        'from="10.0.0.0/8" KEY', 'from="192.168.0.0/16,!10.0.0.2" KEY'
+    )
+    out = session(
+        shell,
+        typed + "cp keys0 /.ssh/authorized_keys\nsleep 2000000\n"
+        "ssh 10.0.0.2 echo in one < e\n"
+        "cp keys1 /.ssh/authorized_keys\nssh 10.0.0.2 echo in two < e\n"
+        "cat keys0 >> /.ssh/authorized_keys\nssh 10.0.0.2 echo in both < e\n",
+        sshd(3),
+        **files,
+    )
+    assert re.findall(r"^in .*", out, re.M) == ["in one", "in both"], out
+    assert "/.ssh/authorized_keys: key not used: not from this address\n" in out
+
+
+def test_a_line_that_is_not_understood_or_over_lets_nobody_in(shell):
+    lines = {
+        'expiry-time="20200101" KEY': "expired",
+        "cert-authority KEY": "certificates are not supported",
+        "no-such-option KEY": "option no-such-option is not known",
+        "ssh-rsa AAAAB3NzaC1yc2E KEY": None,  # in the comment of another's
+    }
+    typed, files = with_options(*lines)
+    out = session(
+        shell,
+        typed
+        + "sleep 2000000\n"
+        + "".join(
+            f"cp keys{i} /.ssh/authorized_keys\nssh 10.0.0.2 echo in {i} < e\n"
+            for i in range(4)
+        ),
+        sshd(4),
+        **files,
+    )
+    assert not re.search(r"^in ", out, re.M), out
+    assert out.count("ssh: 10.0.0.2: permission denied\n") == 4, out
+    why = re.findall(r"^sshd: /.ssh/authorized_keys: key not used: (.*)", out, re.M)
+    assert why == [said for said in lines.values() if said], out
+
+
+def test_a_key_without_a_terminal_is_refused_one(shell):
+    typed, files = with_options("restrict KEY")
+    out = session(
+        shell,
+        typed + "cp keys0 /.ssh/authorized_keys\nsleep 2000000\n"
+        "ssh 10.0.0.2\necho far away\nexit 4\n",
+        sshd(1),
+        **files,
+    )
+    assert "PTY allocation request failed\n" in out, out
+
+
 def test_root_and_strangers_cannot_sign_in_with_a_password(shell):
     out = session(
         shell,

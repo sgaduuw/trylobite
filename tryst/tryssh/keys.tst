@@ -95,9 +95,10 @@ pub fn public_line(public: [Tryte; 32], comment: [Tryte]) -> String {
     format("ssh-ed25519 {} {}", blob[..], comment)
 }
 
-// A line with an ssh-ed25519 key: where in the text what is before the
-// key's type is (a known_hosts line's host names, an authorized_keys line's
-// options), and what is after the key. A key that is damaged is None.
+// A line with an ssh-ed25519 key: where in the text the one field before the
+// key's type is, if there is one (a known_hosts line's host names, an
+// authorized_keys line's options), and what is after the key. A key that is
+// damaged is None.
 #[derive(Copy, Clone)]
 pub struct Line { pub before: Span, pub public: Option[[Tryte; 32]], pub comment: Span }
 
@@ -113,15 +114,19 @@ pub fn next_line(text: [Tryte], inout at: Word) -> Option[Line] {
 }
 
 fn key_in(text: [Tryte], line: Span) -> Option[Line] {
-    let first = next_word(text, line.start, line.end)?;
+    let first = first_field(text, line)?;
     if text[first.start] == '#' {
         return None;
     }
     let mut kind = first;
-    let mut before = first.start; // where what is before the type ends
-    while !kind.of(text).same("ssh-ed25519") {
-        before = kind.end;
-        kind = next_word(text, kind.end, line.end)?;
+    let mut before = Span { start: first.start, end: first.start };
+    if !kind.of(text).same("ssh-ed25519") {
+        before = first;
+        kind = next_word(text, first.end, line.end)?;
+        // Any further on, the type's name is another key's comment's.
+        if !kind.of(text).same("ssh-ed25519") {
+            return None;
+        }
     }
     let none = Span { start: line.end, end: line.end };
     let key = next_word(text, kind.end, line.end).unwrap_or(none);
@@ -131,10 +136,27 @@ fn key_in(text: [Tryte], line: Span) -> Option[Line] {
         None => line.end,
     };
     Some(Line {
-        before: Span { start: first.start, end: before },
+        before: before,
         public: public,
         comment: Span { start: comment, end: line.end },
     })
+}
+
+// The first field of `line`: a word, but for what is in quotes, where spaces
+// are as any other and \" is no quote.
+fn first_field(text: [Tryte], line: Span) -> Option[Span] {
+    let start = next_word(text, line.start, line.end)?.start;
+    let mut in_quotes = false;
+    let mut at = start;
+    while at < line.end && (in_quotes || !is_space(text[at])) {
+        if text[at] == '\\' && at + 1 < line.end && text[at + 1] == '"' {
+            at += 1;
+        } else if text[at] == '"' {
+            in_quotes = !in_quotes;
+        }
+        at += 1;
+    }
+    Some(Span { start: start, end: at })
 }
 
 // The next word from `at` on before `end`, of a line that may have tabs.
