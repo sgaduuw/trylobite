@@ -903,6 +903,19 @@ so each speedup and each new concurrency is measured and tested alone:
   under `DEV` before any page goes, so an interrupt during its driver's
   end cannot deadlock or reach a freed record (TRACED; no test, as no
   cheap counter shows the end waited in the window).
+
+  MEASURED 2026-12-31, httpbench on coruscant (16 cores; main aac9e402
+  run before and after, detrytus 2828e87, 7 rounds, seed 340,
+  `--threads --device-latency none`): small went from 270 to 273 req/s
+  at 1 hart, 992 to 1013 at 3 and 1022 to 1034 at 6 (the control held at
+  271 to 272); big4 stayed at 12.4, 21.3 and 20.0 at 1, 3 and 6 harts.
+  A hold probe (a scratch patch to `ltake` and `lgive`, two runs a row)
+  timed `SCHED` and `DEV`, C2's missing figure: C3 changed neither. On
+  small, `SCHED` is held 7% of the time at 3 harts and 18% at 6, a hold
+  1 to 1.4 ticks on average, and `DEV` 6% and 7% at 7 ticks a hold; on
+  big4, `SCHED` 6% and 9%, `DEV` under 2%. `SCHED` at 6 harts is the lock
+  6 harts now queue on most, against barely more throughput than 3. `make benchmark`
+  counts the same steps within 0.1% at 1 and 3 harts.
 - **C4.** Everything else, and `K` itself deleted: `ktrap` and `resume`
   take no global lock, the other harts wait for init on a boot word
   instead of on `K` (`kentry`, `ksecondary`).
