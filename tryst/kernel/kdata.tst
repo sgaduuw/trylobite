@@ -88,6 +88,21 @@ pub fn down_hold() -> Word {
     unsafe { builtin::addr(globals::down_hold) as Word }
 }
 
+pub fn futex_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::futex_hold) as Word }
+}
+
+pub fn recv_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::recv_hold) as Word }
+}
+
+pub fn killed_sleeps() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::killed_sleeps) as Word }
+}
+
 pub fn stale_alarms() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::stale_alarms) as Word }

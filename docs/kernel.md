@@ -446,12 +446,13 @@ the ticks since the last to the word of the state it leaves. Each word
 goes past the largest word, +H27, after some 44 days at a microsecond a
 tick, as `PI_CPU` does. `PI_LOCK` is the part of `PI_SYS` the slot
 waited for the kernel's locks. A slot waits for the kernel lock as it
-enters the kernel from user mode, but for a timer trap and a call that
-runs without it (`call`, `receive`, `reply`, `read`, `write`, `iocall`
-and the copies, `free_calls` in kernel/data.s), and `ktrap` adds the
-wait once it holds the lock, in its hart's window (`lfold`,
-kernel/lock.s); a call that runs without it waits for it only if it
-ends the slot (`release`), and adds the wait the same way; a wait for
+enters the kernel from user mode, but for a timer trap, a device
+interrupt and a call that runs without it (`send`, `recv`, `notify`,
+`futex`, `call`, `receive`, `reply`, `read`, `write`, `iocall` and the
+copies, `free_calls` in kernel/data.s), and `ktrap` adds the wait once
+it holds the lock, in its hart's window (`lfold`, kernel/lock.s); a
+trap that runs without it waits for it only if the slot was killed
+(`on_kill`), and adds the wait the same way; a wait for
 any other lock is added as its hart resumes a slot, so a wait under
 way counts as kernel time until it ends and neither word ever shows less
 than it did; kernel work is `PI_SYS` less `PI_LOCK`, which one reading
@@ -827,8 +828,9 @@ process's threads sleeping there. `FUTEX_WAIT_WORD` is `FUTEX_WAIT` for
 a whole word, an aligned one (its address a multiple of 3, `E_FAULT`
 otherwise), as Tryst's `AtomicWord` keeps its value: a lock there needs
 no `u32` view of its word. A wake finds a thread by the address it waits
-at, so `FUTEX_WAKE` serves both. The kernel lock makes the test and the
-sleep one step, so a wake after the holder's store is never missed.
+at, so `FUTEX_WAKE` serves both. The process's futex lock makes the
+test and the sleep one step, and the wake takes it too, so a wake after
+the holder's store is never missed.
 Threads asleep on futexes or in `join` with nothing left to wake them
 are a deadlock. trystd's `thread` and `sync` (`spawn`, `JoinHandle`,
 `Mutex`, `Condvar`, `Arc`) are built on these, and `bin/rthreads` counts
@@ -2763,7 +2765,7 @@ data after the kernel's own data. It is a build product, not kept in
 the repository; the tests build it before they start.
 
 Its two functions named `rk_*` are the roots `ll` keeps with what they reach. The
-Tryst calls them, under the kernel lock: `rk_random_event(source)` notes an
+Tryst calls them, under the devices' lock (`DEV`): `rk_random_event(source)` notes an
 interrupt, and `rk_random_u32()` gives 32 random bits. A Rust `i64` is two
 registers and a Tryst word one, and the Rust holds an `i32` or `u32` as its unsigned
 value, so only a number from 0 to 2^31 - 1 goes in, and one from 0 to 2^32 - 1

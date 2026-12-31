@@ -23,6 +23,7 @@
 use console::putn;
 use console::puts;
 use ipc;
+use kdata;
 use layout::E_AGAIN;
 use layout::E_BUSY;
 use layout::E_FAULT;
@@ -215,6 +216,7 @@ pub fn futex(p: Proc) -> bool {
             lock_f(f);
             let r = is(p, op, at, value, false);
             if r == 0 {
+                lock::hold_ticks(kdata::futex_hold()); // the window, in tests
                 signal::sleep_alone(p, ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
             }
             unlock_f(f);

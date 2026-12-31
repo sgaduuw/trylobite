@@ -882,6 +882,26 @@ so each speedup and each new concurrency is measured and tested alone:
   fewer at 3. `SCHED` busy was not measured: the hold probe predates
   phase B's locks, so section 9's C2 row is tested by throughput alone.
 - **C3.** futex, `send`, `recv`, `notify`, device interrupts.
+
+  C3 landed (2026-12-31). `free_calls` is one word a call by number, 0
+  to `SYS_FUTEX`, as the free calls are no longer one range; `runs_free`
+  names them apart, as `run`'s assert needs. `ktrap` skips `K` for an
+  external interrupt, and hart 0's `idle` no longer takes it around
+  `device_irqs`, which checked builds assert runs without it. An audit
+  of the four calls found nothing only `K` kept safe (TRACED): a futex
+  wait's grow already met a sibling's (`stack_to`), its test and sleep
+  and the wake share `F`, `send`, `recv` and `notify` test and sleep
+  under the receiver's `P` and test `reachable` under it, and a pid
+  names a slot, so a send racing the slot's reuse is a send to the
+  reused pid. A thread killed between a sleep's test and the sleep is
+  readied by `interrupt_sleeper` under its own lock: a test each for
+  futex and `recv` holds it there (`futex_hold`, `recv_hold`) and counts
+  that the kill came that way (`killed_sleeps`). The devices: `release`
+  takes `PROC` then `DEV` with no `P`, and `interrupts` takes `DEV`, the
+  driver's `P` and `SCHED`, never `PROC`, and `ended` clears the driver
+  under `DEV` before any page goes, so an interrupt during its driver's
+  end cannot deadlock or reach a freed record (TRACED; no test, as no
+  cheap counter shows the end waited in the window).
 - **C4.** Everything else, and `K` itself deleted: `ktrap` and `resume`
   take no global lock, the other harts wait for init on a boot word
   instead of on `K` (`kentry`, `ksecondary`).

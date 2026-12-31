@@ -316,6 +316,69 @@ def test_futex_wait_word_refuses_an_unaligned_word_or_one_not_there():
     assert result.code_of(0) == E_FAULT + 10 * E_FAULT
 
 
+# How many turns each thread of futex ping-pong takes.
+TURNS = 200
+
+
+def turns(me: int, other: int) -> str:
+    """TURNS times: wait on the shared word while it is the other's turn,
+    then give the turn over and wake the other. Before each, 0 to 40
+    rounds, one more each time, as test_ipc's PING: harts step in lockstep,
+    and a fixed gap would land each wake at the same point of the other's
+    way to sleep."""
+    return f"""
+        li    s3, {TURNS}
+        li    s5, 0
+1:      mv    t0, s5
+2:      addi  t0, t0, -1
+        bgez  t0, 2b
+        addi  s5, s5, 1
+        li    t0, 40
+        blt   s5, t0, 3f
+        li    s5, 0
+3:      li    t0, {SHARED}
+        lw    t1, 0(t0)
+        li    t2, {me}
+        beq   t1, t2, 4f
+        li    a0, SYS_FUTEX
+        li    a1, {SHARED}
+        li    a2, FUTEX_WAIT_WORD
+        li    a3, {other}
+        sys
+        j     3b
+4:      li    t1, {other}
+        sw    t1, 0(t0)
+        li    a0, SYS_FUTEX
+        li    a1, {SHARED}
+        li    a2, FUTEX_WAKE
+        li    a3, 1
+        sys
+        addi  s3, s3, -1
+        bnez  s3, 1b"""
+
+
+@pytest.mark.parametrize("harts", [1, 3, 6], indirect=True)
+def test_futex_ping_pong_runs_to_its_count_with_no_wake_up_lost():
+    # A futex wait tests and sleeps under its process's F, as the wake
+    # wakes under it (design 5.1), with no K (C3): two threads hand a turn
+    # back and forth TURNS times each, so at 3 and 6 harts a wake lands
+    # while the other goes to sleep on another hart, and a lost one leaves
+    # both asleep (a deadlock). The worker ends with 7, which join gives.
+    init = f"""
+        li    t0, {SHARED}
+        sw    zero, 0(t0)
+        {thread("worker")}
+        mv    s1, a0
+        {turns(0, 1)}
+        {join("s1")}
+        {exit_with("a1")}
+worker: {turns(1, 0)}
+        {texit(7)}
+"""
+    result = run(init, max_steps=60_000_000)
+    assert result.code_of(0) == 7, result.console[-300:]
+
+
 def test_threads_asleep_on_a_futex_with_nobody_left_is_a_deadlock():
     init = f"""
         li    t0, {SHARED}

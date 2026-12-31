@@ -49,6 +49,7 @@
 // otherwise the fault it always was.
 
 use jobs;
+use kdata;
 use layout::E_FAULT;
 use layout::E_INTR;
 use layout::E_INVAL;
@@ -104,6 +105,7 @@ use layout::ST_REPLY;
 use layout::ST_RUNNING;
 use layout::ST_STOPPED;
 use layout::WAIT_KILLED;
+use lock;
 use mem::record;
 use proc::Proc;
 use proc::lock_proc;
@@ -464,6 +466,7 @@ pub fn interrupt_sleeper(t: Proc) {
     // nothing queues it again.
     debug_assert(t.state() != ST_RUNNING);
     if t.get(PCB_KILLED) != 0 {
+        lock::count(kdata::killed_sleeps()); // for tests: it came this way
         if t.get(PCB_PINNED) == 0 {
             t.ready();
         }
