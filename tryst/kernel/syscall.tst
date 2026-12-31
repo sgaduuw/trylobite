@@ -122,19 +122,22 @@ const YIELD: Word = 3; // it can run again, after those ready
 const MICROS: Word = 1000000;
 
 // The calls whose handlers here take the locks of what they touch and run
-// without K (design 7, C1 and C3). Written here, by the handlers, and not read
-// from free_calls (kernel/data.s), the table ktrap goes by: run's assert holds
-// each to the other, which a check reading the table could not. A range and
-// few compares, as the assert runs on every call of a checked kernel, and eight
+// without K (design 7, C1, C3 and C4a). Written here, by the handlers, and not
+// read from free_calls (kernel/data.s), the table ktrap goes by: run's assert
+// holds each to the other, which a check reading the table could not. A match
+// on numbers close together is one jump through a table (tryst.md, section
+// 5), as the assert runs on every call of a checked kernel, and eight
 // compares there were enough to move test_syscalls's clock test (MEASURED
 // 2026-12-30).
 fn runs_free(n: Word) -> bool {
-    if n < SYS_IOCALL {
-        n == SYS_SEND || n == SYS_RECV
-    } else if n <= SYS_COPYOUT {
-        n != SYS_FDFLAGS
-    } else {
-        n == SYS_NOTIFY || n == SYS_FUTEX
+    match n {
+        SYS_PUTC | SYS_SEND | SYS_RECV | SYS_YIELD | SYS_GETPID | SYS_HART => true,
+        SYS_IOCALL | SYS_READ | SYS_WRITE | SYS_CALL | SYS_RECEIVE | SYS_REPLY => true,
+        SYS_COPYIN | SYS_COPYOUT | SYS_ARM | SYS_LOG | SYS_INFO | SYS_PROC => true,
+        SYS_SLEEP | SYS_NOTIFY | SYS_ALARM | SYS_CLOCK | SYS_FUTEX | SYS_GETTID => true,
+        SYS_HARTINFO | SYS_MONOTONIC | SYS_GETPGRP | SYS_GETCRED | SYS_RANDOM => true,
+        SYS_ORPHANED => true,
+        _ => false,
     }
 }
 

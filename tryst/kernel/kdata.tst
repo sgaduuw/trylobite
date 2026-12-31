@@ -103,6 +103,16 @@ pub fn killed_sleeps() -> Word {
     unsafe { builtin::addr(globals::killed_sleeps) as Word }
 }
 
+pub fn proc_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::proc_hold) as Word }
+}
+
+pub fn proc_gone() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::proc_gone) as Word }
+}
+
 pub fn stale_alarms() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::stale_alarms) as Word }

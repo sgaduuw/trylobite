@@ -87,8 +87,15 @@ pub fn info(p: Proc) -> Word {
     // q's state, its PCB_T words and its name are its lock's (Proc::enter
     // writes the first two together, and a call without K enters a state
     // under it alone, design 7, C1): taken for them, so the times it shows
-    // never go back.
+    // never go back. Without K (C4a) the slot may have ended and been reaped
+    // since the look above, so it is looked at again under its lock.
+    lock::hold_ticks(kdata::proc_hold()); // the window, in tests
     q.lock();
+    if q.state() == ST_EXITED {
+        lock::count(kdata::proc_gone()); // for tests: it came this way
+        q.unlock();
+        return E_NOPROC;
+    }
     let mut state = q.state();
     if state != ST_ZOMBIE && state != ST_DYING && q.space().halted() {
         state = ST_STOPPED; // whatever its threads are doing, it is stopped

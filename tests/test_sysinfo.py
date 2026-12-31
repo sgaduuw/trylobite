@@ -7,7 +7,18 @@ import tomllib
 
 import pytest
 
-from tests.kernel import RAM_PAGES, ROOT, exit_with, run, start, wait_for
+from tests.kernel import (
+    EXIT,
+    RAM_PAGES,
+    ROOT,
+    build,
+    exit_with,
+    kernel_with,
+    run,
+    run_image,
+    start,
+    wait_for,
+)
 from tests.test_brk import HEAP_START, brk
 from tests.test_files import L, report, said
 from tests.test_job_control import state
@@ -681,6 +692,50 @@ def test_proc_refuses_free_slots_and_bad_buffers():
         data=WORDS,
     )
     assert said(run(program)) == [L["E_NOPROC"]] * 3 + [L["E_FAULT"]] * 2
+
+
+# proc runs without K (C4a), so the slot it was asked about can end and be
+# reaped between its first look and its lock: it looks again under the lock.
+# Init calls proc on its child and is held there (proc_hold) while its
+# thread reaps the child, which ends at 400,000 ticks. Without the second
+# look it would describe a free slot.
+@pytest.mark.parametrize("harts", [2, 3])
+def test_proc_on_a_slot_reaped_in_its_window_says_no_such_process(harts):
+    kernel = kernel_with("data.s", "proc_hold: .word 0", "proc_hold: .word 1500000")
+    init = f"""
+        .gp   USER_GP
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        sw    s1, child
+        {thread("reaper")}
+        li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, pinfo
+        sys
+        mv    a1, a0
+        {EXIT}
+reaper: lw    a1, child
+        li    a0, SYS_WAIT
+        sys
+1:      j     1b
+        .align 1
+child:  .word 0
+{WORDS}"""
+    child = f"""
+1:      csrr  t0, time
+        li    t1, 400000
+        blt   t0, t1, 1b
+        li    a1, 3
+        {EXIT}
+"""
+    image = build(init, child, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=40_000_000)
+    assert result.exit_code == 0, result.console[-300:]
+    assert result.code_of(0) == L["E_NOPROC"], result.console[-300:]
+    (came,) = result.words([image.labels["proc_gone"] + image.symbols["KOFF"]])
+    assert came == 1, came  # precondition: the reap landed in the window
 
 
 def test_proc_counts_the_ticks_each_process_runs():
