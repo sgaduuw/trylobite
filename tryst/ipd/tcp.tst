@@ -50,7 +50,8 @@
 // timed, never one sent again (Karn's rule). Sequence numbers are
 // modulo 2^32. There is no TIME-WAIT: a connection is forgotten once
 // both FINs are acknowledged and its descriptor has closed. One whose
-// other end keeps that from happening is reset (`tcb::outstayed`).
+// descriptor has closed and whose other end keeps that from happening is
+// reset (`tcb::outstayed`).
 //
 // Calls wait as held calls, one per calling thread (held.tst, by the
 // thread's number): a read, a write or an accept; a listener and its
@@ -431,6 +432,7 @@ pub fn closed(inout srv: Server, h: Word) {
     srv.tcp.tcbs[h].shut = true;
     srv.tcp.tcbs[h].wdone = true;
     srv.tcp.tcbs[h].rlen = 0;
+    held::closed(inout srv, h);
 }
 
 // NOTE_ENDED: process or thread `pid` has ended: forget its listening
@@ -1036,10 +1038,17 @@ pub fn ack(inout srv: Server, k: Word) {
     send(inout srv, h, F_ACK, seq, no_data());
 }
 
-// Reset connection `k`.
+// Reset connection `k`: once open, from no further on than its window
+// reaches, as the other end drops a reset outside it (RFC 9293, 3.10.7.4),
+// and a probe of a closed one is.
 fn rst(inout srv: Server, k: Word) {
     let h = srv.tcp.tcbs[k].head(false);
-    let seq = srv.tcp.tcbs[k].nxt;
+    let una = srv.tcp.tcbs[k].una;
+    let mut out = srv.tcp.tcbs[k].nxt.wrapping_sub(una).word();
+    if srv.tcp.tcbs[k].state == State::Est {
+        out = builtin::min(out, srv.tcp.tcbs[k].wnd);
+    }
+    let seq = una.wrapping_add(field(out));
     send(inout srv, h, F_RST + F_ACK, seq, no_data());
 }
 

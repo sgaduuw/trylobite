@@ -1781,6 +1781,10 @@ def test_a_closed_connection_is_given_up_on_whatever_its_peer_answers(window):
     # ipd resets the connection once CLOSING (tryst/ipd/tcb.tst) has
     # passed. With --clock real time is a microsecond a tick, and the
     # program spins, so that the five minutes take seconds of the host's.
+    # A peer the host holds up for 60 ms is then one that answers nothing
+    # for ipd's TRIES, and is reset for that, early: such a run is made
+    # again. Some 62 probes, or 400 octets, go in the five minutes.
+    enough = 100 if window else 50
     grow, start, _ = heap_end(50_000)
     image = build(
         f"""
@@ -1799,30 +1803,111 @@ def test_a_closed_connection_is_given_up_on_whatever_its_peer_answers(window):
         ip=True,
     )
     answered = 0
-    reset = False
+    reset = None  # how far past what the peer expects the reset is
 
     def talk(wire):
         nonlocal answered, reset
+        answered, reset = 0, None
         peer = tcp_peer.Peer(wire, 9000, ws=None, window=window)
         peer.open()
-        end = time.monotonic() + 60
-        while not reset and time.monotonic() < end:
+        end = time.monotonic() + 30
+        while reset is None and time.monotonic() < end:
             seg = peer.next(1.0)
             if seg is None:
                 continue
-            reset = bool(seg.flags & tcp_peer.F_RST)
-            if seg.data and not reset:
+            if seg.flags & tcp_peer.F_RST:
+                reset = seg.seq - peer.rcv
+            elif seg.data:
                 if window and seg.seq == peer.rcv:
                     peer.rcv += 1
                 time.sleep(0.002)  # 50,000 octets one by one take longer than CLOSING
                 peer.send(tcp_peer.F_ACK, peer.nxt)
                 answered += 1
 
-    tcp_peer.run_with_peer(
+    for _ in range(5):
+        tcp_peer.run_with_peer(
+            image, build_ram_pages(image, False), talk, options=("--clock", "0")
+        )
+        assert reset is not None
+        if answered >= enough:
+            break
+    assert answered >= enough
+    # In its window, or it drops the reset (RFC 9293, 3.10.7.4).
+    assert 0 <= reset <= window
+
+
+def test_a_write_held_as_its_connection_closes_does_not_reach_the_next(monkeypatch):
+    # One thread waits in a write, the peer's window being closed, as
+    # another closes the connection. The write is answered then, with how
+    # much went in (what a connection holds): held on, it would put its
+    # octets in the next connection to get the entry, to which the
+    # program writes nothing.
+    grow, start, _ = heap_end(150_000)
+    image = build(
+        f"""
+        .gp   USER_GP
+        {grow}
+        {ip_call("IP_LISTEN", 9000, 0)}
+        {ip_call("IP_ACCEPT")}
+        mv    s1, a0
+        li    a0, SYS_THREAD
+        la    a1, writer
+        li    a2, V_USER - 3000
+        mv    a3, s1
+        li    a4, 0
+        sys
+        mv    s2, a0
+        li    t0, 3000000              # until it waits
+1:      addi  t0, t0, -1
+        bnez  t0, 1b
+        {close("s1")}
+        li    t0, 200000000            # past CLOSING
+2:      addi  t0, t0, -1
+        bnez  t0, 2b
+        {ip_call("IP_ACCEPT")}
+        li    t0, 50000000             # time for what would come
+3:      addi  t0, t0, -1
+        bnez  t0, 3b
+        li    a0, SYS_JOIN
+        mv    a1, s2
+        li    a2, JOIN_WAIT
+        sys
+        mv    s3, a1
+        {exit_with("s3")}
+writer: .gp   USER_GP
+        mv    s1, a0
+        {io("SYS_WRITE", "s1", start, 150_000)}
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
+""",
+        ip=True,
+    )
+    got = None
+
+    def talk(wire):
+        nonlocal got
+        first = tcp_peer.Peer(wire, 9000, ws=None, window=0)
+        first.open()
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            seg = first.next(1.0)
+            if seg is not None and seg.flags & tcp_peer.F_RST:
+                break
+            if seg is not None and seg.data:
+                first.send(tcp_peer.F_ACK, first.nxt)
+        else:
+            raise AssertionError("the first connection was not reset")
+        monkeypatch.setattr(tcp_peer, "PORT", 1001)
+        second = tcp_peer.Peer(wire, 9000, ws=None, window=9000)
+        second.open()
+        got = second.take()
+
+    result = tcp_peer.run_with_peer(
         image, build_ram_pages(image, False), talk, options=("--clock", "0")
     )
-    assert answered > 6  # more than TRIES
-    assert reset
+    assert got == b""
+    assert result.code_of(0) == TBUF, result.console
 
 
 def ipd_pages() -> str:
