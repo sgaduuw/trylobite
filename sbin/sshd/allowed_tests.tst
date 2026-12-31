@@ -108,6 +108,13 @@ fn an_empty_entry_in_from_uses_the_key_for_nobody() {
 }
 
 #[test]
+fn a_space_in_from_uses_the_key_for_nobody() {
+    assert(!lets_in("from=\"*, !10.1.2.3\""));
+    assert(!lets_in("from=\"10.1.2.3, 192.168.0.1\""));
+    assert(!lets_in("from=\"10.1.2.3,192.168.0.1\t\""));
+}
+
+#[test]
 fn a_network_is_the_bits_of_its_prefix() {
     let peer = Address::parse("203.0.113.9");
     assert(Allowed::by("from=\"203.0.113.8/31\"", peer, NOW).is_ok());
