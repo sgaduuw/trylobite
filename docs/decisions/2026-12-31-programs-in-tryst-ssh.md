@@ -36,15 +36,28 @@ goes as UTF-8, whole.
 **A channel's window** stops at 2^32 - 1, RFC 4254's most, however much more
 the other side says it gives.
 
+**Fixed, and wrong in the Rust too:** a host added to a `known_hosts` whose
+last line had no newline spoiled that line, so that the key it pinned was
+forgotten and a changed one taken. A `known_hosts` that cannot be read lets no
+host in. A key's text with a character past an octet in it is no Base64. A
+program asked for before a channel is open is refused.
+
+`ssh-keygen -l` prints the fingerprint of a key that is no point of the curve,
+which the Rust refused; no signature is one of such a key's.
+
+**Left as in the Rust:** a client that says nothing holds its connection, so
+four of them keep others out; the options of an `authorized_keys` line are
+not looked at.
+
 **Measured** (steps of the whole machine, one hart, with the start and
 `ssh-keygen`; pages of RAM as `ps` shows them during one session with the
 host's OpenSSH):
 
 | | Rust | Tryst |
 | --- | ---: | ---: |
-| `ssh`, trytes | 141,840 | 134,766 |
+| `ssh`, trytes | 141,840 | 134,991 |
 | `sshd`, trytes | 155,248 | 151,791 |
-| `ssh-keygen`, trytes | 70,370 | 57,444 |
+| `ssh-keygen`, trytes | 70,370 | 57,438 |
 | A key made | 9,927,117 | 9,952,006 |
 | One command | 121,038,619 | 135,759,022 |
 | Two commands | 221,836,107 | 250,444,195 |

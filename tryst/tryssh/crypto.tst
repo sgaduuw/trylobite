@@ -3,6 +3,8 @@
 // this: what it needs in memory, each function here gives it. Everything
 // given is octets.
 
+use trystd::net;
+
 extern fn tst_sha256(data: [Tryte], inout out: [Tryte; 32]);
 extern fn tst_x25519(scalar: [Tryte; 32], point: [Tryte; 32], inout out: [Tryte; 32]);
 extern fn tst_ed25519_public(seed: [Tryte; 32], inout out: [Tryte; 32]);
@@ -89,7 +91,11 @@ pub fn base64(data: [Tryte]) -> Vec[Tryte] {
 }
 
 // What the padded Base64 `text` stands for: nothing if it is no such text.
+// A tryte that is no octet is asked for here, as the Rust may not see one.
 pub fn unbase64(text: [Tryte]) -> Vec[Tryte] {
+    if !net::are_octets(text) {
+        return Vec::new();
+    }
     let mut out = zeros(text.len() / 4 * 3);
     // SAFETY: as above.
     let n = unsafe { tst_unbase64(text, inout out[..]) };

@@ -90,7 +90,7 @@ fn serve(link: Link, inout rx: Receiver, known: Table, user: Row) -> Result[(), 
                 let mut started: Option[Program] = None;
                 let ok = if asked.same("window-change") {
                     true // a terminal's new size: nothing here follows it yet
-                } else if program.is_some() {
+                } else if !open || program.is_some() {
                     false
                 } else if asked.same("pty-req") {
                     terminal = true;

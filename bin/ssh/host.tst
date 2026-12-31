@@ -1,8 +1,10 @@
 // Whether the server is the one it was before: its key against
 // ~/.ssh/known_hosts, where it is added the first time.
 
+use layout::E_NOENT;
 use options::Options;
 use options::PORT;
+use trystd::error;
 use trystd::fs;
 use trystd::io;
 use tryssh::fault::Fault;
@@ -19,7 +21,15 @@ fn name_of(o: Options) -> String {
 pub fn check(o: Options, key: [Tryte; 32]) -> Result[(), Fault] {
     let path = files::user_file("known_hosts");
     let name = name_of(o);
-    let text = fs::read(path[..]).unwrap_or_else(fn(_) Vec::new());
+    let text: Vec[Tryte] = match fs::read(path[..]) {
+        Ok(text) => text,
+        Err(E_NOENT) => Vec::new(),
+        Err(e) => {
+            // It may hold another key for this host.
+            error::complain("ssh", path[..], e);
+            return Err(Fault::because("cannot tell whether the host key changed"));
+        }
+    };
     let mut known = false;
     let mut at = 0;
     while let Some(line) = keys::next_line(text[..], inout at) {
@@ -36,7 +46,12 @@ pub fn check(o: Options, key: [Tryte; 32]) -> Result[(), Fault] {
         io::eprint(format("ssh: someone may be pretending to be it; the old key is in {}", path)[..]);
         return Err(Fault::because("host key changed"));
     }
-    let line = format("{} {}\n", name, keys::public_line(key, ""));
+    // A last line without its newline is ended first, or the two would be one,
+    // and its host's key forgotten.
+    let mut line = format("{} {}\n", name, keys::public_line(key, ""));
+    if text.last().is_some_and(fn(t) t != '\n') {
+        line = format("\n{}", line);
+    }
     if remember(path[..], line[..]).is_ok() {
         io::eprint(format("Warning: Permanently added '{}' (ED25519) to the list of known hosts.", name)[..]);
     } else {

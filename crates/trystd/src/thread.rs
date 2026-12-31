@@ -220,41 +220,6 @@ where
     }
 }
 
-/// Run `f` on a stack of `trytes` from the heap, in this thread, and
-/// give back what it gives: for work that recurses deeper than a
-/// thread's own stack allows (the first thread has half a page) without
-/// the process slot a new thread takes. If there is no memory for the
-/// stack, `f` runs on this one.
-pub fn with_stack<F: FnOnce() -> R, R>(trytes: usize, f: F) -> R {
-    unsafe extern "C" {
-        fn on_stack(top: usize, f: extern "C" fn(usize), data: usize);
-    }
-    extern "C" fn trampoline<F: FnOnce() -> R, R>(data: usize) {
-        // SAFETY: `data` is `call` below, which outlives on_stack's call
-        // and which nothing else touches meanwhile.
-        let (f, out) = unsafe { &mut *(data as *mut (Option<F>, Option<R>)) };
-        if let Some(f) = f.take() {
-            *out = Some(f());
-        }
-    }
-    let mut stack: Vec<u8> = Vec::new();
-    if stack.try_reserve_exact(trytes).is_err() {
-        return f();
-    }
-    let base = stack.as_mut_ptr() as usize;
-    let top = (base + trytes - 1) / 3 * 3;
-    let mut call: (Option<F>, Option<R>) = (Some(f), None);
-    // SAFETY: `top` is a word inside the block reserved above, which
-    // lives until after the call; on_stack moves sp there, calls
-    // trampoline(data), and puts sp and ra back.
-    unsafe { on_stack(top, trampoline::<F, R>, &mut call as *mut _ as usize) };
-    drop(stack);
-    match call.1 {
-        Some(r) => r,
-        None => unreachable!(),
-    }
-}
-
 /// Let another thread or process run.
 pub fn yield_now() {
     sys::call(word::SYS_YIELD, &[]);

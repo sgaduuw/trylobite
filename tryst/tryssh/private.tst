@@ -17,12 +17,8 @@ pub fn read(text: [Tryte]) -> Result[(Key, Vec[Tryte]), Fault] {
     let begin = "-----BEGIN OPENSSH PRIVATE KEY-----";
     let start = find(text, begin).ok_or(bad())? + begin.len();
     let n = find(text[start..], "-----END OPENSSH PRIVATE KEY-----").ok_or(bad())?;
-    // One tryte of a file that is no octet makes it no Base64.
     let mut body = Vec::of(text[start..start + n]);
     body.retain(fn(t) t != ' ' && t != '\n' && t as Word != 13 && t != '\t');
-    if body[..].any(fn(t) t < 0 || t > 127) {
-        return Err(Fault::malformed());
-    }
     let mut data = crypto::unbase64(body[..]);
     crypto::wipe(inout body[..]);
     let got = parse(data[..]);

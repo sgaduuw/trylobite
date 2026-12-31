@@ -255,3 +255,51 @@ def test_root_and_strangers_cannot_sign_in_with_a_password(shell):
     assert out.count("Permission denied, please try again.\n") == 6
     assert out.count("ssh: 10.0.0.2: permission denied\nsh: exit 255\n") == 2
     assert "$ echo done\ndone\n" in out
+
+
+# A key that is no one's here.
+OTHER_KEY = "AAAAC3NzaC1lZDI1NTE5AAAAIBK0PlHQ1nKSNPNo2MZ8xwMbwXGCxnPAKrAcVV0kq3aB"
+
+
+def test_a_new_host_does_not_damage_the_last_line_of_known_hosts(shell):
+    # The last line has no newline, as an editor may leave it. It pins port
+    # 2222 to a key that is not sshd's, so that is to be refused, before and
+    # after another host is added.
+    out = session(
+        shell,
+        "ssh-keygen -C test\ncp /.ssh/id_ed25519.pub /.ssh/authorized_keys\n"
+        "cp known /.ssh/known_hosts\ntouch e\nsshd -p 2222 -n 2 &\n"
+        "sleep 2000000\n"
+        "ssh -p 2222 10.0.0.2 echo one < e\n"
+        "ssh 10.0.0.2 echo two < e\n"
+        "ssh -p 2222 10.0.0.2 echo three < e\n",
+        sshd(1),
+        known=f"[10.0.0.2]:2222 ssh-ed25519 {OTHER_KEY}",
+    )
+    assert "\ntwo\n" in out, out
+    assert out.count("the key of [10.0.0.2]:2222 has changed") == 2, out
+
+
+def test_known_hosts_that_cannot_be_read_trusts_no_host(shell):
+    out = session(
+        shell,
+        "ssh-keygen -C test\ncp /.ssh/id_ed25519.pub /.ssh/authorized_keys\n"
+        "mkdir /.ssh/known_hosts\ntouch e\nsleep 2000000\n"
+        "ssh 10.0.0.2 echo in < e\n",
+        sshd(1),
+    )
+    assert "ssh: /.ssh/known_hosts: " in out, out
+    assert "\nin\n" not in out, out
+
+
+def test_a_key_that_is_not_base64_is_no_key(shell):
+    # U+022B is a tryte past an octet, which base64ct's u8 arithmetic takes
+    # for an A when it is handed one.
+    out = session(
+        shell,
+        "ssh-keygen -l -f good\nssh-keygen -l -f bad\n",
+        good=f"ssh-ed25519 {OTHER_KEY} good\n",
+        bad=f"ssh-ed25519 {OTHER_KEY[:-10]}\u022b{OTHER_KEY[-9:]} bad\n",
+    )
+    assert out.count("SHA256:") == 1, out
+    assert "ssh-keygen: bad: not an ssh-ed25519 key" in out
