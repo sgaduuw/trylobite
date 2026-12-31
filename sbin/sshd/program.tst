@@ -27,6 +27,8 @@ use tryssh::msg::CHANNEL_CLOSE;
 use tryssh::msg::CHANNEL_EOF;
 use tryssh::wire::Message;
 
+// What main.tst's `thread` is started with to run `carry_output`.
+const CARRY_OUTPUT: Word = 0;
 // Words of the output thread's stack.
 const STACK: Word = 2187;
 static mut CARRYING: [Word; STACK] = [0; STACK];
@@ -149,11 +151,11 @@ impl Program {
 // Start the thread that runs `carry_output` for `program`, the only one
 // there is: its number.
 pub fn start_carrying(program: Program) -> Result[Word, Word] {
-    // SAFETY: there is one thread to reach PROGRAM, and CARRYING is the
+    // SAFETY: only this thread reaches PROGRAM yet, and CARRYING is the
     // other's alone.
     let tid = unsafe {
         PROGRAM = Some(program);
-        thread::tst_thread(0, builtin::addr(CARRYING[STACK - 1]) as Word + 3)
+        thread::tst_thread(CARRY_OUTPUT, builtin::addr(CARRYING[STACK - 1]) as Word + 3)
     };
     if tid < 0 { Err(tid) } else { Ok(tid) }
 }

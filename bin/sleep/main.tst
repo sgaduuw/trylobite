@@ -50,16 +50,8 @@ fn wait(arg: [Tryte]) -> bool {
         part /= 10;
         nanos += ((t - '0') as Word * part) as DWord;
     }
-    let until = time::uptime_nanos() + nanos;
-    loop {
-        let left = until - time::uptime_nanos();
-        if left <= 0 {
-            return true;
-        }
-        // A tick is about a microsecond: an hour of them at most before
-        // the clock is read again, so that what they are off by stays small.
-        time::sleep_until(time::ticks() + (left / 1000).max(1).min(3600000000));
-    }
+    time::sleep_nanos(nanos);
+    true
 }
 
 // How many digits `s` starts with.

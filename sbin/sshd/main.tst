@@ -41,7 +41,6 @@ mod hostkey;
 mod program;
 mod session;
 
-use layout::NO_ALARM;
 use layout::SIGPIPE;
 use layout::ST_ZOMBIE;
 use trystd::env;
@@ -55,6 +54,7 @@ use trystd::net;
 use trystd::os;
 use trystd::process;
 use trystd::signal;
+use trystd::thread;
 use trystd::time;
 use trystd::users;
 use trystd::users::Row;
@@ -65,13 +65,18 @@ use tryssh::kex;
 use tryssh::keys::Key;
 use tryssh::msg::DISCONNECT_BY_APPLICATION;
 
-// How long a client may take to sign in, in ticks: ten minutes on a machine
-// with nothing else to do, but a busy one's clock counts the work of all its
-// processes. Signing in with a key took 48 million of them, 189 million for
-// each of four at once, and 103 million with ssh on the same machine
-// (measured 2026-12-31), so OpenSSH's two minutes would turn clients away
-// that did nothing wrong.
-const SIGN_IN_LIMIT: Word = 600000000;
+// How long a client may take to sign in, in nanoseconds: ten minutes of
+// real time, not of ticks, which a busy machine counts many times faster.
+const SIGN_IN_LIMIT: DWord = 600000000000;
+
+// Words of the stack of the thread that holds clients to it, which uses
+// half: `eprint` 89 of them, for its line.
+const STACK: Word = 243;
+static mut WATCHING: [Word; STACK] = [0; STACK];
+static SIGNED_IN: AtomicWord = AtomicWord::new(0);
+
+// What `thread` is started with for that; program.tst has CARRY_OUTPUT.
+const WATCH_SIGN_IN: Word = 1;
 
 struct Options {
     port: Word,
@@ -81,11 +86,21 @@ struct Options {
     authorized: String,
 }
 
-// Set before there is a second thread, program.tst's, and for as long as
-// sshd runs.
+// Set before program.tst's thread starts, and for as long as sshd runs.
 static mut LINK: Option[Link] = None;
 
-pub fn thread(_arg: Word) -> Word {
+pub fn thread(arg: Word) -> Word {
+    if arg == WATCH_SIGN_IN {
+        time::sleep_nanos(SIGN_IN_LIMIT);
+        // Ending the process closes the connection, wherever the client keeps
+        // the first thread waiting. The IP server still holds on to one whose
+        // client leaves no room for what is to be sent, and says so forever.
+        if SIGNED_IN.load(Order::Acquire) == 0 {
+            io::eprint("sshd: a client did not sign in in time");
+            process::exit(1);
+        }
+        return 0;
+    }
     // SAFETY: LINK does not change any more but behind its locks.
     unsafe { program::carry_output(LINK) };
     0
@@ -223,9 +238,13 @@ fn connection(given: Word, host_key: [Tryte], authorized: [Tryte]) -> Word {
 }
 
 fn serve(fd: Word, key: Key, authorized: [Tryte]) -> Result[(), Fault] {
-    // SIGALRM ends this process, and the connection with it, wherever the
-    // client keeps it waiting.
-    signal::alarm_until(time::ticks() + SIGN_IN_LIMIT as DWord);
+    // SAFETY: WATCHING is that thread's alone.
+    let tid = unsafe {
+        thread::tst_thread(WATCH_SIGN_IN, builtin::addr(WATCHING[STACK - 1]) as Word + 3)
+    };
+    if tid < 0 {
+        return Err(Fault::Call(tid));
+    }
     let session = kex::server(fd, key)
         .map_err(fn(why) Fault::Protocol(format("key exchange: {}", why)))?;
     let id = session.id;
@@ -239,13 +258,13 @@ fn serve(fd: Word, key: Key, authorized: [Tryte]) -> Result[(), Fault] {
             return Ok(());
         }
     };
-    signal::alarm_until(NO_ALARM as DWord);
+    SIGNED_IN.store(1, Order::Release);
     if !become(known, user) {
         tx.disconnect(DISCONNECT_BY_APPLICATION, "cannot become the user");
         return Ok(());
     }
-    // SAFETY: there is one thread, and once there are two LINK changes only
-    // behind its locks.
+    // SAFETY: no other thread looks at LINK yet, and once program.tst's does
+    // it changes only behind its locks.
     unsafe {
         LINK = Some(Link::new(tx));
         session::session(LINK, inout rx, known, user)
