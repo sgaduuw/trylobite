@@ -383,8 +383,9 @@ worker: {turns(1, 0)}
 # A wake held off by the waiter's F: the waiter is held between its test
 # and its sleep (futex_hold) while the other thread changes the word and
 # wakes. The wake must wait for F and then find the waiter asleep; a wait
-# that tested or slept outside F would sleep on, unwoken (a deadlock).
+# that did not hold F at all would sleep on, unwoken (a deadlock).
 # Ping-pong alone does not catch that: its window is a few instructions.
+# One that tested the word before F is the next test's.
 FUTEX_HELD = 1_500_000  # ticks: the worker is in its window by 400,000
 
 
@@ -436,6 +437,80 @@ worker: li    a0, SYS_FUTEX
     # 5: woken with 0; 10: the wake woke one; 100: the precondition, it
     # waited for F, so the waiter was in its window.
     assert result.code_of(0) == 115, (result.code_of(0), result.console[-300:])
+
+
+def until_time(ticks: int) -> str:
+    """Spin until the clock reads `ticks`."""
+    return f"""
+1:      csrr  t0, time
+        li    t1, {ticks}
+        blt   t0, t1, 1b"""
+
+
+def futex_at(at: str, op: str, value: int) -> str:
+    return f"""li    a0, SYS_FUTEX
+        li    a1, {at}
+        li    a2, {op}
+        li    a3, {value}
+        sys"""
+
+
+# A wait tests its word under F (the review's, 2026-12-31): a third thread
+# holds F, in its own futex window (futex_hold), while the waiter arrives,
+# and the word changes before F comes free. Tested under F, the waiter sees
+# the new word and leaves with E_AGAIN; tested before it, or not again
+# under it, the old word, and it sleeps until init's late wake. A wait
+# whose F ended just before its sleep is not caught: that window is a few
+# instructions.
+@pytest.mark.parametrize("harts", [3])
+def test_a_futex_wait_tests_the_word_under_f(harts):
+    kernel = kernel_with("data.s", "futex_hold: .word 0", "futex_hold: .word 1500000")
+    init = f"""
+        li    t0, {SHARED}
+        sw    zero, 0(t0)
+        sw    zero, 9(t0)
+        {thread("holder")}
+        mv    s5, a0
+        {thread("worker")}
+        mv    s1, a0
+        {until_time(600000)}
+        li    t0, {SHARED}
+        li    t1, 1
+        sw    t1, 0(t0)
+        {until_time(5000000)}
+        {futex_at(SHARED, "FUTEX_WAKE", 1)}
+        mv    s2, a0
+        {futex_at(f"{SHARED} + 9", "FUTEX_WAKE", 1)}
+        {join("s5")}
+        {join("s1")}
+        li    t0, 100
+        mul   s2, s2, t0
+        add   a1, a1, s2
+        {exit_with("a1")}
+holder: {futex_at(f"{SHARED} + 9", "FUTEX_WAIT_WORD", 0)}
+        li    a1, 0
+        li    a0, SYS_TEXIT
+        sys
+worker: {until_time(200000)}
+        csrr  s4, time
+        {futex_at(SHARED, "FUTEX_WAIT_WORD", 0)}
+        csrr  s3, time
+        sub   s3, s3, s4
+        li    a1, 0
+        bgez  a0, 3f
+        addi  a1, a1, 1                # E_AGAIN: it saw the new word
+3:      li    t0, 500000
+        blt   s3, t0, 4f
+        addi  a1, a1, 10               # it waited for F
+4:      li    a0, SYS_TEXIT
+        sys
+"""
+    result = run_image(
+        build(init, kernel=str(kernel)), harts=harts, max_steps=80_000_000
+    )
+    # 1: E_AGAIN; 10: the precondition, it waited for the holder's F; 100
+    # times what the late wake woke, 0 as nobody slept there.
+    assert result.code_of(0) == 11, (result.code_of(0), result.console[-300:])
 
 
 def test_threads_asleep_on_a_futex_with_nobody_left_is_a_deadlock():
