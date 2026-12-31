@@ -31,3 +31,14 @@ pub fn hex(inout out: String, b: Tryte, ten: Word) {
         out.push(if digit < 10 { '0' + digit } else { ten + digit - 10 });
     }
 }
+
+// `s` with its tabs as spaces, for `next_word`.
+pub fn spaced(s: [Tryte]) -> Vec[Tryte] {
+    let mut text = Vec::of(s);
+    for inout t in text[..] {
+        if t == '\t' {
+            t = ' ';
+        }
+    }
+    text
+}

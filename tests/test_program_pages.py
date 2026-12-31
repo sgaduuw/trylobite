@@ -75,6 +75,7 @@ PAGES = {
     "tests/tcpmany.rs": 1,
     "tests/tcpthreads.rs": 1,
     "tests/tcptimeout.rs": 1,
+    "tests/tstthreads.tst": 1,
 }
 
 # Programs of bin/ and sbin/ that may cross into a page more: the SSH

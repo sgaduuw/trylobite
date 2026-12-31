@@ -358,7 +358,8 @@ TRYST_LOGD_STEPS := 48500000
 $(TRYST_LOGD_TESTS): $(wildcard sbin/logd/*.tst) $(wildcard tryst/trystd/*.tst) $(wildcard tryst/octets/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test sbin/logd/tests.tst --crate layout=$(TRYST_LAYOUT) --crate trystd=tryst/trystd/lib.tst --crate octets=tryst/octets/lib.tst -o $@
 
-# The web server's (sbin/httpd/tests.tst), in the same way. 196,330,860 steps,
+# The web server's (sbin/httpd/tests.tst), in the same way. Its RAM is held to 300
+# pages, so that a body never freed runs out of it. 196,504,202 steps,
 # 2026-12-31.
 TRYST_HTTPD_TESTS := sbin/httpd/tests.dti
 TRYST_HTTPD_STEPS := 236000000
@@ -471,7 +472,7 @@ tryst-run-logd: $(TRYST_LOGD_TESTS)
 	detrytus run --max-steps $(TRYST_LOGD_STEPS) $(TRYST_LOGD_TESTS)
 
 tryst-run-httpd: $(TRYST_HTTPD_TESTS)
-	detrytus run --max-steps $(TRYST_HTTPD_STEPS) $(TRYST_HTTPD_TESTS)
+	detrytus run --ram-pages 300 --max-steps $(TRYST_HTTPD_STEPS) $(TRYST_HTTPD_TESTS)
 
 tryst-run-octets: $(TRYST_OCTETS_TESTS)
 	detrytus run --max-steps $(TRYST_OCTETS_STEPS) $(TRYST_OCTETS_TESTS)

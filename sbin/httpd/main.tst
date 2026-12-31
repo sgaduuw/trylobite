@@ -47,7 +47,6 @@ use trystd::fs;
 use trystd::io;
 use trystd::io::STDOUT;
 use trystd::net;
-use trystd::net::Address;
 use trystd::net::End;
 use trystd::process;
 use trystd::thread;
@@ -99,7 +98,7 @@ fn work(shared: Shared) {
         drop(caller);
         shared.closed();
         if let Err(e) = done {
-            shared.log.line(format("httpd: {}: {}\n", end, words(e)[..])[..]);
+            shared.log.line(format("httpd: {}: {}\n", end, error::words(e)[..])[..]);
         }
         if shared.has_ended() {
             shared.conns.close();
@@ -148,12 +147,6 @@ fn options(args: Args) -> Option[(Option[Word], Word)] {
     Some((count, port))
 }
 
-fn words(code: Word) -> String {
-    let mut why = String::new();
-    error::say(inout why, code);
-    why
-}
-
 // The settings in the environment.
 fn settings() -> Result[Config, String] {
     let mut config = Config::standard();
@@ -175,7 +168,7 @@ fn settings() -> Result[Config, String] {
 fn is_directory(root: [Tryte]) -> Result[(), String] {
     match fs::stat(root) {
         Ok(stat) => if stat.is_dir() { Ok(()) } else { Err(format("{}: not a directory", root)) },
-        Err(e) => Err(format("{}: {}", root, words(e)[..])),
+        Err(e) => Err(format("{}: {}", root, error::words(e)[..])),
     }
 }
 
@@ -184,9 +177,10 @@ fn serve(count: Option[Word], port: Word) -> Result[(), String] {
     let workers = config.workers;
     // Those being served, as many in line, and one in this thread's hand.
     let limit = (2 * workers + 1).min(LISTEN_MAX);
-    let address = listen(port, limit).map_err(fn(e) words(e))?;
+    net::listen(port, limit).map_err(fn(e) error::words(e))?;
+    let address = net::config().map_err(fn(e) error::words(e))?.address;
     let url = format("http://{}/\n", End { address: address, port: port });
-    io::write_all(STDOUT, url[..]).map_err(fn(e) words(e))?;
+    io::write_all(STDOUT, url[..]).map_err(fn(e) error::words(e))?;
     // So that who reads it sees its end.
     fd::close(STDOUT);
     if count.is_some_and(fn(n) n == 0) {
@@ -198,17 +192,11 @@ fn serve(count: Option[Word], port: Word) -> Result[(), String] {
         STACKS = Some(Vec::new());
     }
     for number in LOGGER..workers + 1 {
-        start(number).map_err(fn(e) words(e))?;
+        start(number).map_err(fn(e) error::words(e))?;
     }
     // SAFETY: as in thread.
     let ended = unsafe { accept(SHARED) };
-    ended.map_err(fn(e) words(e))
-}
-
-// Listen on `port`: the machine's address.
-fn listen(port: Word, limit: Word) -> Result[Address, Word] {
-    net::listen(port, limit)?;
-    Ok(net::config()?.address)
+    ended.map_err(fn(e) error::words(e))
 }
 
 // Start thread `number`.

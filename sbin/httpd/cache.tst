@@ -5,7 +5,6 @@
 
 use body::Body;
 use trystd::fs::Stat;
-use trystd::fs::Time;
 
 pub struct Entry {
     path: Vec[Tryte],
@@ -25,10 +24,8 @@ pub struct Cache {
 // Whether a file is what it was: any change to it, a chmod or a chown too,
 // moves its ctime, and a new file at its path has another inode.
 pub fn unchanged(a: Stat, b: Stat) -> bool {
-    a.ino == b.ino && a.size == b.size && same_time(a.mtime, b.mtime) && same_time(a.ctime, b.ctime)
+    a.ino == b.ino && a.size == b.size && a.mtime == b.mtime && a.ctime == b.ctime
 }
-
-fn same_time(a: Time, b: Time) -> bool { a.secs == b.secs && a.nanos == b.nanos }
 
 impl Cache {
     // One of at most `limit` trytes in all and `file_limit` a file; a limit of

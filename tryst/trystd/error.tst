@@ -72,6 +72,13 @@ pub fn say[W: Writer](inout o: W, code: Word) {
     }
 }
 
+// The same as a text of its own.
+pub fn words(code: Word) -> String {
+    let mut s = String::new();
+    say(inout s, code);
+    s
+}
+
 // The whole complaint, a line on standard error: NAME: WHAT: why, for
 // the program `name` and the argument `what`. With standard error
 // gone there is nowhere left to complain, so its own error is dropped.

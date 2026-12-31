@@ -75,7 +75,8 @@ pub fn answer(
             return send_body(inout reply, head, r, at[..], body);
         }
     }
-    let mut stat = match look_up(at[..], shared.log) {
+    // Nothing is left of the root `/` alone.
+    let mut stat = match look_up(if at.is_empty() { "/" } else { at[..] }, shared.log) {
         Ok(stat) => stat,
         Err(code) => return reply.error(code),
     };

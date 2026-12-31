@@ -46,15 +46,11 @@ impl Body {
 
     pub fn bytes(self) -> [Tryte] from self {
         if self.len() == 0 {
-            return self.none();
+            // SAFETY: a view of nothing reads nothing.
+            return unsafe { builtin::slice(self.at as *const Tryte, 0) };
         }
         // SAFETY: as in stat; the borrow keeps this Body, and so them.
         unsafe { builtin::slice(builtin::addr((*self.at).bytes[0]), self.len()) }
-    }
-
-    fn none(self) -> [Tryte] from self {
-        // SAFETY: a view of nothing reads nothing.
-        unsafe { builtin::slice(self.at as *const Tryte, 0) }
     }
 }
 

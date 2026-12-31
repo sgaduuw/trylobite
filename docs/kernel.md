@@ -2485,17 +2485,18 @@ root (`..`, `%2e%2e`, `%2f`) `400`, as is a request line that is not
 form), and a head not ended within 4,096 bytes `431`. A file streams in
 a 19,629-byte buffer (`PIECE`), so its size is not bounded by the heap: a
 408,000-byte file was served byte-identical on the test's smallest machine
-(160 RAM pages past `P_PROG0`) with `workers=1`, where the earlier httpd, which read it whole, exited 101
+(154 RAM pages past `P_PROG0`) with `workers=1`, where the earlier httpd, which read it whole, exited 101
 (tests/test_httpd.py, first measured 2026-12-03 at d2acd8f). The buffer is
 filled before each send: a read of fsd's stops at the end of a block, and
 the 54 bytes left of each would go out in a frame of their own. The floors
 move with the worker pool: 155 pages for `workers=1`, 166 for the default 8
-and 191 for 24, all past `P_PROG0` (measured 2026-12-31).
+and 191 for 24, all past `P_PROG0` (measured 2026-12-31, with `nc` and `wc` taking the
+reply on the same machine).
 The file's first
 piece is read before the head is sent, so a read that fails there is
 the status: `503 Service Unavailable` when the machine is out of memory
 (fsd with no page for a window, 158 pages past `P_PROG0` with
-`workers=1`, measured 2026-12-14), `500` for anything else, each logged
+`workers=1`, measured 2026-12-14 on the Rust httpd), `500` for anything else, each logged
 with the path; a lookup or open out of memory is a `503` too. A read that fails later can no longer change the status:
 the connection ends short of `Content-Length`, which tells the client,
 and the error is logged. Every
@@ -2585,7 +2586,7 @@ listener's, such as one `nc -l` (the default 4); a listen past them is
 refused with `E_NOSPC`, "no space left", until a listener stops. A listen ipd cannot fit makes httpd say `httpd: no space left`
 and exit 1, so it shows in `svctl ls stopped`, as a refused config does.
 
-httpd's program is 43,023 trytes (3 image pages), down from 61,605 (4) in
+httpd's program is 43,740 trytes (3 image pages), down from 61,605 (4) in
 Rust ([Programs in Tryst: `httpd`](decisions/2026-12-31-programs-in-tryst-httpd.md),
 measured 2026-12-31). Its earlier figures and what they cost are in
 [httpd serves static sites](decisions/2026-12-03-httpd-serves-static-sites.md)

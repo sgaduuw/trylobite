@@ -81,7 +81,7 @@ fn store(job: Job, batch: Queue, inout text: Vec[Tryte]) -> Trouble {
     trouble.whole = written.is_ok();
     if let Err(e) = written {
         if owed == 0 {
-            shared::say(format("{}: {}: its lines are dropped until it can be written", job.name[..], why(e)[..])[..]);
+            shared::say(format("{}: {}: its lines are dropped until it can be written", job.name[..], error::words(e)[..])[..]);
         }
     }
     trouble
@@ -95,13 +95,6 @@ fn write_batch(job: Job, batch: Queue, inout trouble: Trouble, inout text: Vec[T
     }
     current.gap(batch.dropped(), inout trouble, inout text)?;
     current.flush(inout trouble, inout text)
-}
-
-// What error `code` is, in words.
-fn why(code: Word) -> String {
-    let mut s = String::new();
-    error::say(inout s, code);
-    s
 }
 
 // A log's `current`, open. The lines on their way into it are in `text`, and
@@ -254,7 +247,7 @@ fn sweep(dir: [Tryte], rules: Rules) {
         Ok(all) => all,
         Err(E_NOENT) => return, // not written yet
         Err(e) => {
-            shared::say(format("{}: {}", dir, why(e)[..])[..]);
+            shared::say(format("{}: {}", dir, error::words(e)[..])[..]);
             return;
         }
     };
@@ -263,7 +256,7 @@ fn sweep(dir: [Tryte], rules: Rules) {
         let path = numbered(dir, n);
         if let Err(e) = delete_expired(path[..], n, now, rules) {
             if !said {
-                shared::say(format("{}: {}", path[..], why(e)[..])[..]);
+                shared::say(format("{}: {}", path[..], error::words(e)[..])[..]);
             }
             said = true;
         }

@@ -34,6 +34,8 @@ pub fn write_log(inout out: String, secs: Word) {
 // `Sunday, 06-Nov-94 08:49:37 GMT` (70 to 99 are 19xx) and
 // `Sun Nov  6 08:49:37 1994`.
 pub fn parse(s: [Tryte]) -> Option[Word] {
+    let text = ascii::spaced(s);
+    let s = text[..];
     let mut at = 0;
     let first = next_word(s, inout at)?;
     let second = next_word(s, inout at)?.of(s);

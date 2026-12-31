@@ -150,7 +150,8 @@ impl Worker {
             }
             let buf = self.len;
             let got = if give_way {
-                look(stream, inout self.head[buf..], shared)?
+                // The shortest limit there is.
+                read_within(stream, inout self.head[buf..], 1, shared)?
             } else {
                 read_by(stream, inout self.head[buf..], until, shared)?
             };
@@ -224,11 +225,6 @@ fn read_by(stream: Connection, inout buf: [Tryte], deadline: DWord, shared: Shar
             return Ok(Some(n));
         }
     }
-}
-
-// The same for what has come already: the shortest limit there is.
-fn look(stream: Connection, inout buf: [Tryte], shared: Shared) -> Result[Option[Word], Word] {
-    read_within(stream, inout buf, 1, shared)
 }
 
 // One read with a limit of `ticks`: None when it ran out. Each sets the limit

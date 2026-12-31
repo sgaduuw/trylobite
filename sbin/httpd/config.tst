@@ -108,6 +108,10 @@ impl Config {
     // The root that serves `host` as a request gives it, empty for none.
     pub fn root_for(self, host: [Tryte]) -> [Tryte] from self {
         let name = host_name(host);
+        // A vhost named `:80` has an empty name too, and is not meant.
+        if name.is_empty() {
+            return self.root[..];
+        }
         for v in self.vhosts[..] {
             if v.has(name[..]) {
                 return v.root[..];
@@ -137,12 +141,7 @@ fn host_name(host: [Tryte]) -> Vec[Tryte] {
 
 // The names in `value`, with spaces or tabs between.
 fn names(value: [Tryte]) -> Vec[Vec[Tryte]] {
-    let mut text = Vec::of(value);
-    for inout t in text[..] {
-        if t == '\t' {
-            t = ' ';
-        }
-    }
+    let text = ascii::spaced(value);
     let mut names: Vec[Vec[Tryte]] = Vec::new();
     let mut at = 0;
     while let Some(word) = next_word(text[..], inout at) {
@@ -157,16 +156,7 @@ fn absolute(key: [Tryte], root: [Tryte]) -> Result[Vec[Tryte], String] {
 }
 
 fn number(key: [Tryte], value: [Tryte], min: Word, max: Word) -> Result[Word, String] {
-    let mut n = if value.len() == 0 { max + 1 } else { 0 };
-    for t in value {
-        // Held just past max, so that no run of digits leaves a word.
-        n = if t < '0' || t > '9' { max + 1 } else { (n * 10 + t as Word - '0').min(max + 1) };
-        if n > max {
-            break;
-        }
-    }
-    if n < min || n > max {
-        return Err(format("{}: not a whole number from {} to {}", key, min, max));
-    }
-    Ok(n)
+    parse_word(value).filter(fn(n) n >= min && n <= max).ok_or_else(fn() {
+        format("{}: not a whole number from {} to {}", key, min, max)
+    })
 }

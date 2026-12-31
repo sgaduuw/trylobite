@@ -56,7 +56,8 @@ impl Log {
             }
             // With standard error gone there is nowhere left to complain.
             let _ = io::write_all(STDERR, text[..]);
-            text.truncate(0);
+            // Given back: after a stall it may be large.
+            text = Vec::new();
             if closed {
                 return;
             }
