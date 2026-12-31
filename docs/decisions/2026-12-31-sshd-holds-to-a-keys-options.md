@@ -27,7 +27,7 @@ signs in, as with OpenSSH.
 **The key is where the grammar has it.** A line's key was the first
 `ssh-ed25519` in it, wherever that was, so a key in the comment of another type's
 line was let in. It is now the first field, or the second after options, whose
-quotes may hold spaces. The same holds for `known_hosts`.
+quotes may hold spaces. In `known_hosts` it is the word after the host names.
 
 **The client's address comes from the listening sshd,** which gives it to the
 connection's process as `-r`. Without one, a key with a `from` lets nobody in.

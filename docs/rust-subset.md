@@ -373,8 +373,8 @@ and `derive-debug` is held at its baseline like the others.
   and `crates/trycrypto/src/password.rs`. So is `lib/tryst-crypto.rs`,
   which hands their bytes and lengths to Tryst. The rest of `trycrypto`
   follows the subset.
-- **The crates.io crates,** a known gap. `sha2`, `chacha20`, `poly1305`,
-  `curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`, `subtle`,
+- **The crates.io crates,** a known gap. `sha1`, `sha2`, `chacha20`,
+  `poly1305`, `curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`, `subtle`,
   `base64ct`, `hmac` and `pbkdf2` are not in the tree and not checked.
   They use binary integers, heavy generics and traits, far outside the
   subset. They block self-hosting: before milestone 4 they must be

@@ -3,6 +3,7 @@
 // known_hosts, a .pub file) and SHA256 fingerprints.
 
 use crypto;
+use patterns;
 use trystd::random;
 use trystd::text;
 use trystd::text::Span;
@@ -96,9 +97,8 @@ pub fn public_line(public: [Tryte; 32], comment: [Tryte]) -> String {
 }
 
 // A line with an ssh-ed25519 key: where in the text the one field before the
-// key's type is, if there is one (a known_hosts line's host names, an
-// authorized_keys line's options), and what is after the key. A key that is
-// damaged is None.
+// key's type is, if there is one (an authorized_keys line's options), and what
+// is after the key. A key that is damaged is None.
 #[derive(Copy, Clone)]
 pub struct Line { pub before: Span, pub public: Option[[Tryte; 32]], pub comment: Span }
 
@@ -113,22 +113,51 @@ pub fn next_line(text: [Tryte], inout at: Word) -> Option[Line] {
     None
 }
 
-// The same of a known_hosts text, and whether the line has @revoked before
-// its host names: the key is never to be taken from them. A line with
-// another marker (@cert-authority) is passed over.
-pub fn next_known(text: [Tryte], inout at: Word) -> Option[(bool, Line)] {
+// A line of a known_hosts text: whether @revoked is before its host names,
+// and the key, None for one that is not ssh-ed25519 or is damaged.
+#[derive(Copy, Clone)]
+pub struct Known { pub revoked: bool, pub names: Span, pub public: Option[[Tryte; 32]] }
+
+// The next such line of `text` from `at` on, and `at` moved past it. Passed
+// over are blank lines, comments, lines with no key or another marker
+// (@cert-authority), and a revoked key of another type, which ssh takes from
+// no host anyway.
+pub fn next_known(text: [Tryte], inout at: Word) -> Option[Known] {
     while let Some(line) = text::next_line(text, inout at) {
-        let marker = next_word(text, line.start, line.end);
-        let revoked = marker.is_some_and(fn(m) m.of(text).same("@revoked"));
-        let rest = match marker {
-            Some(marker) => if revoked { Span { start: marker.end, end: line.end } } else { line },
-            None => line,
-        };
-        if let Some(found) = key_in(text, rest) {
-            return Some((revoked, found));
+        if let Some(found) = known_in(text, line) {
+            return Some(found);
         }
     }
     None
+}
+
+fn known_in(text: [Tryte], line: Span) -> Option[Known] {
+    let mut names = next_word(text, line.start, line.end)?;
+    let revoked = names.of(text).same("@revoked");
+    if revoked {
+        names = next_word(text, names.end, line.end)?;
+    } else if text[names.start] == '#' || text[names.start] == '@' {
+        return None;
+    }
+    let kind = next_word(text, names.end, line.end)?;
+    let ours = kind.of(text).same("ssh-ed25519");
+    if !ours && (revoked || !is_type(kind.of(text))) {
+        return None;
+    }
+    let public = if ours { public_after(text, kind, line.end).0 } else { None };
+    Some(Known { revoked: revoked, names: names, public: public })
+}
+
+// Whether `kind` is like the name of a type of key: ssh-rsa, ssh-dss,
+// ecdsa-sha2-nistp256, sk-ssh-ed25519@openssh.com and their like.
+fn is_type(kind: [Tryte]) -> bool {
+    patterns::takes("ssh-*,ecdsa-*,sk-*", fn(one) Ok(patterns::is_like(one, kind))).unwrap_or(false)
+}
+
+// The key after its type at `kind`, and where it ends.
+fn public_after(text: [Tryte], kind: Span, end: Word) -> (Option[[Tryte; 32]], Word) {
+    let key = next_word(text, kind.end, end).unwrap_or(Span { start: end, end: end });
+    (parse_public_blob(crypto::unbase64(key.of(text))[..]), key.end)
 }
 
 fn key_in(text: [Tryte], line: Span) -> Option[Line] {
@@ -146,10 +175,8 @@ fn key_in(text: [Tryte], line: Span) -> Option[Line] {
             return None;
         }
     }
-    let none = Span { start: line.end, end: line.end };
-    let key = next_word(text, kind.end, line.end).unwrap_or(none);
-    let public = parse_public_blob(crypto::unbase64(key.of(text))[..]);
-    let comment = match next_word(text, key.end, line.end) {
+    let (public, end) = public_after(text, kind, line.end);
+    let comment = match next_word(text, end, line.end) {
         Some(word) => word.start,
         None => line.end,
     };

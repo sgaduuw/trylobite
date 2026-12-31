@@ -10,6 +10,7 @@ import re
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tools.fs import Filesystem
 
 
 @pytest.fixture(scope="module")
@@ -28,10 +29,12 @@ def session(
     etc_init: str | None = None,
     blocks: int = 150,
     clock: int | None = None,
+    data: dict[str, bytes] | None = None,
     **users,
 ) -> str:
     """What the shell said to typed, the kernel's messages left out. The
-    disk has the repository's /etc/passwd, with sshd's users.
+    disk has the repository's /etc/passwd, with sshd's users, and the files
+    of data.
 
     150 blocks, bin_disk's default, whose system image the other tests
     build already. The file server keeps a reserve of min(27, blocks /
@@ -42,10 +45,16 @@ def session(
     reserve, 33 usable; 128 would leave 16 free, 12 usable (measured
     2026-12-02)."""
     users.setdefault("users", True)
+    disk = bin_disk(blocks, etc_init=etc_init, **users)
+    if data:
+        made = Filesystem.load(disk[0])
+        for name, octets in data.items():
+            made.write_trytes(name, list(octets))
+        made.save(disk[0])
     result = run_image(
         shell,
         input=typed,
-        disk=bin_disk(blocks, etc_init=etc_init, **users),
+        disk=disk,
         link="loop",
         ram_pages=2187,  # three big programs beside the shell's
         max_steps=3_000_000_000,
@@ -435,14 +444,14 @@ def test_a_damaged_key_in_known_hosts_is_not_a_new_host(shell):
 
 
 def test_a_comment_in_known_hosts_is_not_a_key(shell):
-    # The words before "ssh-ed25519" are one list of names, or no names.
+    # The names are the first word, and the key's type the one after them.
     out = session(
         shell,
         "ssh-keygen -C test\ncp /.ssh/id_ed25519.pub /.ssh/authorized_keys\n"
         "cp known /.ssh/known_hosts\ntouch e\nsleep 2000000\n"
         "ssh 10.0.0.2 echo in < e\n",
         sshd(1),
-        known="10.0.0.2,box ssh-rsa AAAAB3NzaC1yc2E= my ssh-ed25519\n",
+        known="10.0.0.3,box ssh-rsa AAAAB3NzaC1yc2E= 10.0.0.2 ssh-ed25519\n",
     )
     assert "\nin\n" in out, out
 
@@ -503,6 +512,62 @@ def test_a_revoked_key_is_taken_from_no_host_it_names(shell):
     assert re.findall("^in .*", out, re.M) == ["in first", "in other"], out
     assert len(re.findall("the key of 10.0.0.2, SHA256:.*, is revoked in", out)) == 2
     assert out.count("Permanently added") == 1, out
+
+
+def test_a_key_is_revoked_on_every_port_and_when_damaged(shell):
+    out = session(
+        shell,
+        KNOW_HOST
+        + try_with("damaged", "damaged", "first")
+        + "sshd -p 2222 -n 1 &\nsleep 2000000\n"
+        + "cp revoked /.ssh/known_hosts\ncat key >> /.ssh/known_hosts\n"
+        + "ssh -p 2222 10.0.0.2 echo in port < e\n",
+        sshd(2),
+        damaged="\t@revoked\t10.0.0.2 ssh-ed25519 AAAA\n",
+        revoked="@revoked 10.0.0.2 ",
+    )
+    assert re.findall("^in .*", out, re.M) == ["in first"], out
+    assert len(re.findall("^ssh: the key of .* is revoked in", out, re.M)) == 2, out
+
+
+def test_a_host_known_by_another_type_of_key_is_not_new(shell):
+    out = session(
+        shell,
+        KNOW_HOST
+        + try_with("rsa", "rsa")
+        + try_with("both", "rsa", "first")
+        + try_with("revoked", "revoked", "first"),
+        sshd(4),
+        rsa="10.0.0.2 ssh-rsa AAAAB3NzaC1yc2E=\n",
+        revoked="@revoked * ssh-rsa AAAAB3NzaC1yc2E=\n10.0.0.2 1024 35 123\n",
+    )
+    assert re.findall("^in .*", out, re.M) == ["in first", "in both", "in revoked"]
+    assert out.count("the key of 10.0.0.2 has changed") == 1, out
+
+
+# What a name server answers after the query's number: 10.0.0.2, for a second.
+HERE = bytes.fromhex(
+    "8180 0001 0001 0000 0000 0161 00 0001 0001 c00c 0001 0001 00000001 0004 0a000002"
+)
+
+
+def test_a_host_is_the_same_however_its_name_is_written(shell):
+    # A quote is no quote in names, and a line may end in a carriage return.
+    out = session(
+        shell,
+        KNOW_HOST + "cp other /.ssh/known_hosts\nssh 010.0.00.2 echo in zeros < e\n"
+        "ifconfig nameserver 10.0.0.2\ntstname here | ssh Box.Example echo in\n"
+        "ssh '*.a'\nssh 'a,b'\n",
+        sshd(3),
+        programs=(ROOT / "tests" / "tstname.tst",),
+        data={"here": HERE},
+        other=f'a",10.0.0.2,BOX.example\tssh-ed25519\t{OTHER_KEY}\r\n',
+    )
+    assert re.findall("^in .*", out, re.M) == ["in first"], out
+    assert out.count("the key of 10.0.0.2 has changed") == 1, out
+    assert out.count("the key of box.example has changed") == 1, out
+    assert "ssh: *.a: not a host name\n" in out, out
+    assert "ssh: a,b: not a host name\n" in out, out
 
 
 def test_names_in_known_hosts_may_be_patterns(shell):
