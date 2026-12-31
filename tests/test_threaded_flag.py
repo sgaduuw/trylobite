@@ -11,7 +11,7 @@ from tests.test_trynum import translated
 
 
 def test_reading_threaded_takes_no_lock():
-    source = translated(ROOT / "bin" / "rthreads" / "main.rs")
+    source = translated(ROOT / "tests" / "rclone.rs")
     lines = [line.split("#")[0].strip() for line in source.splitlines()]
     lines = [line for line in lines if line]
     loads = [
@@ -20,7 +20,7 @@ def test_reading_threaded_takes_no_lock():
         if re.fullmatch(r"la\s+(\w+), \S+8THREADED\S*", line)
         and lines[i + 1].startswith("lt ")
     ]
-    assert loads, "no load of THREADED in rthreads"
+    assert loads, "no load of THREADED in rclone"
     for i in loads:
         assert "ll$lock" not in lines[i - 1], lines[i - 2 : i + 3]
         assert "ll$unlock" not in lines[i + 2], lines[i - 2 : i + 4]

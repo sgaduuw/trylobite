@@ -330,9 +330,9 @@ packet straight back.
 
 ## What's on the disk
 
-The programs of `/bin` and `/sbin` are written in Tryst, but for the
-example `rthreads`, which is in Rust. The cryptography of `ssh`, `sshd`,
-`login` and their like is audited Rust that they call.
+The programs of `/bin` and `/sbin` are written in Tryst. The
+cryptography of `ssh`, `sshd`, `login` and their like is audited Rust
+that they call.
 
 | Kind | Programs |
 |------|----------|
@@ -341,7 +341,7 @@ example `rthreads`, which is in Rust. The cryptography of `ssh`, `sshd`,
 | Network | `ping`, `ifconfig`, `host`, `nc`, `fetch` (an HTTP client), `ssh`, `ssh-keygen` |
 | Users | `id`, `whoami`, `login`, `passwd`, `su` |
 | Daemons, in `/sbin` | `dhcp`, `ntpd`, `sshd`, `httpd` (a static web server, with a site per host name), and `svcd`, which starts all but `ntpd` |
-| Toys and examples | `hello`, `upper`, `echo`, `fail` (exits with 3), `spin` (loops for ever; try Ctrl-C), `mandel` (the Mandelbrot set: arrows move, `+` and `-` zoom), `rthreads` (counts primes on several cores) |
+| Toys and examples | `hello`, `upper`, `echo`, `fail` (exits with 3), `spin` (loops for ever; try Ctrl-C), `mandel` (the Mandelbrot set: arrows move, `+` and `-` zoom), `primes` (counts primes on several cores) |
 
 `/etc/init` lists what starts at boot, and `/etc/svc.d` the daemons
 that run, a file each, copied from `/usr/share/svc`, where they ship
