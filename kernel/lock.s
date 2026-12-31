@@ -311,10 +311,11 @@ floor_raise:
 # folds into the thread that
 # trapped, resume into the one it runs, idle and a starting hart
 # (ksecondary) into none.
-# ponytail: a call that blocks leaves what it waited after ktrap's fold to
-# the next fold on this hart: the next thread it resumes, or none if it
-# idles first. The finer locks wait since C1b, so a few ticks can land on
-# the wrong thread's PI_LOCK; fold where it blocks if that must be exact.
+# A call that blocks has what it waited after ktrap's fold folded into
+# it as it leaves ST_RUNNING (kfold, from Proc::enter), and pick's wait
+# for the next thread's record goes to the hart alone (kfold(0)); the rest
+# of what the hart waits as it picks goes to the next fold on this hart:
+# the next thread it resumes, or none if it idles first.
 # A build with checks panics on a fold into a thread whose PCB_HART is not
 # this hart: proc validates the thread's words against that hart's count
 # (design section 5.5), so a fold elsewhere would pass it torn. Not met
@@ -398,6 +399,32 @@ krelock:
         call  hclose
         mv    ra, a1
         ret
+
+# kfold(thread): if the thread at a0 runs on this hart, what the hart
+# waited for locks since ktrap's fold goes to its PCB_TLOCK now (Proc::enter,
+# as it leaves ST_RUNNING), not to the next thread resume folds into: a
+# call that blocks keeps its own waits, inside its kernel time (PI_LOCK
+# never past PI_SYS). With a0 0, to the hart's alone: pick's wait for a
+# ready thread's record is the hart's, not the thread's, which is not in
+# the kernel then. C4a's proc, without K, holds a record for a while that
+# its server's reply and the pick of it wait for, so these waits stopped
+# being a few ticks (lfold's note; tests/test_proc_times.py).
+kfold:
+        beqz  a0, 2f
+        lw    t0, PCB_STATE(a0)
+        li    t1, ST_RUNNING
+        bne   t0, t1, 1f
+        lw    t0, PCB_HART(a0)
+        bne   t0, tp, 1f
+2:      mv    a1, ra
+        addi  t5, tp, HART_MAX
+        shi   t5, t5, 1
+        call  hopen
+        mv    t2, a0
+        call  lfold
+        call  hclose
+        mv    ra, a1
+1:      ret
 
 # khold(at): wait as many steps as the word at a0 says, 0 but in tests, so
 # that another hart may act in a window (copy_hold, call_hold, take_hold,

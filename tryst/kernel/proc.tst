@@ -133,6 +133,7 @@ pub struct Proc {
 extern fn kptake(at: Word);
 extern fn kpgive(at: Word);
 extern fn ptry(lock: Word) -> Word;
+extern fn kfold(at: Word);
 
 impl Proc {
     // The record at address `at`, which kernel/*.s hands over.
@@ -392,6 +393,9 @@ impl Proc {
         debug_assert(
             self.state() != ST_CALL || !Proc::of(self.get(PCB_PEER)).calling(self.pid()),
         );
+        // SAFETY: kernel/lock.s's: if self runs on this hart, the hart's
+        // lock waits so far go to its PCB_TLOCK, in the hart's window.
+        unsafe { kfold(self.addr()) };
         let now = Time::now_low();
         let since = self.get(PCB_SINCE);
         self.set(PCB_SINCE, now);
