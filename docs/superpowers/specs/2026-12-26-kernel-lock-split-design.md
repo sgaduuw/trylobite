@@ -918,7 +918,33 @@ so each speedup and each new concurrency is measured and tested alone:
   counts the same steps within 0.1% at 1 and 3 harts.
 - **C4.** Everything else, and `K` itself deleted: `ktrap` and `resume`
   take no global lock, the other harts wait for init on a boot word
-  instead of on `K` (`kentry`, `ksecondary`).
+  instead of on `K` (`kentry`, `ksecondary`). In four PRs, as each lets
+  paths that hold `K` today race each other, not only the free calls:
+  C4a the time, device and info calls; C4b the address spaces (faults,
+  `brk`, `window`, `thread`, `drive`, `phys`); C4c the descriptors, the
+  names and a process's lifetime (`spawn`, `exit`, `wait`, `kill`,
+  `give`, `fill`, `close`, `lookup`, `register`, `on_kill`, signals,
+  `release`), where invariants 5 and 8 of 3.4 lose `K`; C4d `K` deleted.
+
+  MEASURED 2026-12-31, before C4a, on coruscant (main 282796d1, a hold
+  probe in `ltake` and `lgive` that names `K`'s holder by call number,
+  two runs a row that agree within 0.3 points): on small, `K` is held
+  5.2% of the window at 1 hart, 14.2% at 3 and 17.1% at 6, beside `SCHED`'s
+  1.1, 7.0 and 17.8% and `DEV`'s 2.8, 6.3 and 7.3%; on big4, `K` 2.4, 4.2
+  and 4.4%. At 6 harts on small `arm` holds it 5.3% (12 to 13 ticks a
+  hold), `alarm` 4.0%, `monotonic` 2.8%, `clock` 2.2%, `getcred` 0.8%,
+  `fill`, `close` and `lookup` about 0.5% each; no fault took it. The
+  probe's first version keyed a give by `t1` as C3's did, and in a plain
+  build `pgive` is `lgive_f` with `t1` any word, so P gives were counted
+  as `K`'s (`K` held 121% of a window); keyed by the lock's address
+  since. The rerun gives C3's `SCHED` and `DEV` figures again.
+
+  `puts` and `conout` print a string whole, as they promise, only under
+  `K`: a hart's line (`kernel/console.s`) keeps out another hart's lines
+  up to `CON_LINE` code points, and a longer string goes out a line at a
+  time (`test_a_line_longer_than_a_harts_line_prints_whole` fails without
+  it). C4d holds `C` across the whole string, its pages found first, as
+  `C` is the last lock, or relaxes what they promise.
 
 A path without `K` runs beside paths that still take it; that is safe
 because every shared word is guarded by its owning lock in both
