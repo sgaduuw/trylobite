@@ -81,19 +81,18 @@ pub fn step() {
 // the stage's time up, without PROC. It is tested again under it: two harts
 // may both have found it up, and the second, stepping, would skip the next
 // stage's wait, or power off at the last before the servers are done. Not
-// up, the clock calls again then.
+// up, the clock calls again then. Only once the shutdown began (the clock
+// looked at `down`): it never ends but by powering off.
 pub fn due(up: bool) {
     lock_proc();
-    if kdata::down() != 0 {
-        let end = kdata::down_end();
-        if end <= Time::now() {
-            steps(true);
-        } else {
-            if up {
-                lock::count(kdata::down_early()); // another stepped: for tests
-            }
-            sched::wakes_at(end);
+    let end = kdata::down_end();
+    if end <= Time::now() {
+        steps(true);
+    } else {
+        if up {
+            lock::count(kdata::down_early()); // another stepped: for tests
         }
+        sched::wakes_at(end);
     }
     unlock_proc();
 }

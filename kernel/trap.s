@@ -91,8 +91,11 @@ ktrap:
 8:      beqz  s1, on_kill              # a trap that skipped K: the ending
         li    a0, 0                    # needs it, and its wait is the
         call  krelock                  # hart's (lfold)
-        la    t0, free_kills           # counted, under K, so a test can
-        lw    t1, 0(t0)                # tell it came this way
+        csrr  t0, stcause              # a free call's ending counted, under
+        li    t1, CAUSE_SYSCALL        # K, so a test can tell it came this
+        bne   t0, t1, on_kill          # way; not a timer trap's (C2)
+        la    t0, free_kills
+        lw    t1, 0(t0)
         addi  t1, t1, 1
         sw    t1, 0(t0)
         j     on_kill
@@ -123,7 +126,7 @@ resume:
         lw    t0, PCB_KILLED(s0)       # killed while it waited or was ready
         bnez  t0, 6f
         lw    t0, PCB_SIGNOTE(s0)      # a signal may be there for it: take
-        bnez  t0, 7f                   # it before it runs on (signal.tst)
+        bnez  t0, on_signal            # it before it runs on (signal.tst)
         lw    t0, procs_at
         sub   t0, s0, t0
         li    t1, PCB_SIZE
@@ -202,12 +205,9 @@ resume:
         csrw  sscratch, s0             # the record is ours: restoring needs no lock
         lwm   sp, t6, (s0)             # every register, sp from its slot at 0
         tret                           # (lwm reads s0 before it loads any)
-6:      li    a0, 0                    # killed, or a signal: K for what
-        call  krelock                  # follows, its wait the hart's, as
-        j     on_kill                  # the thread's PCB_HART may be
-7:      li    a0, 0                    # another's yet (lfold)
-        call  krelock
-        j     on_signal
+6:      li    a0, 0                    # killed: K for what follows, its
+        call  krelock                  # wait the hart's, as the thread's
+        j     on_kill                  # PCB_HART may be another's yet (lfold)
 
 # retry: run the system call of the process in s0 again, on the kernel's
 # page table as every call runs (it reads the arguments through the direct
@@ -300,8 +300,12 @@ on_kill:
 # The thread in s0 has a signal to take (PCB_SIGNOTE): take_signal takes
 # one, ending the process or starting its handler, or clears the note;
 # then resume looks again. A thread of a stopped process parks instead
-# (ST_STOPPED), and another runs. Both without K.
+# (ST_STOPPED), and another runs. resume comes here without K: take_signal
+# needs it, and its wait is the hart's, as the thread's PCB_HART may be
+# another's yet (lfold). It gives K before either.
 on_signal:
+        li    a0, 0
+        call  krelock
         mv    a0, s0
         call  k$take_signal
         call  klock_give               # (leaves a0)

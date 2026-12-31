@@ -618,10 +618,16 @@ class Run:
             "--batch",
         )
         assert done.returncode == 0, done.stderr
-        # The same end as the run's, or the words are another moment's.
+        # The same run, or the words are another moment's: the same end, and
+        # the same console once the stops at each limit are taken out (each
+        # prints its line and where it stopped, mid-line as may be).
         assert f"powered off with exit code {self.exit_code}\n" in done.stdout, (
             done.stdout[-500:]
         )
+        printed = re.sub(
+            r"stopped: still running after \d+ steps\n=> [^\n]*\n", "", done.stdout
+        )
+        assert self.console in printed, "words(): the rerun printed otherwise"
         found = re.findall(
             r"^ *(-?\d+)  +(?:(-?\d+)  0t[-0+]{27}|<unmapped>)$", done.stdout, re.M
         )

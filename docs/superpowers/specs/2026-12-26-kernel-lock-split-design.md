@@ -389,9 +389,10 @@ B6d takes `PROC` for `down::idle` as above, but does not test the run
 queue again once `SCHED` is back: under `K` nothing joins it in between,
 so the test could not be exercised. It landed in C2 with the idle-list
 rule, as a `stuck` answer that sends the hart back to `pick` (-1). It has
-no test of its own (REASONED): it only shortens a wait, since a hart that
-missed the queued one goes on the idle list in the same hold, and
-`wake_one` rings it as the queuer returns to a process.
+no test of its own (REASONED): without it the queued process waits for a
+later ring, the queuer's next `pick` or the time `idle` arms for the
+stage, not for good. `wake_one` alone would not do: the queuer's resume
+can land in that gap, find no hart on the list, and ring nobody.
 
 ### 5.5 Time counters (3.4.6)
 

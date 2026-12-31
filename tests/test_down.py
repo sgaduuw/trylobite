@@ -369,5 +369,5 @@ def test_two_harts_that_find_a_stages_time_up_step_it_once():
     console = result.after_boot.partition(DOWN)[2]
     (early,) = result.words([image.labels["down_early"] + image.symbols["KOFF"]], again)
     assert console.endswith(OFF), (early, console[-300:])  # not BUSY
-    assert "respawn: not allowed\n" in console, console  # its round ran
+    assert "respawn: not allowed\n" in console, console  # respawn ran into it
     assert early >= 1, early  # precondition: a second hart found it up
