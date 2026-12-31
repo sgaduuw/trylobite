@@ -41,10 +41,11 @@ pub struct Worker {
 }
 
 fn zeros(n: Word) -> Vec[Tryte] {
+    let some: [Tryte; 243] = [0; 243];
     let mut v: Vec[Tryte] = Vec::new();
     v.try_reserve(n);
-    for _ in 0..n {
-        v.push(0);
+    while v.len() < n {
+        v.append(some[..(n - v.len()).min(some.len())]);
     }
     v
 }
@@ -177,8 +178,9 @@ impl Worker {
     // the next request: false if the client ends or stalls first.
     fn skip_body(inout self, stream: Connection, end: Word, length: Word, shared: Shared) -> Result[bool, Word] {
         let past = end + length.min(self.len - end);
-        for i in past..self.len {
-            self.head[i - past] = self.head[i];
+        if past < self.len {
+            // SAFETY: both ends are in head, and `copy` moves down over itself.
+            unsafe { builtin::copy(builtin::addr_mut(self.head[0]), builtin::addr(self.head[past]), self.len - past); }
         }
         self.len -= past;
         let mut left = length - (past - end);

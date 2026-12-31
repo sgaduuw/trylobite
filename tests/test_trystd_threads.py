@@ -49,3 +49,10 @@ def test_a_thread_waiting_for_the_lock_sleeps_in_the_kernel(shell, on):
 
 def test_try_lock_takes_only_a_free_lock_and_join_refuses_the_caller(shell, on):
     assert output(shell, on, "tstthreads tries") == "true false true true\n"
+
+
+def test_notify_all_wakes_every_thread_that_waits(shell, on):
+    # Four threads count themselves in under a Mutex and wait on one
+    # Condvar; one notify_all lets all four end, 200 to 203. One that
+    # stayed asleep would leave the join, and the test, waiting.
+    assert output(shell, on, "tstthreads all") == "codes 806\n"

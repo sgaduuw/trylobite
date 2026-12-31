@@ -716,7 +716,6 @@ TRYSTD = "root/crates/trystd"  # the system library, a crate
 LIBRARIES = {
     "trycrypto": 'path = "root/crates/trycrypto"',
     "tryssh": 'path = "root/crates/tryssh"',
-    "tryhttp": 'path = "root/crates/tryhttp"',
     "trynum": 'path = "root/crates/trynum"',
 }
 CRYPTO = {"trycrypto", "tryssh"}

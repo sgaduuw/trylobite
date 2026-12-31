@@ -221,14 +221,14 @@ pipe.
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
   trystd::prelude::*;` and `trystd::main!(run);` (`bin/rthreads/main.rs` is a
-  small one, `sbin/httpd/main.rs` a large one).
+  small one, `sbin/sshd/main.rs` a large one).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
   buffered output (`io`), descriptors and pipes (`fd`), errors in words (`error`),
   the machine, its processes and the kernel's log (`os`), random numbers (`random`), users and groups
   (`users`), the console's foreground (`console`) and its keys (`keys`), the clocks and the calendar
-  (`time`), starting programs, waiting for them and their groups (`process`), signals (`signal`),
+  (`time`), threads and what they share (`thread`, `sync`), starting programs, waiting for them and their groups (`process`), signals (`signal`),
   file name patterns (`pattern`), addresses, TCP, UDP and the IP server's setup
   (`net`), host names (`names`), calls to and from other processes (`ipc`),
   a device of `/dev` (`device`), the disk's blocks for root (`block`),
@@ -236,7 +236,8 @@ pipe.
   read (`service`), the lines and words of a text (`text`), and what logging in takes: a question at
   the terminal (`prompt`), `/etc/shadow` (`shadow`), password hashes
   (`password`) and a user's shell (`session`)
-  (`bin/hello/main.tst` is a small one, `bin/ls/main.tst` a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
+  (`bin/hello/main.tst` is a small one, `bin/ls/main.tst` a fuller one,
+  `sbin/httpd/main.tst` a large one with threads). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
   own. `tools/fs.py` builds it with `detrytus tryst --section prog` and
   `lib/tryst-start.s`, with `lib/tryst-brk.s` if it uses the heap,
   `lib/tryst-write.s` if it uses the print forms, `lib/tryst-sys2.s`
@@ -270,9 +271,7 @@ pipe.
   stay in `sbin/`.
   The Rust crates programs share are in `crates/`, and
   `examples/` holds the demonstration programs of the image (ping,
-  pong). A Rust program whose source names `tryhttp::` (`sbin/httpd/main.rs`)
-  is built with `crates/tryhttp` too, httpd's I/O-free logic (tools/fs.py,
-  `LIBRARIES`), host-tested with `cargo test` there. **No cryptography of
+  pong). **No cryptography of
   our own:** hashing, ciphers, MACs, key exchange and signatures come
   from `crates/trycrypto`, which re-exports audited `no_std` crates
   (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,
@@ -313,9 +312,7 @@ pipe.
   `io::Line` on the stack, written at once. The small tools
   also return an exit code, take readers generically and walk
   `env::args()` rather than collecting it: `wc` is 8,000 trytes, `echo`
-  3,000. Why tryhttp writes to an `FnMut(&[u8])`:
-  `docs/decisions/2026-12-09-trystd-and-the-small-libraries-on-trynum.md`
-  and docs/rust-subset.md.
+  3,000. More: docs/rust-subset.md.
   Assembly (`.s`) and Trice (`.tc`, detrytus `docs/trice.md`) still
   build, for test programs: a Trice program imports `include/layout.s`,
   then `lib/start.s`, which places it at `V_USER` and calls `main(argc,

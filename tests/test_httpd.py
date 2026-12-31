@@ -1,4 +1,4 @@
-"""httpd (sbin/httpd/main.rs): static files from a document root over HTTP/1.1,
+"""httpd (sbin/httpd/main.tst): static files from a document root over HTTP/1.1,
 with content types, index files, redirects for directories, HEAD, 304s
 and files streamed in pieces, as nc sees its replies on a looped link;
 and as svcd runs it from its service file: vhosts, a refused config,
@@ -18,7 +18,7 @@ from tests.test_svctl import output_of
 from tools.fs import Filesystem, L, main, put_shipped
 
 PORT = 8080
-NO_CLOCK = 1_700_000_000  # 2023: before tryhttp's CLOCK_SET, so no Date
+NO_CLOCK = 1_700_000_000  # 2023: before CLOCK_SET (sbin/httpd/date.tst), so no Date
 MTIME = 1_800_000_000  # every file's modification time
 LAST_MODIFIED = formatdate(MTIME, usegmt=True)  # Fri, 15 Jan 2027 08:00:00 GMT
 INDEX = "<h1>trylobite</h1>\n"
@@ -267,7 +267,8 @@ def test_httpd_not_modified(shell):
 # the smallest of those tried that worked, and 145 failed (measured
 # 2026-12-23). ipd's send ring takes 4 more, its two windows, its sender's
 # stack and its record: 151 was the smallest that worked, and 150 failed
-# (measured 2026-12-25).
+# (measured 2026-12-25). httpd in Tryst takes a page less for its image and
+# smaller stacks, 6,561 trytes each.
 SMALL_RAM_PAGES = L["P_PROG0"] + 154
 BIG = "".join(f"line {i:06d}\n" for i in range(34_000))
 

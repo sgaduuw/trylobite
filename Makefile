@@ -158,7 +158,7 @@ SOURCES := $(shell find lib crates include tryst/octets tryst/trystd -type f -no
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(KERNEL_TRYST) $(SERVERS_BUILT)
 
-.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-test-long tryst-test-rest tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-ipd tryst-run-piped tryst-run-consd tryst-run-init tryst-run-logd tryst-run-octets tryst-carried tryst-escape clean clean-rust FORCE
+.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-test-long tryst-test-rest tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-ipd tryst-run-piped tryst-run-consd tryst-run-init tryst-run-logd tryst-run-httpd tryst-run-octets tryst-carried tryst-escape clean clean-rust FORCE
 
 all: disk kernel
 
@@ -358,6 +358,14 @@ TRYST_LOGD_STEPS := 48500000
 $(TRYST_LOGD_TESTS): $(wildcard sbin/logd/*.tst) $(wildcard tryst/trystd/*.tst) $(wildcard tryst/octets/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test sbin/logd/tests.tst --crate layout=$(TRYST_LAYOUT) --crate trystd=tryst/trystd/lib.tst --crate octets=tryst/octets/lib.tst -o $@
 
+# The web server's (sbin/httpd/tests.tst), in the same way. 196,330,860 steps,
+# 2026-12-31.
+TRYST_HTTPD_TESTS := sbin/httpd/tests.dti
+TRYST_HTTPD_STEPS := 236000000
+
+$(TRYST_HTTPD_TESTS): $(wildcard sbin/httpd/*.tst) $(wildcard tryst/trystd/*.tst) $(wildcard tryst/octets/*.tst) $(TRYST_LAYOUT) detrytus.rev
+	detrytus tryst --test sbin/httpd/tests.tst --crate layout=$(TRYST_LAYOUT) --crate trystd=tryst/trystd/lib.tst --crate octets=tryst/octets/lib.tst -o $@
+
 # The octet crate's tests (tryst/octets): fields, the 32-bit value and
 # the checksum. 9,311,530 steps, 2026-12-24, most of them the round trip
 # of every two-octet field and the checksum against RFC 1071's sum. Its
@@ -385,7 +393,7 @@ $(TRYST_FSD_ASM): $(wildcard $(TRYST_FSD)/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT
 $(TRYST_FSD_TESTS): $(TRYST_FSD_ASM) $(TRYST_FSD)/host.s include/layout.s servers/fsd/fs_tcopy.s
 	detrytus asm $(TRYST_FSD)/host.s -o $@
 
-tryst: $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_IPD_TESTS) $(TRYST_PIPED_TESTS) $(TRYST_CONSD_TESTS) $(TRYST_INIT_TESTS) $(TRYST_LOGD_TESTS) $(TRYST_OCTETS_TESTS)
+tryst: $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_IPD_TESTS) $(TRYST_PIPED_TESTS) $(TRYST_CONSD_TESTS) $(TRYST_INIT_TESTS) $(TRYST_LOGD_TESTS) $(TRYST_HTTPD_TESTS) $(TRYST_OCTETS_TESTS)
 
 $(TRYST_LAYOUT): include/layout.s tools/layout-tst tools/fs.py
 	tools/layout-tst $@
@@ -411,7 +419,7 @@ $(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(wildcard tryst/octets/*.tst) $(
 # The runs of tryst-test, and for CI its halves of about the same steps, a
 # job each: tryst-test-long is the longest image and one more, and
 # tryst-test-rest every other run, so that a new one is in it unasked.
-TRYST_RUNS := tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-ipd tryst-run-piped tryst-run-consd tryst-run-init tryst-run-logd tryst-run-octets tryst-carried
+TRYST_RUNS := tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-ipd tryst-run-piped tryst-run-consd tryst-run-init tryst-run-logd tryst-run-httpd tryst-run-octets tryst-carried
 TRYST_LONG := tryst-run-sweeps tryst-run-tests
 
 tryst-test: $(TRYST_RUNS)
@@ -462,6 +470,9 @@ tryst-run-init: $(TRYST_INIT_TESTS)
 tryst-run-logd: $(TRYST_LOGD_TESTS)
 	detrytus run --max-steps $(TRYST_LOGD_STEPS) $(TRYST_LOGD_TESTS)
 
+tryst-run-httpd: $(TRYST_HTTPD_TESTS)
+	detrytus run --max-steps $(TRYST_HTTPD_STEPS) $(TRYST_HTTPD_TESTS)
+
 tryst-run-octets: $(TRYST_OCTETS_TESTS)
 	detrytus run --max-steps $(TRYST_OCTETS_STEPS) $(TRYST_OCTETS_TESTS)
 
@@ -479,7 +490,7 @@ tryst-escape:
 	$(TRYST_ESCAPE) | diff -u $(TRYST_TRYFS)/escape.tst -
 
 clean:
-	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) $(KERNEL_TRYST) servers/*/*-rust.s $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(IPD_TRYST) $(PIPED_TRYST) $(CONSD_TRYST) $(INIT_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_IPD_TESTS) $(TRYST_PIPED_TESTS) $(TRYST_CONSD_TESTS) $(TRYST_INIT_TESTS) $(TRYST_LOGD_TESTS) $(TRYST_OCTETS_TESTS) $(TRYST_ESCAPE)
+	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) $(KERNEL_TRYST) servers/*/*-rust.s $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(IPD_TRYST) $(PIPED_TRYST) $(CONSD_TRYST) $(INIT_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_IPD_TESTS) $(TRYST_PIPED_TESTS) $(TRYST_CONSD_TESTS) $(TRYST_INIT_TESTS) $(TRYST_LOGD_TESTS) $(TRYST_HTTPD_TESTS) $(TRYST_OCTETS_TESTS) $(TRYST_ESCAPE)
 
 clean-rust:
 	tools/clean-rust

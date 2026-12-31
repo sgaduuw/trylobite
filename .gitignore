@@ -18,7 +18,6 @@ servers/*/*-tryst.s
 servers/fsd/fsd-impl.s
 target/
 test-failures/
-crates/tryhttp/Cargo.lock
 crates/trynum/Cargo.lock
 httpbench.jsonl
 tryst/tryfs/layout.tst

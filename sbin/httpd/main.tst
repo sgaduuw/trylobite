@@ -34,6 +34,7 @@ mod utf8;
 use config::Config;
 use connection::Worker;
 use conns::Caller;
+use layout::E_NOMEM;
 use layout::LISTEN_DEFAULT;
 use layout::NTCP;
 use layout::UNRESERVED;
@@ -58,8 +59,10 @@ use trystd::time;
 // cannot lock sshd out.
 const LISTEN_MAX: Word = NTCP - UNRESERVED - 2 * LISTEN_DEFAULT;
 
-// Words of a thread's stack.
-const STACK: Word = 5000;
+// Words of a thread's stack: 702 is the most that tests/test_httpd.py had a
+// worker take, 2026-12-31. Below it is other heap, so an overflow is not
+// caught.
+const STACK: Word = 2187;
 // The logger's argument to `thread`; a worker's is its number, from 1.
 const LOGGER: Word = 0;
 
@@ -211,14 +214,15 @@ fn listen(port: Word, limit: Word) -> Result[Address, Word] {
 // Start thread `number`.
 fn start(number: Word) -> Result[(), Word] {
     let mut stack: Vec[Word] = Vec::new();
-    stack.try_reserve(STACK);
-    for _ in 0..STACK {
-        stack.push(0);
+    if !stack.try_reserve(STACK) {
+        return Err(E_NOMEM);
     }
-    // SAFETY: the stack is the thread's alone: STACKS, which this thread alone
-    // reaches, holds it for as long as httpd runs.
+    stack.push(0); // the first word, to have its address
+    // SAFETY: there is room for STACK words from the first on, which are the
+    // thread's alone: STACKS, which this thread alone reaches, holds them for
+    // as long as httpd runs.
     let tid = unsafe {
-        let top = builtin::addr(stack[STACK - 1]) as Word + 3;
+        let top = builtin::addr(stack[0]) as Word + 3 * STACK;
         hold(stack, inout STACKS);
         thread::tst_thread(number, top)
     };
