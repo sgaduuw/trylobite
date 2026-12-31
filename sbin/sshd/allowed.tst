@@ -147,6 +147,10 @@ fn is_from(list: [Tryte], peer: Option[Address]) -> Result[bool, String] {
 }
 
 fn matches(one: [Tryte], peer: Address) -> Result[bool, String] {
+    if one.len() == 0 {
+        // It may be what is left of a !, which would keep nobody out.
+        return Err(String::of("from has an empty entry"));
+    }
     if one.any(fn(t) t == ':') {
         return Ok(false); // IPv6
     }

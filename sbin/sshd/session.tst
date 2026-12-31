@@ -40,8 +40,8 @@ use tryssh::wire::Message;
 use tryssh::wire::Reader;
 
 // Serve the session of `user`, a line of `known`, whom this process runs
-// as and who may do what `allowed` says. `link` is to be the static that the program's `thread` gives
-// program::carry_output.
+// as and who may do what `allowed` says. `link` is to be the static that the
+// program's `thread` gives program::carry_output.
 pub fn session(
     link: Option[Link],
     inout rx: Receiver,
