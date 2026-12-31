@@ -8,6 +8,7 @@
 
 use layout::JOIN_WAIT;
 use layout::SYS_GETTID;
+use layout::SYS_HART;
 use layout::SYS_JOIN;
 use sys::tst_sys;
 use sys::tst_sys2;
@@ -36,4 +37,11 @@ pub fn join(tid: Word) -> Result[Word, Word] {
 pub fn me() -> Word {
     // SAFETY: gettid takes no address.
     unsafe { tst_sys(SYS_GETTID, 0, 0, 0, 0, 0) }
+}
+
+// The hart, -4 to 4, that runs the calling thread just now: another one, it
+// may be, after any time slice.
+pub fn hart() -> Word {
+    // SAFETY: the call takes nothing.
+    unsafe { tst_sys(SYS_HART, 0, 0, 0, 0, 0) }
 }

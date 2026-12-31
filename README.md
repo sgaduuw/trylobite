@@ -330,9 +330,9 @@ packet straight back.
 
 ## What's on the disk
 
-The programs of `/bin` and `/sbin` are written in Tryst, but for the
-example `rthreads`, which is in Rust. The cryptography of `ssh`, `sshd`,
-`login` and their like is audited Rust that they call.
+The programs of `/bin` and `/sbin` are written in Tryst. The
+cryptography of `ssh`, `sshd`, `login` and their like is audited Rust
+that they call.
 
 | Kind | Programs |
 |------|----------|
@@ -341,7 +341,7 @@ example `rthreads`, which is in Rust. The cryptography of `ssh`, `sshd`,
 | Network | `ping`, `ifconfig`, `host`, `nc`, `fetch` (an HTTP client), `ssh`, `ssh-keygen` |
 | Users | `id`, `whoami`, `login`, `passwd`, `su` |
 | Daemons, in `/sbin` | `dhcp`, `ntpd`, `sshd`, `httpd` (a static web server, with a site per host name), and `svcd`, which starts all but `ntpd` |
-| Toys and examples | `hello`, `upper`, `echo`, `fail` (exits with 3), `spin` (loops for ever; try Ctrl-C), `mandel` (the Mandelbrot set: arrows move, `+` and `-` zoom), `rthreads` (counts primes on several cores) |
+| Toys and examples | `hello`, `upper`, `echo`, `fail` (exits with 3), `spin` (loops for ever; try Ctrl-C), `mandel` (the Mandelbrot set: arrows move, `+` and `-` zoom), `primes` (counts primes on several cores) |
 
 `/etc/init` lists what starts at boot, and `/etc/svc.d` the daemons
 that run, a file each, copied from `/usr/share/svc`, where they ship
@@ -409,11 +409,11 @@ because the machine exists only as a specification and its emulator.
 
 The kernel is **Tryst**, detrytus's own language, but for assembly at the
 machine's edge and its entropy pool, which is Rust. The programs on
-the disk are Rust or, most of those in `/bin`, Tryst. There is no Rust compiler for the machine
-as such: Rust is compiled as usual to LLVM's intermediate code, and
+the disk are Tryst too, but for the cryptography they call, which is
+Rust. There is no Rust compiler for the machine as such: Rust is compiled as usual to LLVM's intermediate code, and
 detrytus's own tool, `detrytus ll`, translates that to detrytus machine
-code. The programs use **trystd**, trylobite's own small version of
-Rust's standard library. There is no C compiler yet, so no software has
+code. The programs use **trystd**, trylobite's own small standard
+library, named after Rust's. There is no C compiler yet, so no software has
 been ported from elsewhere.
 
 Some things that are missing: a repair mode for `fsck`, SSH

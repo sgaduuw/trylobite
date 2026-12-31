@@ -211,8 +211,8 @@ pipe.
 - **A new program goes in `bin/`, on the disk**, unless another program
   spawns it by number (ping, pong and the servers) or the kernel
   starts it (init); the shell is one too (`bin/sh/main.tst`). The programs
-  of `bin/` are Rust, but for those with a `main.tst`, which are Tryst
-  (below). A Rust one is `no_std` (detrytus `docs/rust.md`), over **trystd**, the system library in
+  of `bin/` and `sbin/` are Tryst (below). What is left in Rust is test
+  programs (`tests/*.rs`) and `tools/fsbench`. A Rust one is `no_std` (detrytus `docs/rust.md`), over **trystd**, the system library in
   `crates/trystd`: a crate every Rust program depends on, with std's
   names for files (`fs`), standard I/O (`io`), arguments (`env`), child
   processes (`process`), sockets and the IP server's setup (`net`), the
@@ -220,8 +220,7 @@ pipe.
   console's foreground (`console`), threads
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
-  trystd::prelude::*;` and `trystd::main!(run);` (`bin/rthreads/main.rs` is
-  the one left).
+  trystd::prelude::*;` and `trystd::main!(run);`.
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),

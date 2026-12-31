@@ -91,7 +91,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
       - name: Toolchain
-        # As in `pytest`: the programs on the tests' disks are Rust.
+        # As in `pytest`.
         run: rustup toolchain install
       - uses: ./.github/actions/detrytus
         id: detrytus
@@ -145,7 +145,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.3
       - name: Toolchain
         # The release rust-toolchain.toml pins, with rust-src and the
-        # target, builds the kernel's Rust and the programs of bin/ and sbin/.
+        # target, builds the kernel's Rust, the programs' cryptography and the
+        # tests' Rust programs.
         run: rustup toolchain install
       - uses: ./.github/actions/detrytus
         id: detrytus
