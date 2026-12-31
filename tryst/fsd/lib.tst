@@ -892,8 +892,8 @@ impl Server {
         }
         let root = self.fs.iget(ROOT_INO)?;
         let name: [Tryte; 3] = [100, 101, 118]; // dev
-        // The Rust's match guard (an inode that is a directory) as a test
-        // in the arm, which Tryst has no guard for.
+        // The directory the disk has, or one made now. An entry of that
+        // name that is no directory is refused.
         let ino = match self.fs.lookup(root, name[..])? {
             Some(ino) => {
                 if !self.fs.iget(ino)?.is_dir() {
