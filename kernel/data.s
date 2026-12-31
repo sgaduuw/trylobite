@@ -33,6 +33,9 @@ take_hold: .word 0                     # ipc.tst, receive: 0 but in tests
 intr_hold: .word 0                     # ipc.tst, interrupted_caller: 0 but in tests
 clear_hold: .word 0                    # ipc.tst, interrupted_caller: 0 but in tests
 info_hold: .word 0                     # procinfo.tst, so_far: 0 but in tests
+pick_hold: .word 0                     # sched.s, pick: ticks, 0 but in tests
+alarm_hold: .word 0                    # sched.tst, wake_sleepers: ticks, 0 but in tests
+down_hold: .word 0                     # sched.tst, wake_sleepers: ticks, 0 but in tests
 free_calls:                            # 1 for a call that runs without K, by
         .word 1                        # its number less SYS_IOCALL (syscall.s,
         .word 1                        # kfree_call; syscall.tst checks it):
@@ -46,6 +49,9 @@ free_calls:                            # 1 for a call that runs without K, by
 ptry_fails: .word 0                    # kernel/lock.s, ptry: 0 but in tests
 free_kills: .word 0                    # trap.s, ktrap's 8: endings it took K for, for tests
 gap_seen:   .word 0                    # ipc.tst, receive: notices it looked again for, for tests
+late_leaves: .word 0                   # sched.s, idle: harts asked to go after pick looked, for tests
+stale_alarms: .word 0                  # sched.tst, wake_sleepers: SIGALRMs whose slot had a new tenant, for tests
+down_early: .word 0                    # down.tst, due: steps that found the stage's time not up, for tests
 klock:  .word 0                        # the kernel lock, K: 0 while free, else the
                                        # hart holding it, from 1 (kernel/lock.s)
 sched_lk:   .word 0                    # SCHED: the run queue, the sleepers' list,

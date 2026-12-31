@@ -9,10 +9,9 @@
 # tables, while this one is in the kernel.
 #
 # A call in free_calls (kernel/data.s) runs without K, s1 = 1 (ktrap,
-# retry), and takes K after it, for what follows: resume, pick, release and
-# schedule are still K's (design 7, C2). Its wait for K is the thread's if
-# it goes on (resume's lfold), ends or yields (krelock), and the hart's alone
-# if it sleeps: another hart may run the thread by then (design 5.2).
+# retry); every other holds it, and gives it after, as resume, pick and
+# schedule run without it (design 7, C2). release is still K's: a call
+# that ended takes it, its wait the thread's (krelock).
 
         .compress
 on_syscall:
@@ -24,32 +23,29 @@ syscall_again:                         # resume runs a call again (retry)
         bne   t0, t1, user_table
         mv    a0, s0
         call  k$on_syscall
-        beqz  s1, 3f
-        mv    s2, a0                   # the outcome, past the take
-        bnez  s2, 1f
-        call  klock_take               # it goes on: resume folds the wait
-        j     resume                   # into it, as for any trap
-1:      li    t0, 1
-        mv    a0, s0
-        bne   s2, t0, 2f
-        li    a0, 0                    # it sleeps: not its wait to count
-2:      call  krelock                  # it sleeps, ends or yields: folded now
-        mv    a0, s2
+        li    t0, 2
+        beq   a0, t0, 2f               # it has ended
+        bnez  s1, 3f
+        call  klock_give               # (leaves a0)
 3:      beqz  a0, resume
         li    t0, 1
         beq   a0, t0, pick             # it sleeps
-        li    t0, 3
-        beq   a0, t0, schedule         # it yields
+        j     schedule                 # it yields
+2:      beqz  s1, release              # it holds K, which release needs;
+        mv    a0, s0                   # one that ran without takes it
+        call  krelock
 
 # release: end the process in s0, return its pages, and bury it
 # (wait.tst). Its saved a0 and a1 say how it ended. The kernel is on its own
 # page table already (ktrap): freeing a page writes the free-list link into
 # its centre word, which in a root table is entry 0, and done while that
 # table is live the next walk would read garbage. Then pick: the record is
-# buried, and may be another hart's to claim. Does not return.
+# buried, and may be another hart's to claim. Holding K, which it gives
+# before pick. Does not return.
 release:
         mv    a0, s0
         call  k$release
+        call  klock_give
         j     pick
 
 # kfree_call: a0 = a system call's number, any word the caller left; a0 =

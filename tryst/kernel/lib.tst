@@ -37,20 +37,35 @@ use proc::Proc;
 use proc::lock_proc;
 use proc::unlock_proc;
 
+// With checks, whether this hart holds K, at the entries that run without it
+// (pick, requeue, wake_one: design 7, C2) and those still K's (the rest
+// below), so a give or take missed on one of kernel/*.s's paths panics rather
+// than racing.
+fn no_k() {
+    debug_assert(!lock::held(kdata::klock()));
+}
+
+fn has_k() {
+    debug_assert(lock::held(kdata::klock()));
+}
+
 // The next process to run, made ST_RUNNING: its record, or 0 when none is
 // ready (kernel/sched.s, pick; stuck says what then).
 pub fn pick() -> Word {
+    no_k();
     sched::pick()
 }
 
 // Process `p`, which ran until preempted or yielded, is ready again
 // (kernel/sched.s, schedule).
 pub fn requeue(p: Word) {
+    no_k();
     sched::requeue(Proc::at(p))
 }
 
 // Nobody is ready: 0 to wait for work, 1 when every process has ended, 2
-// when some wait and nothing can wake them (kernel/sched.s, pick).
+// when some wait and nothing can wake them, -1, SCHED given, when one was
+// queued as it looked (kernel/sched.s, pick).
 pub fn stuck() -> Word {
     sched::stuck()
 }
@@ -100,35 +115,41 @@ pub fn hotplug_events() {
 }
 
 // Ring a hart that waits for work if a process is still ready, as this
-// hart lets the lock go (kernel/trap.s, resume).
+// hart returns to a process (kernel/trap.s, resume).
 pub fn wake_one() {
+    no_k();
     harts::wake_one()
 }
 
 // Devices want attention (kernel/trap.s and sched.s, on hart 0).
 pub fn device_irqs() {
+    has_k();
     devices::interrupts()
 }
 
 // Process or thread `p` has ended (kernel/syscall.s, release).
 pub fn release(p: Word) {
+    has_k();
     wait::release(Proc::at(p))
 }
 
 // Thread `p` faulted at `a`: 1 if it goes on, 0 if it is to end (kernel/trap.s,
 // on_fault).
 pub fn fault(p: Word, cause: Word, a: Word) -> Word {
+    has_k();
     if space::fault(Proc::at(p), cause, a) { 1 } else { 0 }
 }
 
 // The process or thread `p` was found killed: it ends (kernel/trap.s, on_kill).
 pub fn on_kill(p: Word) {
+    has_k();
     thread::on_kill(Proc::at(p))
 }
 
 // Thread `p` may have a signal to take: act on one. 1 when it parks instead, its
 // process stopped, and another is to run (kernel/trap.s, on_signal).
 pub fn take_signal(p: Word) -> Word {
+    has_k();
     // Under PROC: a signal taken may end or stop the process.
     lock_proc();
     let parks = signal::take(Proc::at(p));

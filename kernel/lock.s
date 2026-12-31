@@ -407,6 +407,21 @@ khold:
         j     1b
 2:      ret
 
+# khold_ticks(at): wait as many ticks as the word at a0 says, 0 but in
+# tests (pick_hold, alarm_hold, down_hold): a window that has to outlast
+# work on other harts or a slice, which steps do not measure (MEASURED
+# 2026-12-31: a step of khold's cost under 3 ticks with one other hart
+# busy, some 16 with two). The clock's low word: tests run far below its
+# wrap.
+khold_ticks:
+        lw    t0, 0(a0)
+        blez  t0, 2f
+        csrr  t1, time
+        add   t0, t0, t1
+1:      csrr  t1, time
+        blt   t1, t0, 1b
+2:      ret
+
 # kcount(at): add 1 to the word at a0, a count for tests (gap_seen,
 # kernel/data.s). Not atomic: a count one hart makes in a test.
 kcount:

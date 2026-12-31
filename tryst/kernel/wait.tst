@@ -218,7 +218,7 @@ pub fn release(p: Proc) {
     unlock_proc();
     if buried {
         // If init has died: this may be the one the shutdown waits for.
-        down::step(false);
+        down::step();
     }
 }
 

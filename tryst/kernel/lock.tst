@@ -8,6 +8,7 @@ extern fn lgive_a(lock: Word, rank: Word);
 extern fn lheld(lock: Word) -> Word;
 extern fn khold(at: Word);
 extern fn kcount(at: Word);
+extern fn khold_ticks(at: Word);
 
 // Wait until this hart holds the lock at `lock`, of rank `rank`; out of order
 // is a panic.
@@ -35,6 +36,13 @@ pub fn held(lock: Word) -> bool {
 pub fn hold(at: Word) {
     // SAFETY: kernel/lock.s's: it reads the word only.
     unsafe { khold(at) }
+}
+
+// Wait as many ticks as the word at `at` says, 0 but in tests: a window by
+// time rather than by steps (kernel/lock.s).
+pub fn hold_ticks(at: Word) {
+    // SAFETY: kernel/lock.s's: it reads the word and the clock only.
+    unsafe { khold_ticks(at) }
 }
 
 // Add 1 to the word at `at`, a count for tests (kdata::gap_seen).
