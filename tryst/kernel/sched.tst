@@ -234,7 +234,11 @@ fn wake_sleepers() {
         // With the list as it is to be: it may set the next stage's time. A
         // look without PROC, which down::due takes and looks again under.
         let up = kdata::down_end() <= Time::now();
-        lock::hold_ticks(kdata::down_hold()); // the window, in tests
+        if up {
+            // The window, in tests: only for one that found it up, as one
+            // held from before would step it late, alone.
+            lock::hold_ticks(kdata::down_hold());
+        }
         down::due(up);
     }
 }

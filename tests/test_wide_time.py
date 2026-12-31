@@ -164,8 +164,11 @@ def test_a_sleep_that_ends_just_short_of_h27_ends():
 
 def test_info_and_hartinfo_say_the_clocks_high_word_past_h27():
     # Hart 1 goes and comes back shortly before +H27, and then waits for
-    # work across it: a stretch that counts in full. Hart 2 joins past it,
-    # and its start has a high word too.
+    # work across it, or runs init across it if it picks init up (MEASURED
+    # 2026-12-31: since C3 it may, 666,523 ticks of user time): either
+    # stretch counts in full, so its time is what it waited and ran, but for
+    # a little kernel. Hart 2 joins past it, and its start has a high word
+    # too.
     def look(hart: int, at: str) -> str:
         return f"""
         li    a0, SYS_HARTINFO
@@ -197,10 +200,14 @@ def test_info_and_hartinfo_say_the_clocks_high_word_past_h27():
         lw    t0, after + HI_IDLE
         lw    t1, before + HI_IDLE
         sub   t0, t0, t1               # what it waited in between,
+        lw    t1, after + HI_USER
+        add   t0, t0, t1               # and ran,
+        lw    t1, before + HI_USER
+        sub   t0, t0, t1
         lw    t1, after + HI_TIME
         lw    t2, before + HI_TIME
         sub   a0, t1, t2
-        sub   a0, a0, t0               # ... and what it did not""",
+        sub   a0, a0, t0               # ... and what it did neither""",
         data="""
         .align 1
 info:   .words SYSINFO / 3
@@ -217,7 +224,10 @@ joined: .words HARTINFO / 3
     )
     *said_, busy = said(result)
     assert said_ == [0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1], result.console
-    assert 0 <= busy < 5_000
+    # The kernel's own time is not counted apart (hartinfo has no field for
+    # it): 35,073 ticks of it in the 700,000, MEASURED 2026-12-31, with init
+    # on hart 1. A stretch lost or wrapped at +H27 is most of the 700,000.
+    assert 0 <= busy < 70_000, busy
 
 
 def test_a_sleep_across_and_past_h27_lasts_its_length():

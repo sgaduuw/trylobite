@@ -345,10 +345,12 @@ def test_the_file_server_may_be_gone_too(panics):
 # must step once, or the second skips the next stage's wait, here powering
 # off at the last as if a server were still busy. Three harts, each
 # held between the look and down::due (down_hold) for longer than a slice,
-# so that another's clock finds the time up too. Timing, MEASURED
-# 2026-12-31 plain: harts 1 and 0 came to the hold at 752,936 and 753,020,
-# the stage's time. The precondition below, down_early, says whether two
-# still do.
+# so that another's clock finds the time up too. Only one that found it
+# up is held: a hart that looked a little before, held as long, would step
+# it late and alone (MEASURED 2026-12-31 with C3's timing: 32 looks, none
+# up, down_early 0). Timing, MEASURED 2026-12-31 plain: harts 1 and 0 came
+# to the hold at 752,936 and 753,020, the stage's time. The precondition
+# below, down_early, says whether two still do.
 DOWN_HELD = 30_000  # ticks (khold_ticks)
 
 
