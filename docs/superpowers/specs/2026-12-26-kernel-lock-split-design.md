@@ -870,6 +870,16 @@ so each speedup and each new concurrency is measured and tested alone:
   (`khold_ticks`: a step of `khold` costs a different number of ticks
   with other harts busy), each RED with its fix undone; hart 0 does not
   hold in `pick`, as it takes the events that ask a hart to go.
+
+  MEASURED 2026-12-31, httpbench on coruscant (16 cores; main fc6fb904
+  run before and after, detrytus 2828e87, 7 rounds, seed 340,
+  `--threads --device-latency none`): small went from 252 to 270 req/s
+  at 1 hart (the control, unchanged, rose 2% in the same pass), 853 to
+  951 at 3 and 814 to 1009 at 6, so 6 harts now serve more than 3; big4
+  stayed at 12.3 and 21.4 at 1 and 3 harts and rose from 19.4 to 20.3
+  at 6. `make benchmark` counts 0.8% fewer steps at 1 hart and 1.0%
+  fewer at 3. `SCHED` busy was not measured: the hold probe predates
+  phase B's locks, so section 9's C2 row is tested by throughput alone.
 - **C3.** futex, `send`, `recv`, `notify`, device interrupts.
 - **C4.** Everything else, and `K` itself deleted: `ktrap` and `resume`
   take no global lock, the other harts wait for init on a boot word
