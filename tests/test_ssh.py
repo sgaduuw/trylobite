@@ -1,4 +1,4 @@
-"""bin/ssh, sbin/sshd and bin/ssh-keygen (crates/tryssh): a key made,
+"""bin/ssh, sbin/sshd and bin/ssh-keygen (tryst/tryssh): a key made,
 authorized, and used to reach a shell and run commands, both ends on one
 machine over a loop link, sshd started by /etc/init; users of
 /etc/passwd signing in by key or password and running as themselves."""
@@ -40,7 +40,7 @@ def session(
         input=typed,
         disk=bin_disk(blocks, etc_init=etc_init, **users),
         link="loop",
-        ram_pages=2187,  # three Rust programs with big stacks beside the shell's
+        ram_pages=2187,  # three big programs beside the shell's
         max_steps=3_000_000_000,
     )
     assert result.exit_code == 0, result.console
@@ -78,8 +78,21 @@ def test_ssh_runs_a_command_with_an_authorized_key(shell):
     assert re.search(known, out)
 
 
+def test_text_past_ascii_crosses_in_a_command_and_as_data(shell):
+    # The Rust ssh ended with a panic on the first of these.
+    out = session(
+        shell,
+        "ssh-keygen -C test\n"
+        "cp /.ssh/id_ed25519.pub /.ssh/authorized_keys\nsleep 2000000\n"
+        "echo caf\u00e9 > f\n"
+        "ssh 10.0.0.2 'cat; echo th\u00e9' < f\n",
+        sshd(1),
+    )
+    assert "\ncaf\u00e9\nth\u00e9\n$ " in out
+
+
 def test_a_channel_carries_more_than_its_window(shell):
-    # 1,100,000 octets, past the 1 MiB window tryssh gives (channel.rs,
+    # 1,100,000 octets, past the 1 MiB window tryssh gives (channel.tst,
     # WINDOW): ssh goes on sending only as sshd's window adjusts come
     # back. The file takes 56 blocks, so the disk has 250.
     out = session(
@@ -183,7 +196,7 @@ def test_a_user_with_no_password_cannot_sign_in_with_one(shell):
     assert "$ id\nuid=0(root)" in out
 
 
-SSHUNIMP = ROOT / "tests" / "sshunimp.rs"
+SSHUNIMP = ROOT / "tests" / "sshunimp.tst"
 
 
 def test_sshd_answers_an_unknown_message_with_its_sequence_number(shell):
@@ -202,6 +215,8 @@ def test_sshd_answers_an_unknown_message_with_its_sequence_number(shell):
         programs=(SSHUNIMP,),
     )
     assert "type 199 unimplemented 2\ntype 198 unimplemented 3\n" in out, out
+    # Then a program, with no channel open: CHANNEL_FAILURE, 100.
+    assert "early exec answered 100\n" in out, out
 
 
 def test_each_user_has_their_own_authorized_keys(shell):
@@ -242,3 +257,81 @@ def test_root_and_strangers_cannot_sign_in_with_a_password(shell):
     assert out.count("Permission denied, please try again.\n") == 6
     assert out.count("ssh: 10.0.0.2: permission denied\nsh: exit 255\n") == 2
     assert "$ echo done\ndone\n" in out
+
+
+# A key that is no one's here.
+OTHER_KEY = "AAAAC3NzaC1lZDI1NTE5AAAAIBK0PlHQ1nKSNPNo2MZ8xwMbwXGCxnPAKrAcVV0kq3aB"
+
+
+def test_a_new_host_does_not_damage_the_last_line_of_known_hosts(shell):
+    # The last line has no newline, as an editor may leave it. It pins port
+    # 2222 to a key that is not sshd's, so that is to be refused, before and
+    # after another host is added.
+    out = session(
+        shell,
+        "ssh-keygen -C test\ncp /.ssh/id_ed25519.pub /.ssh/authorized_keys\n"
+        "cp known /.ssh/known_hosts\ntouch e\nsshd -p 2222 -n 2 &\n"
+        "sleep 2000000\n"
+        "ssh -p 2222 10.0.0.2 echo one < e\n"
+        "ssh 10.0.0.2 echo two < e\n"
+        "ssh -p 2222 10.0.0.2 echo three < e\n",
+        sshd(1),
+        known=f"[10.0.0.2]:2222 ssh-ed25519 {OTHER_KEY}",
+    )
+    assert "\ntwo\n" in out, out
+    assert out.count("the key of [10.0.0.2]:2222 has changed") == 2, out
+
+
+def test_a_damaged_key_in_known_hosts_is_not_a_new_host(shell):
+    out = session(
+        shell,
+        "ssh-keygen -C test\ncp /.ssh/id_ed25519.pub /.ssh/authorized_keys\n"
+        "cp octet /.ssh/known_hosts\ntouch e\nsleep 2000000\n"
+        "ssh 10.0.0.2 echo in < e\ncp short /.ssh/known_hosts\n"
+        "ssh 10.0.0.2 echo in < e\ncp none /.ssh/known_hosts\n"
+        "ssh 10.0.0.2 echo in < e\n",
+        sshd(3),
+        octet=f"10.0.0.2 ssh-ed25519 {OTHER_KEY[:-10]}\u022b{OTHER_KEY[-9:]}\n",
+        short=f"10.0.0.2 ssh-ed25519 {OTHER_KEY[:-4]}\n",
+        none="10.0.0.2 ssh-ed25519\n",
+    )
+    assert out.count("the key of 10.0.0.2 has changed") == 3, out
+    assert "\nin\n" not in out, out
+
+
+def test_a_comment_in_known_hosts_is_not_a_key(shell):
+    # The words before "ssh-ed25519" are one list of names, or no names.
+    out = session(
+        shell,
+        "ssh-keygen -C test\ncp /.ssh/id_ed25519.pub /.ssh/authorized_keys\n"
+        "cp known /.ssh/known_hosts\ntouch e\nsleep 2000000\n"
+        "ssh 10.0.0.2 echo in < e\n",
+        sshd(1),
+        known="10.0.0.2,box ssh-rsa AAAAB3NzaC1yc2E= my ssh-ed25519\n",
+    )
+    assert "\nin\n" in out, out
+
+
+def test_known_hosts_that_cannot_be_read_trusts_no_host(shell):
+    out = session(
+        shell,
+        "ssh-keygen -C test\ncp /.ssh/id_ed25519.pub /.ssh/authorized_keys\n"
+        "mkdir /.ssh/known_hosts\ntouch e\nsleep 2000000\n"
+        "ssh 10.0.0.2 echo in < e\n",
+        sshd(1),
+    )
+    assert "ssh: /.ssh/known_hosts: " in out, out
+    assert "\nin\n" not in out, out
+
+
+def test_a_key_that_is_not_base64_is_no_key(shell):
+    # U+022B is a tryte past an octet, which base64ct's u8 arithmetic takes
+    # for an A when it is handed one.
+    out = session(
+        shell,
+        "ssh-keygen -l -f good\nssh-keygen -l -f bad\n",
+        good=f"ssh-ed25519 {OTHER_KEY} good\n",
+        bad=f"ssh-ed25519 {OTHER_KEY[:-10]}\u022b{OTHER_KEY[-9:]} bad\n",
+    )
+    assert out.count("SHA256:") == 1, out
+    assert "ssh-keygen: bad: not an ssh-ed25519 key" in out

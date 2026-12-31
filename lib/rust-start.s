@@ -59,23 +59,6 @@ _start: la    tp, rt$more              # the first thread's own words (syscall)
 # (#241).
         .include "rust-sys.s"
 
-# on_stack(top, f, data): call f(data) on another stack, which starts
-# below top (a word address), and come back to this one: for a thread
-# whose half page of stack is too small (trystd::thread::with_stack).
-on_stack:
-        addi  sp, sp, -6
-        sw    ra, 0(sp)
-        sw    s1, 3(sp)
-        mv    s1, sp                   # this stack, kept across the call
-        mv    sp, a0
-        mv    a0, a2
-        jalr  ra, 0(a1)
-        mv    sp, s1
-        lw    ra, 0(sp)
-        lw    s1, 3(sp)
-        addi  sp, sp, 6
-        ret
-
 # signal_words(sig, frame, run): run(sig, frame), with tp at six words
 # of its own just below sp. A caught signal's handler runs on them, so
 # its calls leave the words of the call the signal cut short, which

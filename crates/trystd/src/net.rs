@@ -243,18 +243,11 @@ impl TcpStream {
         self.fd
     }
 
-    /// The connection a descriptor names, such as one a parent passed as
-    /// standard input (an inetd-style server, sbin/sshd -i). Its peer is
-    /// not known: peer_addr says 0.0.0.0:0.
-    pub fn from_fd(fd: OwnedFd) -> TcpStream {
-        TcpStream::new(fd, SocketAddrV4 { ip: Ipv4Addr::UNSPECIFIED, port: 0 })
-    }
-
     /// A read that waits this long with no data fails with TimedOut,
     /// and leaves the connection as it was; None waits for ever, and
     /// `Some(Duration::ZERO)` is InvalidInput, as std's. The limit is the
     /// connection's (IO_TIMEOUT), so every descriptor and thread on it
-    /// shares it; a stream from `from_fd` starts out knowing none.
+    /// shares it.
     pub fn set_read_timeout(&self, d: Option<Duration>) -> io::Result<()> {
         let ticks = ticks_of(d)?;
         self.limits(ticks, self.write_limit.load(Ordering::Relaxed))?;

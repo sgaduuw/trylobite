@@ -709,16 +709,14 @@ RUST_TARGET = "riscv32imac-unknown-none-elf"
 # by its absolute path, which would make a build differ with the checkout.
 TRYSTD = "root/crates/trystd"  # the system library, a crate
 # Libraries a program may use besides trystd, each added to its project
-# only when its source names it (`tryssh::`), so a tool that does not
+# only when its source names it (`trynum::`), so a tool that does not
 # pays nothing to build them: the dependency line for each.
 # The crates.io dependencies, all trycrypto's, are locked in CRATES_LOCK,
-# which every program project that uses one of CRYPTO starts from.
+# which every program project that uses it starts from.
 LIBRARIES = {
     "trycrypto": 'path = "root/crates/trycrypto"',
-    "tryssh": 'path = "root/crates/tryssh"',
     "trynum": 'path = "root/crates/trynum"',
 }
-CRYPTO = {"trycrypto", "tryssh"}
 CRATES_LOCK = ROOT / "crates" / "trycrypto" / "Cargo.lock"
 _CARGO_TOML = """\
 [package]
@@ -779,7 +777,7 @@ def rust_ir(source: Path) -> list[Path]:
     project.mkdir(parents=True, exist_ok=True)
     toolchain.link_root(project)
     used = libraries_used(source)
-    crypto = CRYPTO.intersection(used)
+    crypto = "trycrypto" in used
     (project / "Cargo.toml").write_text(
         _CARGO_TOML.format(
             name=name,
@@ -901,6 +899,7 @@ TRYST_PREFIX = "prog"
 TRYST_LIBRARY = ROOT / "tryst" / "trystd" / "lib.tst"
 TRYST_OCTETS = ROOT / "tryst" / "octets" / "lib.tst"  # what trystd's net reads
 TRYST_TRYFS = ROOT / "tryst" / "tryfs" / "lib.tst"  # the filesystem, sbin/fsck's
+TRYST_TRYSSH = ROOT / "tryst" / "tryssh" / "lib.tst"  # the SSH protocol
 # What a Tryst program's compiled code calls of its host only if it has a
 # heap, prints with the print forms, makes a system call that gives more
 # than a0, takes calls, catches a signal or starts a thread, and the file of
@@ -918,7 +917,7 @@ TRYST_CALLS = {
 # The Rust it may call, translated for a program that calls one of its
 # `extern "C"` functions. Cryptography only, of which there is to be none of
 # our own.
-TRYST_RUST = ROOT / "lib" / "tryst-password.rs"
+TRYST_RUST = ROOT / "lib" / "tryst-crypto.rs"
 
 
 def tryst_rust(binary: str, names: list[str], out: Path) -> None:
@@ -945,7 +944,10 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
     command += ["--crate", f"layout={layout}", "--crate", f"trystd={TRYST_LIBRARY}"]
     command += ["--crate", f"octets={TRYST_OCTETS}"]
     modules = [source, *program_parts(source).glob("**/*.tst")]
-    if any(re.search(r"\btryfs::", f.read_text()) for f in modules):
+    text = "".join(f.read_text() for f in modules)
+    if re.search(r"\btryssh::", text):
+        command += ["--crate", f"tryssh={TRYST_TRYSSH}"]
+    if re.search(r"\btryfs::", text):
         try:
             ensure_layout(ROOT)
         except BuildError as e:
@@ -958,8 +960,8 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
     host = work / "host.s"
     calls = set(re.findall(r"\w+", body.read_text()))
     asked = [ROOT / "lib" / f for name, f in TRYST_CALLS.items() if name in calls]
-    names = re.findall(r'extern "C" fn (\w+)', TRYST_RUST.read_text())
-    if calls.intersection(names):
+    exports = re.findall(r'extern "C" fn (\w+)', TRYST_RUST.read_text())
+    if names := [name for name in exports if name in calls]:
         rust = work / "rust.s"
         tryst_rust(binary, names, rust)
         asked += [ROOT / "lib" / "tryst-rust.s", rust]
@@ -1019,6 +1021,7 @@ _BUILD_INPUTS = (
     "include",
     "tryst/octets",
     "tryst/tryfs",
+    "tryst/tryssh",
     "tryst/trystd",
     "tools/fs.py",
     "tools/toolchain.py",

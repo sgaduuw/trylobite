@@ -47,13 +47,13 @@ _TRYNUM = (
 # Files the subset's rules do not apply to, with the rules and the reason.
 # The cryptography entries are files that call a crates.io cryptography
 # crate themselves (a `use` or a path call, not a name in a string or
-# comment); callers of trycrypto, such as tryssh, follow the subset.
+# comment); callers of trycrypto follow the subset.
 EXEMPT: dict[str, tuple[frozenset[str], str]] = {
     "kernel/rust/trykern/src/random.rs": (frozenset({"int-binary"}), _CRYPTO),
     "crates/trycrypto/src/lib.rs": (frozenset({"int-binary"}), _CRYPTO),
     "crates/trycrypto/src/password.rs": (frozenset({"int-binary"}), _CRYPTO),
     # trycrypto's bytes and lengths again, as Tryst passes them.
-    "lib/tryst-password.rs": (frozenset({"int-binary"}), _CRYPTO),
+    "lib/tryst-crypto.rs": (frozenset({"int-binary"}), _CRYPTO),
     # A cargo build script runs on the host, never on detrytus: host-only
     # code is exempt from the integer rules and follows the rest.
     "crates/trystd/build.rs": (

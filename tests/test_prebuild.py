@@ -13,7 +13,7 @@ from tools import fs
 
 def test_the_tests_own_programs_are_every_source_beside_them():
     found = {p.name for p in kernel.own_sources()}
-    assert {"rcrypto.rs", "rrandom.rs", "dnsd.tc", "crash.s"} <= found
+    assert {"tstcrypto.tst", "rrandom.rs", "dnsd.tc", "crash.s"} <= found
     assert found == {
         p.name
         for p in kernel.ROOT.joinpath("tests").iterdir()
@@ -23,7 +23,7 @@ def test_the_tests_own_programs_are_every_source_beside_them():
 
 def test_the_programs_that_take_longest_start_first():
     quick = kernel.ROOT / "tests" / "crash.s"
-    crypto = kernel.ROOT / "tests" / "rcrypto.rs"
+    crypto = kernel.ROOT / "tests" / "tstcrypto.tst"
     assert kernel.heaviest_first([quick, crypto]) == [crypto, quick]
 
 

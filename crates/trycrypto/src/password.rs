@@ -36,7 +36,7 @@ fn un_ab64<'a>(src: &str, buf: &'a mut [u8; 64]) -> Option<&'a [u8]> {
 
 /// The hash of `password` with salt `salt` and `rounds` rounds, put in
 /// `out`: its length. No heap, since the Tryst programs that call it
-/// (lib/tryst-password.rs) have one of their own.
+/// (lib/tryst-crypto.rs) have one of their own.
 pub fn hash_with(password: &[u8], salt: &[u8; SALT], rounds: u32, out: &mut [u8; HASH_MAX]) -> usize {
     let mut key = [0u8; KEY];
     pbkdf2::pbkdf2_hmac::<Sha256>(password, salt, rounds, &mut key);

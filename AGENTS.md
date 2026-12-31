@@ -220,8 +220,8 @@ pipe.
   console's foreground (`console`), threads
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
-  trystd::prelude::*;` and `trystd::main!(run);` (`bin/rthreads/main.rs` is a
-  small one, `sbin/sshd/main.rs` a large one).
+  trystd::prelude::*;` and `trystd::main!(run);` (`bin/rthreads/main.rs` is
+  the one left).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
@@ -244,8 +244,8 @@ pipe.
   if it makes a call that answers in more than a0, `lib/tryst-receive.s`
   if it takes other processes' calls, `lib/tryst-catch.s`
   if it catches a signal, `lib/tryst-notice.s` if it takes one as a notice, and `lib/tryst-end-input.s` if one is to end its
-  input, and with the Rust that hashes passwords,
-  `lib/tryst-password.rs`, translated, if it calls that (`TRYST_RUST`),
+  input, and with what it calls of the Rust that has the cryptography,
+  `lib/tryst-crypto.rs`, translated (`TRYST_RUST`),
   and gives it three crates,
   `trystd`, `layout`, the numbers of `include/layout.s`, and `octets`
   (`tryst/octets`), the fields of binary data, and, if its source names
@@ -276,14 +276,15 @@ pipe.
   from `crates/trycrypto`, which re-exports audited `no_std` crates
   (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,
   with `default-features = false`, rather than writing one. A Tryst
-  program has it too: `lib/tryst-password.rs` gives `trycrypto::password`
-  to `tryst/trystd/password.tst` as `extern "C"` functions, with no heap
+  program has it too: `lib/tryst-crypto.rs` gives its primitives
+  to `tryst/trystd/password.tst` and `tryst/tryssh/crypto.tst` as
+  `extern "C"` functions, with no heap
   and no system calls, as neither would be the Tryst program's own.
-  `tools/fs.py` links trycrypto and `crates/tryssh` into a program
-  whose source names them (`LIBRARIES`), builds those crates at
+  SSH's protocol is `tryst/tryssh`, a crate for the programs that name it.
+  `tools/fs.py` builds trycrypto's crates at
   opt-level z, and they are big: curve25519 alone is about 70,000
-  trytes, and its arithmetic needs a thread with a deep stack
-  (`thread::with_stack(177_147, ...)`). Random numbers are
+  trytes, and its arithmetic needs a deep stack, so it belongs on a
+  process's first thread, whose stack grows. Random numbers are
   `trystd::random`, the kernel's `random()`. Userland is meant to
   be Rust, and in time Tryst, so trystd sits on the kernel's calls with no C library
   under it; its numbers come from `include/layout.s`, which its
