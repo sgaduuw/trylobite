@@ -77,10 +77,10 @@ such connection, 3,120 of them in the one page that has most of the
 cryptography, and 669 for the Rust. That is detrytus's to mend, not `sshd`'s.
 
 detrytus 7565ec0 mended it (sgaduuw/detrytus#247), by asking the JIT for code
-only at places that stay the same from one pass to the next. Measured
-2026-12-31 on the same laptop, busy with other work, from the same tree with
-only the emulator changed from 2828e87: signing in takes 1.2 to 1.4 s, where it
-took 9.1 to 12.1 s, and 0.9 s with `--threads`, where it took 2.3 to 2.7 s.
+only at places that are nearly always the same from one pass to the next.
+Measured 2026-12-31 on the same laptop, busy with other work, from the same tree
+with only the emulator changed from 2828e87: signing in takes 1.2 to 1.4 s, where
+it took 9.1 to 12.1 s, and 0.9 s with `--threads`, where it took 2.3 to 2.7 s.
 
 **Checked with OpenSSH 10.2** on the host, both ways: keys, passwords, exit
 codes, a terminal, 306,000 octets of every value but 0 there and back, three
