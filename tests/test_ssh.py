@@ -299,6 +299,19 @@ def test_a_damaged_key_in_known_hosts_is_not_a_new_host(shell):
     assert "\nin\n" not in out, out
 
 
+def test_a_comment_in_known_hosts_is_not_a_key(shell):
+    # The words before "ssh-ed25519" are one list of names, or no names.
+    out = session(
+        shell,
+        "ssh-keygen -C test\ncp /.ssh/id_ed25519.pub /.ssh/authorized_keys\n"
+        "cp known /.ssh/known_hosts\ntouch e\nsleep 2000000\n"
+        "ssh 10.0.0.2 echo in < e\n",
+        sshd(1),
+        known="10.0.0.2,box ssh-rsa AAAAB3NzaC1yc2E= my ssh-ed25519\n",
+    )
+    assert "\nin\n" in out, out
+
+
 def test_known_hosts_that_cannot_be_read_trusts_no_host(shell):
     out = session(
         shell,

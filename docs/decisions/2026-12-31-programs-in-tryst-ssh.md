@@ -55,7 +55,7 @@ host's OpenSSH):
 
 | | Rust | Tryst |
 | --- | ---: | ---: |
-| `ssh`, trytes | 141,840 | 135,093 |
+| `ssh`, trytes | 141,840 | 135,171 |
 | `sshd`, trytes | 155,248 | 151,893 |
 | `ssh-keygen`, trytes | 70,370 | 57,621 |
 | A key made | 9,927,117 | 9,952,006 |
