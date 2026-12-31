@@ -370,9 +370,9 @@ and `derive-debug` is held at its baseline like the others.
   crates directly and convert at their interface, so they are exempt
   from `int-binary` (`EXEMPT` in `tools/subset.py`):
   `kernel/rust/trykern/src/random.rs`, `crates/trycrypto/src/lib.rs`
-  and `crates/trycrypto/src/password.rs`. So is `lib/tryst-password.rs`,
-  which hands the last one's bytes and lengths to Tryst. The rest of `trycrypto`, and
-  every caller of it (`tryssh` included), follows the subset.
+  and `crates/trycrypto/src/password.rs`. So is `lib/tryst-crypto.rs`,
+  which hands their bytes and lengths to Tryst. The rest of `trycrypto`
+  follows the subset.
 - **The crates.io crates,** a known gap. `sha2`, `chacha20`, `poly1305`,
   `curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`, `subtle`,
   `base64ct`, `hmac` and `pbkdf2` are not in the tree and not checked.
@@ -405,14 +405,14 @@ as `tests/test_rust_subset.py::test_the_tree_is_within_its_baseline`.
 and the baseline's:
 
 ```
-sbin/sshd/main.rs: fmt-macro: 23, baseline 22: outside the Rust subset (docs/rust-subset.md)
+bin/rthreads/main.rs: fmt-macro: 23, baseline 22: outside the Rust subset (docs/rust-subset.md)
 ```
 
 means the change added a `format!`, `write!` or `eprintln!` to
-`sbin/sshd/main.rs`. Run the checker on the file to find the line:
+`bin/rthreads/main.rs`. Run the checker on the file to find the line:
 
 ```sh
-cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- sbin/sshd/main.rs
+cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- bin/rthreads/main.rs
 ```
 
 It prints `FILE<TAB>LINE<TAB>RULE` for every violation. Write the code
@@ -420,14 +420,14 @@ the "Instead" column gives. A new file or rule that is not in the
 baseline at all reads the same way, with `baseline 0`.
 
 ```
-sbin/sshd/main.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools/subset.py --update)
+bin/rthreads/main.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools/subset.py --update)
 ```
 
 means the change removed one: good, and the baseline has to say so, or
 the next change could add one back unnoticed. Run `--update` and commit
 the lowered baseline with the change. `--update` only lowers counts and
 drops entries that reach zero, printing each as
-`sbin/sshd/main.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
+`bin/rthreads/main.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
 the baseline.
 
 A count in the baseline is raised by hand only with the reason stated in
@@ -441,14 +441,13 @@ baseline after #223, and why (the plans,
 `docs/superpowers/plans/2026-12-10-programs-trynum.md`):
 
 - **`Arc`, for good** (`alloc-other`): `trystd`'s `sync.rs` (1) and
-  `thread.rs` (3), and `tryssh`'s `transport.rs` (6). Threads that
+  `thread.rs` (3). Threads that
   share a value need its reference count; written by hand it would be
   more `unsafe`, which the subset never asks for. `Arc` is allowed
   where threads share ownership, and nowhere else (ruling 7, agreed by
   the owner 2026-12-08); a new use is a decision for the owner. The
   programs whose threads share a value keep theirs for the same reason
-  (#223, decision 6): `ssh` (4), `sshd` (6),
-  `rthreads` (2), and the tests `rclone` (2) and
+  (#223, decision 6): `rthreads` (2), and the tests `rclone` (2) and
   `rstd` (3).
 - **`trystd`'s own binary values** (`int-binary`, 103 in 11 files).
   Every binary form that had a word twin went in #223, the word forms
@@ -538,7 +537,8 @@ crates reach.
 
 **Per translation** (functions from `core`, from `alloc`, and all
 defined), as counted then: `login`, `passwd`, `su`, `vi`, `sh`,
-`date`, `fetch`, `ntpd`, `ntpctl`, `fsck` and `httpd` have since moved to Tryst.
+`date`, `fetch`, `ntpd`, `ntpctl`, `fsck`, `httpd`, `ssh`, `sshd` and
+`ssh-keygen` have since moved to Tryst.
 
 | | core | alloc | all |
 |---|---:|---:|---:|

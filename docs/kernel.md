@@ -1132,7 +1132,7 @@ hash keeps its rounds, so a later default can be higher. None of it is
 our own: `trycrypto::password` puts the RustCrypto crates' `pbkdf2`,
 `hmac` and `sha2` together, and compares in constant time with
 `subtle`. The programs, which are Tryst, are linked with it
-(`lib/tryst-password.rs`). A password is hashed as UTF-8, also one typed
+(`lib/tryst-crypto.rs`). A password is hashed as UTF-8, also one typed
 at the console with characters past ASCII; past U+4CE2 the console gives
 another character than the one typed. `tools/fs.py hash PASSWORD` makes the same hash on the host
 with Python's hashlib. An empty hash is no password; one that is not a
@@ -1614,7 +1614,7 @@ is a secure shell server (SSH 2, RFCs 4251-4254) on port 22, and
 [COMMAND...]`** its client; both speak to OpenSSH. They speak one modern
 suite and nothing else: curve25519-sha256 key exchange with OpenSSH's
 strict key exchange, ssh-ed25519 keys and chacha20-poly1305@openssh.com.
-The protocol is ours (`crates/tryssh`), the cryptography is not:
+The protocol is ours (`tryst/tryssh`), the cryptography is not:
 `crates/trycrypto` holds audited crates (RustCrypto's sha2, chacha20
 and poly1305, dalek's curve25519, x25519 and ed25519), with random
 numbers from `random()` (call 63). sshd makes its host key,
@@ -1629,7 +1629,7 @@ may write to it; or by password, checked against `/etc/shadow` as
 and root signs in by key only
 (OpenSSH's `PermitRootLogin prohibit-password`); a name that is no
 user's is refused after as long a check as a wrong password. Each
-connection gets a process of its own (`sshd -i`, the connection its standard input),
+connection gets a process of its own (`sshd -i FD`, the connection its descriptor FD),
 which, once the client has signed in, becomes the user for good (their
 groups, group id and user id), goes to their home and runs the command
 it asks for with their shell's `-c`, or the shell, with `USER`,
@@ -1646,8 +1646,9 @@ code, or 255. **`bin/ssh-keygen [-f FILE] [-C COMMENT]`** makes a key
 side's keys work on the other), and `-l -f FILE` prints a key's
 fingerprint, `-y -f FILE` its public line. Keys protected by a
 passphrase are not read. There is no rekeying yet: a second key exchange,
-which OpenSSH starts after about a gigabyte, ends the session. The curve arithmetic wants a deep stack,
-so all three run their work on a thread with 177,147 trytes of it.
+which OpenSSH starts after about a gigabyte, ends the session. Text goes over
+the connection as octets: one from 0 to 255 as it is, any other
+character as its UTF-8.
 svcd starts `/sbin/sshd`, as root (`/usr/share/svc/sshd`, enabled by the build); with `--net user`, detrytus'
 `--forward 2222:22` lets the host's `ssh -p 2222 root@localhost` in,
 and the machine's `ssh 10.0.0.1` reaches the host's own sshd.

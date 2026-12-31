@@ -78,6 +78,19 @@ def test_ssh_runs_a_command_with_an_authorized_key(shell):
     assert re.search(known, out)
 
 
+def test_text_past_ascii_crosses_in_a_command_and_as_data(shell):
+    # The Rust ssh ended with a panic on the first of these.
+    out = session(
+        shell,
+        "ssh-keygen -C test\n"
+        "cp /.ssh/id_ed25519.pub /.ssh/authorized_keys\nsleep 2000000\n"
+        "echo caf\u00e9 > f\n"
+        "ssh 10.0.0.2 'cat; echo th\u00e9' < f\n",
+        sshd(1),
+    )
+    assert "\ncaf\u00e9\nth\u00e9\n$ " in out
+
+
 def test_a_channel_carries_more_than_its_window(shell):
     # 1,100,000 octets, past the 1 MiB window tryssh gives (channel.tst,
     # WINDOW): ssh goes on sending only as sshd's window adjusts come
