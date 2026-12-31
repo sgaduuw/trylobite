@@ -456,7 +456,9 @@ kernel/data.s), and `ktrap` adds the wait once
 it holds the lock, in its hart's window (`lfold`, kernel/lock.s); a
 trap that runs without it waits for it only if the slot was killed
 (`on_kill`), and adds the wait the same way; a wait for
-any other lock is added as its hart resumes a slot, so a wait under
+any other lock is added as the slot leaves `ST_RUNNING` (`kfold`, from
+`Proc::enter`) or as its hart resumes it, and what a hart waits as it
+picks the next is its own (`HI_LOCK`, no slot's), so a wait under
 way counts as kernel time until it ends and neither word ever shows less
 than it did; kernel work is `PI_SYS` less `PI_LOCK`, which one reading
 may show high by a wait not yet ended. The harts' `HI_LOCK` together are

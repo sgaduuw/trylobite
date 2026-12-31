@@ -172,7 +172,7 @@ holds that record's lock too (section 6).
 | Every word, at `claim` | `spawn::claim` clears the whole record (`spawn.tst`) | `PROC` and `P[slot]`; the clear skips `PCB_LOCK`, `PCB_DLOCK` and `PCB_FLOCK`, which a racing walker may hold or wait on, and sets the state through `enter` |
 | `PCB_SPACE` | `claim` | `PROC` and `P[x]`; stable for the life of a tenant, so read without a lock by anyone holding the record alive |
 | `PCB_HART`, `PCB_SLICE`, `PCB_SLICEH` | own hart (`PCB_HART` only inside `resume`'s window) | none: own; `proc` reads `PCB_HART` from other harts, inside a sequence read (5.5) |
-| `PCB_CPU`, `PCB_RAN`, `PCB_TLOCK` | own hart in `ktrap`, `resume`, `krelock` | inside the running hart's `H[h]` window; `proc` reads them in a sequence read of that hart and checks `PCB_HART` is still it (5.5) |
+| `PCB_CPU`, `PCB_RAN`, `PCB_TLOCK` | own hart in `ktrap`, `resume`, `krelock`, `kfold` (from `Proc::enter`, since C4a) | inside the running hart's `H[h]` window; `proc` reads them in a sequence read of that hart and checks `PCB_HART` is still it (5.5) |
 
 ### 3.4 Invariants `K` holds today, beyond mutual exclusion
 

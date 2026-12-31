@@ -80,8 +80,9 @@ pub fn pick() -> Word {
         q.set(PCB_QUEUED, 0);
         give();
         q.lock(); // its state is P[q]'s, taken after SCHED as it comes before it
-        // SAFETY: kernel/lock.s's: the wait for q's record is this hart's,
-        // not q's, which is not in the kernel (PI_LOCK, kfold).
+        // SAFETY: kernel/lock.s's: what this hart waited since its last
+        // fold, the wait for q's record with it, is the hart's, not q's,
+        // which is not in the kernel (PI_LOCK, kfold).
         unsafe { kfold(0) };
         if q.state() == ST_READY {
             q.enter(ST_RUNNING);
