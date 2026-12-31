@@ -14,6 +14,7 @@ from tests.kernel import (
     EXIT,
     GETPID_LOOP,
     LOAD_PAGE_FAULT,
+    PUTC_LOOP,
     REGISTERS,
     ROOT,
     SPAWN_BOTH,
@@ -23,11 +24,13 @@ from tests.kernel import (
     detrytus,
     exit_with,
     kernel_with,
+    printed_through,
     run,
     run_image,
     send_to_2,
     start,
 )
+from tests.test_wait import spin
 from tools import room
 
 
@@ -979,13 +982,16 @@ def test_a_line_longer_than_a_harts_line_prints_whole():
     # A hart's line holds CON_LINE trytes; a longer one goes out as it
     # fills, in order and nothing lost.
     long = "x" * 3000
-    puts = f"""
+    puts = f"""{spin(100_000)}
         la    a1, msg
         li    a0, SYS_PUTS
         sys
         {exit_with("a0")}
 msg:    .string "{long}\\n"
     """
-    result = run(SPAWN_BOTH, puts)
+    # Another hart prints all the while: its lines go out under C too,
+    # between this one's pieces unless it waits for K as puts does (C4a,
+    # putc: docs/superpowers/specs, the lock split).
+    result = run(SPAWN_BOTH, puts, PUTC_LOOP)
     assert result.code_of(1) == 0, result.console
-    assert f"{long}\n" in result.console
+    assert printed_through(result.console, f"{long}\n"), result.console

@@ -172,7 +172,7 @@ holds that record's lock too (section 6).
 | Every word, at `claim` | `spawn::claim` clears the whole record (`spawn.tst`) | `PROC` and `P[slot]`; the clear skips `PCB_LOCK`, `PCB_DLOCK` and `PCB_FLOCK`, which a racing walker may hold or wait on, and sets the state through `enter` |
 | `PCB_SPACE` | `claim` | `PROC` and `P[x]`; stable for the life of a tenant, so read without a lock by anyone holding the record alive |
 | `PCB_HART`, `PCB_SLICE`, `PCB_SLICEH` | own hart (`PCB_HART` only inside `resume`'s window) | none: own; `proc` reads `PCB_HART` from other harts, inside a sequence read (5.5) |
-| `PCB_CPU`, `PCB_RAN`, `PCB_TLOCK` | own hart in `ktrap`, `resume`, `krelock` | inside the running hart's `H[h]` window; `proc` reads them in a sequence read of that hart and checks `PCB_HART` is still it (5.5) |
+| `PCB_CPU`, `PCB_RAN`, `PCB_TLOCK` | own hart in `ktrap`, `resume`, `krelock`; `PCB_TLOCK` also `kfold` (from `Proc::enter`, since C4a) | inside the running hart's `H[h]` window; `proc` reads them in a sequence read of that hart and checks `PCB_HART` is still it (5.5) |
 
 ### 3.4 Invariants `K` holds today, beyond mutual exclusion
 
@@ -415,8 +415,8 @@ the wrap, which under `K` hangs every hart). The open fence is `w, rw`,
 not `w, w`, because `ktrap` and `idle` read a floor inside the window:
 with `w, w` that read could take its value from before the open count,
 and a reader's raise after it would be missed by the hart while passing
-the reader's check. The windows are in `ktrap`, `resume`, `idle`,
-`ksecondary` and `krelock`; none nests, and none calls a reader.
+the reader's check. The windows are in `ktrap`, `resume`, `retry`,
+`idle`, `ksecondary`, `krelock` and `kfold`; none nests, and none calls a reader.
 `harts::start` opens the window of a hart it starts, which is stopped,
 so it is still the only writer, with `fence i, rw` after the `HC_STATE`
 read that found it stopped and `fence w, o` after the close, before the
@@ -434,8 +434,9 @@ move, and one that sees a thread moved away and back sees the new
 window's count. A store outside the window would reopen the hole (the
 review of 17e2a91 found one before the window: a thread moved A, B, A
 could pass a look with torn words). A count per thread would validate
-the thread itself; worth it only if more of its words join the window. Under
-`K` no reader meets an open window: both run under it.
+the thread itself; worth it only if more of its words join the window.
+Since C4a `proc` and `hartinfo` read without `K`, so a reader can meet
+an open window, and spins: a window is a few instructions.
 
 **The floors.** A reader ends a stretch still under way (user mode,
 idle) at the later of its own `now` and the floor, and no later look
@@ -918,7 +919,80 @@ so each speedup and each new concurrency is measured and tested alone:
   counts the same steps within 0.1% at 1 and 3 harts.
 - **C4.** Everything else, and `K` itself deleted: `ktrap` and `resume`
   take no global lock, the other harts wait for init on a boot word
-  instead of on `K` (`kentry`, `ksecondary`).
+  instead of on `K` (`kentry`, `ksecondary`). In four PRs, as each lets
+  paths that hold `K` today race each other, not only the free calls:
+  C4a the time, device and info calls; C4b the address spaces (faults,
+  `brk`, `window`, `thread`, `drive`, `phys`); C4c the descriptors, the
+  names and a process's lifetime (`spawn`, `exit`, `wait`, `kill`,
+  `give`, `fill`, `close`, `lookup`, `register`, `on_kill`, signals,
+  `release`), where invariants 5 and 8 of 3.4 lose `K`; C4d `K` deleted.
+
+  MEASURED 2026-12-31, before C4a, on coruscant (main 282796d1, a hold
+  probe in `ltake` and `lgive` that names `K`'s holder by call number,
+  two runs a row that agree within 0.3 points): on small, `K` is held
+  5.2% of the window at 1 hart, 14.2% at 3 and 17.1% at 6, beside `SCHED`'s
+  1.1, 7.0 and 17.8% and `DEV`'s 2.8, 6.3 and 7.3%; on big4, `K` 2.4, 4.2
+  and 4.4%. At 6 harts on small `arm` holds it 5.3% (12 to 13 ticks a
+  hold), `alarm` 4.0%, `monotonic` 2.8%, `clock` 2.2%, `getcred` 0.8%,
+  `fill`, `close` and `lookup` about 0.5% each; no fault took it. The
+  probe's first version keyed a give by `t1` as C3's did, and in a plain
+  build `pgive` is `lgive_f` with `t1` any word, so P gives were counted
+  as `K`'s (`K` held 121% of a window); keyed by the lock's address
+  since. The rerun gives C3's `SCHED` and `DEV` figures again.
+
+  `puts` and `conout` print a string whole, as they promise, only under
+  `K`, and only while every other printer of a line takes `K` too: a
+  hart's line (`kernel/console.s`) keeps out another hart's lines up to
+  `CON_LINE` code points, a longer `puts` goes out a line at a time and a
+  `conout` a page at a time, each under `C`. So `putc` keeps `K` as well:
+  with it free, a `putc` loop on another hart landed inside both
+  (MEASURED 2026-12-31 at 3 harts, `test_a_line_longer_than_a_harts_line_prints_whole`
+  and `test_a_buffer_across_two_pages_prints_whole_while_another_hart_prints`).
+  No call C4a frees prints (TRACED in its review). Three printers already
+  ran without `K` before it, and can land inside a long line on main too
+  (REASONED; not made to happen): `harts.tst`'s "hart N joined" on the
+  device path (C3), `down.tst`'s line from the timer and idle paths (C2),
+  and `resume`'s `kflush`, which gives `K` before it flushes what a call
+  left in the hart's line (a `putc` without its newline; 14 tries did not
+  make it land). C4d holds `C` across the whole string, its pages found
+  first, as `C` is the last lock, or relaxes what they promise.
+
+  C4a landed (2026-12-31). `free_calls` runs to `SYS_CONOUT`, and
+  `yield`, `getpid`, `hart`, `arm`, `log`, `info`, `proc`, `sleep`,
+  `alarm`, `clock`, `gettid`, `hartinfo`, `monotonic`, `getpgrp`,
+  `getcred`, `random` and `orphaned` run without `K`; `runs_free` names
+  them by a `match`. `proc` takes the slot's lock before it reads what
+  it shows, the signal words with the rest, and returns `E_NOPROC` for a
+  slot that ended since its first look (`proc_hold`, `proc_gone`); a
+  `sleep` killed before its lock is readied as C3's futex was
+  (`sleep_hold`, `killed_sleeps`). Freeing `proc` made a hart wait a
+  while for a record it picks, and those waits went to the next thread
+  `resume` folded into, past its kernel time (`PI_LOCK` above `PI_SYS`
+  in 2,982 looks in 3,000, MEASURED, plain build). So the lock waits fold
+  where they happen: `kfold` (`kernel/lock.s`) from `Proc::enter`, as a
+  thread leaves `ST_RUNNING`, and as `kfold(0)`, the hart's alone, in
+  `pick` after it takes the record. That costs 1.4% more steps at 1 hart
+  (`make benchmark` in the review, 83,197,043 against 82,071,364),
+  nearly all of it `Proc::enter` no longer inlined by the compiler with
+  the call in it (82,196,402 without it): the long-lived fix is the
+  compiler's inline rule, not a guard here (one was tried: still 19
+  calls).
+
+  MEASURED 2026-12-31 on coruscant, the hold probe of C4's figures
+  above (two runs a row): on small, `K` is held 1.2% of the window at 1
+  hart, 1.7 to 1.8% at 3 and 2.1% at 6, against 5.2, 14.2 and 17.1%
+  before; on big4, 0.1 to 0.2%. `arm`, `alarm`, `clock`, `monotonic` and
+  `getcred` are gone from its holders, which are now `fill`, `close`,
+  `lookup` and `reserve` (C4c's). `SCHED` and `DEV` did not change, and
+  `SCHED` at 6 harts on small is still held 18 to 22%. httpbench (main
+  23df034e before and after, detrytus 3583368a, 7 rounds, seed 340,
+  `--threads --device-latency none`): small 279 to 271 req/s at 1 hart
+  (the control 275 to 273), 1023 to 1012 at 3 and 1025 to 1030 at 6;
+  big4 12.5 to 12.1, 21.4 to 21.7 and 19.9 to 20.3. At 1 hart small
+  fell 3%, more than the control's 0.7% and the 1.4% more steps (not
+  traced further); at 3 and 6 harts throughput did not move beyond the
+  spread. With `K` this rarely held, what 3 and 6 harts queue on is
+  `SCHED` (REASONED from the hold probe; not measured as throughput).
 
 A path without `K` runs beside paths that still take it; that is safe
 because every shared word is guarded by its owning lock in both

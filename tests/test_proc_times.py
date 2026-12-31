@@ -198,9 +198,10 @@ def lock_free(path: str, start: str, end: str = "call  klock_take") -> str:
 
 
 def test_what_runs_without_the_lock_writes_only_when_it_stopped():
-    # proc and hartinfo read the counts under the kernel lock, so a count
-    # kept under it never goes back between two readings. What a hart does
-    # before it holds the lock (ktrap's prologue, idle after its wfi) only
+    # proc and hartinfo read the counts a hart keeps in its window, between
+    # two looks at its sequence count (design 5.5), so a count kept there
+    # never goes back between two readings. What a hart does outside a
+    # window (ktrap's prologue, idle after its wfi) only
     # leaves the time it stopped in one word, which a reader takes as the
     # end of the stretch; a count written there would let a reading land
     # between its words and fall by a whole stretch (the review of d029d13).
@@ -227,7 +228,8 @@ HARTS_BUSY = f"""
         li    a1, 2
         sys
         li    s1, {SPIN // 10}
-1:      li    a0, SYS_GETPID
+1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)
+        li    a1, -1
         sys
         addi  s1, s1, -1
         bnez  s1, 1b
@@ -265,7 +267,8 @@ hinfo:  .words HARTINFO / 3
 
 CALLS_FOREVER = """
         .gp   USER_GP
-1:      li    a0, SYS_GETPID
+1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)
+        li    a1, -1
         sys
         j     1b
 """
@@ -274,11 +277,18 @@ CALLS_FOREVER = """
 # The same, with nobody calling: init only counts down, its children spin.
 # Harts still meet at the lock now and then (at boot, on timer ticks).
 HARTS_QUIET = HARTS_BUSY.replace(
-    "1:      li    a0, SYS_GETPID\n        sys\n        addi  s1, s1, -1",
+    "1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)\n"
+    "        li    a1, -1\n        sys\n        addi  s1, s1, -1",
     "1:      addi  s1, s1, -1",
 )
 assert HARTS_QUIET != HARTS_BUSY
 SPINS_FOREVER = "1:      j     1b"
+YIELDS_FOREVER = """
+        .gp   USER_GP
+1:      li    a0, SYS_YIELD
+        sys
+        j     1b
+"""
 
 
 def harts_counts(init: str, child: str, harts: int) -> list[tuple[int, ...]]:
@@ -358,7 +368,8 @@ def test_a_hart_running_a_process_counts_the_stretch_it_is_in(harts):
 
 
 # A server whose client calls it without a pause traps into receive over
-# and over, and often waits there for the lock that init's proc holds. A
+# and over, and often waits there for its client's record, which init's
+# proc holds. A
 # look in that wait must count its stretch of user mode up to the trap
 # (its hart's hart_left), as the next look does once the stretch is counted: up to
 # now, the next look would show less. Init looks at it LOOKS times and
@@ -766,7 +777,8 @@ LOCKS_BUSY = f"""
         li    a1, 2
         sys
         li    s1, {SPIN // 10}
-1:      li    a0, SYS_GETPID
+1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)
+        li    a1, -1
         sys
         addi  s1, s1, -1
         bnez  s1, 1b
@@ -827,9 +839,9 @@ def test_each_process_counts_its_own_waits_for_the_lock(harts):
     assert sum(lock for lock, _ in procs) <= sum(harts_lock), (procs, harts_lock)
 
 
-# Init looks at a client that calls a server for ever LOOKS times: it
-# prints how many looks had PI_LOCK fall, how many had it above PI_SYS,
-# and the last PI_LOCK.
+# Init looks at the second process it starts LOOKS times: it prints how
+# many looks had PI_LOCK fall, how many had it above PI_SYS, and the last
+# PI_LOCK.
 LOOK_AT_LOCK = f"""
         .gp   USER_GP
         li    a0, SYS_SPAWN
@@ -871,13 +883,41 @@ pinfo:  .words PROCINFO / 3
 """
 
 
+def test_the_callers_call_one_that_takes_k():
+    # HARTS_BUSY, CALLS_FOREVER and LOCKS_BUSY make harts wait for K with
+    # fdflags: a call that skipped it (free_calls) would wait for nothing.
+    text = (ROOT / "kernel/data.s").read_text()
+    words = []
+    for line in text[text.index("free_calls:") :].splitlines():
+        code = line.split("#")[0].removeprefix("free_calls:").strip()
+        if code.startswith(".word"):
+            words += code.removeprefix(".word").split(",")
+        elif code:
+            break  # the next label: the table has ended
+    assert len(words) == L["SYS_CONOUT"] + 1, words  # read whole
+    assert int(words[L["SYS_FDFLAGS"]]) == 0, "fdflags runs without K: pick another"
+
+
+# Two callers that wait for K, on three harts: the one looked at waits in
+# its own calls. A client of a server, whose own calls hardly wait: what
+# its hart waited as it picked it (its record, which init's proc holds)
+# went to its PI_LOCK until pick's kfold(0) (kernel/lock.s), past its
+# PI_SYS 2,982 looks in 3,000 (MEASURED 2026-12-31, plain build). And a
+# yielder, whose only waits are for its own record in yield's requeue
+# before it leaves ST_RUNNING: without Proc::enter's kfold they went to
+# the hart as it picked, and its PI_LOCK stayed 0 (the review of 43c13b10).
 @pytest.mark.parametrize("harts", [3], indirect=True)
-def test_a_process_lock_waits_never_go_back_or_past_its_kernel_time(harts):
-    result = run(
-        LOOK_AT_LOCK, SERVER, CLIENT, harts=harts, files=True, max_steps=400_000_000
-    )
+@pytest.mark.parametrize("pair", ["callers", "client", "yielder"])
+def test_a_process_lock_waits_never_go_back_or_past_its_kernel_time(harts, pair):
+    progs = {
+        "callers": (CALLS_FOREVER, CALLS_FOREVER),
+        "client": (SERVER, CLIENT),
+        "yielder": (SPINS_FOREVER, YIELDS_FOREVER),
+    }[pair]
+    result = run(LOOK_AT_LOCK, *progs, harts=harts, files=True, max_steps=400_000_000)
     fell, above, last = said(result)[:3]
-    assert last > 0, result.console  # it did wait, so the looks saw waits end
+    if pair != "client":
+        assert last > 0, result.console  # it did wait, so the looks saw waits end
     assert (fell, above) == (0, 0), result.console
 
 

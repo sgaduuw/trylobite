@@ -3738,10 +3738,10 @@ def test_a_callers_time_in_calls_never_goes_back_as_its_call_is_taken():
     # take moves s1 to ST_REPLY, adds that stretch to PCB_TCALL and starts
     # another: read across it without s1's lock, the stretch counts twice,
     # and the second look, later, shows less time in calls than the first.
-    # Under s1's lock the take waits for the look. proc runs under K, and a
-    # hart's tick takes K, so s2 is in receive before the look and is held
-    # there (take_hold) until it is under way: spinning in user mode, it
-    # would stop at its tick until the look was done. s2 exits with the clock
+    # Under s1's lock the take waits for the look. s2 begins to receive as
+    # init looks, both spinning to LOOK_AT, and is held there (take_hold)
+    # until the look is under way; the asserts below check that it took
+    # inside the look's window rather than trust the order. s2 exits with the clock
     # as it began to receive, and holds the call until both looks are done.
     server = f"""
         .gp   USER_GP

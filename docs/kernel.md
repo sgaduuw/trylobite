@@ -449,16 +449,21 @@ waited for the kernel's locks. A slot waits for the kernel lock as it
 enters the kernel from user mode, but for a timer trap, a device
 interrupt and a call that runs without it (`send`, `recv`, `notify`,
 `futex`, `call`, `receive`, `reply`, `read`, `write`, `iocall` and the
-copies, `free_calls` in kernel/data.s), and `ktrap` adds the wait once
+copies; `yield`, `sleep`, `alarm`, `clock`, `monotonic`, `arm`,
+`random`, `log`, `info`, `proc`, `hartinfo`, `getpid`,
+`gettid`, `hart`, `getpgrp`, `getcred` and `orphaned`: `free_calls` in
+kernel/data.s), and `ktrap` adds the wait once
 it holds the lock, in its hart's window (`lfold`, kernel/lock.s); a
 trap that runs without it waits for it only if the slot was killed
 (`on_kill`), and adds the wait the same way; a wait for
-any other lock is added as its hart resumes a slot, so a wait under
+any other lock is added as the slot leaves `ST_RUNNING` (`kfold`, from
+`Proc::enter`) or as its hart resumes it, and what a hart waits as it
+picks the next is its own (`HI_LOCK`, no slot's), so a wait under
 way counts as kernel time until it ends and neither word ever shows less
 than it did; kernel work is `PI_SYS` less `PI_LOCK`, which one reading
 may show high by a wait not yet ended. The harts' `HI_LOCK` together are
 at least the slots' `PI_LOCK` together: a hart also waits with no slot,
-after its `wfi` and as it starts. A process's name is the
+after its `wfi`, as it starts and as it picks. A process's name is the
 last part of the first argument `spawnw` gave it (`/bin/ps` is `ps`), or
 for a program of the kernel image what it gave `name` as it started:
 `init`, `consd`, `diskd`, `fsd`, `piped`, `netd`, `ipd`. Init starts

@@ -53,7 +53,7 @@ kfree_call:
         mv    t0, a0
         li    a0, 0
         bltz  t0, 1f
-        li    t1, SYS_FUTEX + 1        # free_calls' words: futex is the last
+        li    t1, SYS_CONOUT + 1       # free_calls' words: conout is the last
         bge   t0, t1, 1f
         shi   t0, t0, 1                # a word is three trytes
         la    t1, free_calls

@@ -206,7 +206,8 @@ klock_give_f:
 #
 # hopen, hclose: this hart's window, around its writes, t5 its entry in
 # the hart tables, which each caller computes once for its window
-# (ktrap, resume, idle, krelock). None nests, and none calls a reader.
+# (ktrap, resume, retry, idle, krelock, kfold). None nests, and none
+# calls a reader.
 # The open count is ordered before the window's reads and writes (fence
 # w, rw: ktrap's and idle's reads of a floor must not take a value from
 # before it, design section 5.5), and the writes before the closed
@@ -258,8 +259,8 @@ hclose_f:
 # For the kernel's Tryst (tryst/kernel/lock.tst), a reader of hart k's
 # words (its entry in the hart tables, k = hart + HART_MAX):
 # seq_begin(k): its count once no window is open, before the reads that
-# follow. A window is a few instructions with no wait in it, so it spins.
-# (While K stands no reader meets one open: both are under K.)
+# follow. A window is a few instructions with no wait in it, so it spins
+# (proc and hartinfo read without K since C4a, and meet open ones).
 # A hart never reads its own words in its own window (checked).
 # seq_same(k, s): 1 if the count is still s, after the reads before it.
 # floor_raise(at, now): the word at `at` raised to later(it, now), as one
@@ -311,14 +312,16 @@ floor_raise:
 # folds into the thread that
 # trapped, resume into the one it runs, idle and a starting hart
 # (ksecondary) into none.
-# ponytail: a call that blocks leaves what it waited after ktrap's fold to
-# the next fold on this hart: the next thread it resumes, or none if it
-# idles first. The finer locks wait since C1b, so a few ticks can land on
-# the wrong thread's PI_LOCK; fold where it blocks if that must be exact.
+# A call that blocks has what it waited after ktrap's fold folded into
+# it as it leaves ST_RUNNING (kfold, from Proc::enter), and pick folds
+# what the hart waited since into the hart alone (kfold(0)); resume's
+# fold keeps a call's waits that did not block, and wake_one's and
+# kflush's.
 # A build with checks panics on a fold into a thread whose PCB_HART is not
 # this hart: proc validates the thread's words against that hart's count
-# (design section 5.5), so a fold elsewhere would pass it torn. Not met
-# today; it guards the move above. Clobbers t0, t1, t3, t4.
+# (design section 5.5), so a fold elsewhere would pass it torn. Not met:
+# kfold folds only into a thread whose PCB_HART is this hart. Clobbers
+# t0, t1, t3, t4.
 lfold_c:                               # with checks: this hart's thread
         beqz  t2, lfold_f
         lw    t0, PCB_HART(t2)
@@ -398,6 +401,44 @@ krelock:
         call  hclose
         mv    ra, a1
         ret
+
+# kfold(thread): if the thread at a0 runs on this hart, what the hart
+# waited for locks since its last fold goes to its PCB_TLOCK now
+# (Proc::enter, as it leaves ST_RUNNING), not to the next thread resume
+# folds into: a call that blocks keeps its own waits, inside its kernel
+# time (PI_LOCK never past PI_SYS). With a0 0, to the hart's alone: pick
+# folds so, after it takes a ready thread's record, all the hart waited
+# since the last fold (the blocked call's tail, due's, pick's SCHED and
+# the record), none of it the picked thread's, which is not in the kernel
+# then. C4a's proc, without K, holds a record a while that the pick of it
+# waits for, so these waits stopped being a few ticks (lfold's note;
+# tests/test_proc_times.py). "Runs on this hart" is ST_RUNNING and
+# PCB_HART this hart: a thread another hart has picked is ST_RUNNING with
+# PCB_HART still its old hart until resume, so a caller enters only self
+# while it runs, or a thread that is not ST_RUNNING. Nothing owed (the
+# common case, and always at one hart), no window: only this hart touches
+# its lock_owed (ltake adds, lfold empties, kfold looks), with interrupts
+# off in the kernel.
+kfold:
+        addi  t5, tp, HART_MAX
+        shi   t5, t5, 1
+        la    t1, lock_owed
+        add   t1, t1, t5
+        lw    t1, 0(t1)
+        beqz  t1, 1f
+        beqz  a0, 2f
+        lw    t0, PCB_STATE(a0)
+        li    t1, ST_RUNNING
+        bne   t0, t1, 1f
+        lw    t0, PCB_HART(a0)
+        bne   t0, tp, 1f
+2:      mv    a1, ra
+        call  hopen
+        mv    t2, a0
+        call  lfold
+        call  hclose
+        mv    ra, a1
+1:      ret
 
 # khold(at): wait as many steps as the word at a0 says, 0 but in tests, so
 # that another hart may act in a window (copy_hold, call_hold, take_hold,

@@ -2,7 +2,10 @@
 // or writes one under the lock kernel/data.s names for it (the accessors'
 // SAFETY notes predate the split and say the kernel lock: #234's phase B
 // put every word under its own; the words a call without K touches, phase
-// C1, are SCHED's, taken for them, by an audit of the call paths).
+// C1, are SCHED's, taken for them, by an audit of the call paths). info
+// reads load_avg, ticks, ram_pages and free_count with no lock at all
+// since C4a (booted under CLOCK): a word each, racy by design (the lock
+// split, section 3.1).
 
 use globals;
 use lock;
@@ -101,6 +104,21 @@ pub fn recv_hold() -> Word {
 pub fn killed_sleeps() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::killed_sleeps) as Word }
+}
+
+pub fn proc_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::proc_hold) as Word }
+}
+
+pub fn sleep_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::sleep_hold) as Word }
+}
+
+pub fn proc_gone() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::proc_gone) as Word }
 }
 
 pub fn stale_alarms() -> Word {

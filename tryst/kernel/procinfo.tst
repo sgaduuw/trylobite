@@ -87,8 +87,15 @@ pub fn info(p: Proc) -> Word {
     // q's state, its PCB_T words and its name are its lock's (Proc::enter
     // writes the first two together, and a call without K enters a state
     // under it alone, design 7, C1): taken for them, so the times it shows
-    // never go back.
+    // never go back. Without K (C4a) the slot may have ended and been reaped
+    // since the look above, so it is looked at again under its lock.
+    lock::hold_ticks(kdata::proc_hold()); // the window, in tests
     q.lock();
+    if q.state() == ST_EXITED {
+        lock::count(kdata::proc_gone()); // for tests: it came this way
+        q.unlock();
+        return E_NOPROC;
+    }
     let mut state = q.state();
     if state != ST_ZOMBIE && state != ST_DYING && q.space().halted() {
         state = ST_STOPPED; // whatever its threads are doing, it is stopped
@@ -107,15 +114,17 @@ pub fn info(p: Proc) -> Word {
     for k in 0..PROC_NAME {
         store_tryte(b.at(PI_NAME + k), load_tryte(q.addr() + PCB_NAME + k));
     }
-    q.unlock();
     // Signals: the slot's own mask, as a thread's is its own, and its
     // process's actions (consd's SIGTTIN decides by them). Read without the
     // PROC they are under (design 3.3), as are the parent and halted above:
     // a word each (halted two, read as one answer), and what consd decides
-    // by them is old by the time this returns, with PROC or without.
+    // by them is old by the time this returns, with PROC or without. But
+    // under q's lock, as the rest: without K (C4a) the slot could be reaped
+    // and claimed after it, and its space be another tenant's.
     store(b.at(PI_SIGMASK), q.get(PCB_SIGMASK));
     store(b.at(PI_SIGIGN), q.space().get(PCB_SIGIGN));
     store(b.at(PI_SIGCATCH), q.space().get(PCB_SIGCATCH));
+    q.unlock();
     0
 }
 
@@ -219,6 +228,7 @@ pub fn sleep(p: Proc) -> bool {
     if Time::now() >= p.until() {
         return false; // that time has come
     }
+    lock::hold_ticks(kdata::sleep_hold()); // a kill's window, in tests
     p.lock();
     p.enter(ST_SLEEP); // its saved a1 and a2 keep the time
     sched::sleeps_until(p, p.until()); // SCHED, after P (design 6)

@@ -43,6 +43,7 @@ use word::store;
 
 extern fn ksched_take();
 extern fn ksched_give();
+extern fn kfold(at: Word);
 
 // Take and give SCHED (kernel/lock.s, which builds in the lock and its rank:
 // a call of lock::take would be one call more on every path that takes it).
@@ -79,6 +80,10 @@ pub fn pick() -> Word {
         q.set(PCB_QUEUED, 0);
         give();
         q.lock(); // its state is P[q]'s, taken after SCHED as it comes before it
+        // SAFETY: kernel/lock.s's: what this hart waited since its last
+        // fold, the wait for q's record with it, is the hart's, not q's,
+        // which is not in the kernel (PI_LOCK, kfold).
+        unsafe { kfold(0) };
         if q.state() == ST_READY {
             q.enter(ST_RUNNING);
             q.unlock();
