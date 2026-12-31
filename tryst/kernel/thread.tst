@@ -109,6 +109,7 @@ pub fn after(t: Proc, own: Proc) -> Proc {
 // and the caller's gp, in a slot of its own; its number, or E_NOSLOT. Under PROC:
 // the slot, and THREADS, which bury counts down.
 pub fn start(p: Proc) -> Word {
+    lock::hold_ticks(kdata::start_hold()); // an end's window, in tests
     lock_proc();
     let r = starts(p);
     unlock_proc();

@@ -40,6 +40,8 @@ futex_hold: .word 0                    # thread.tst, futex: ticks, 0 but in test
 recv_hold: .word 0                     # ipc.tst, recv: ticks, 0 but in tests
 proc_hold: .word 0                     # procinfo.tst, info: ticks, 0 but in tests
 sleep_hold: .word 0                    # procinfo.tst, sleep: ticks, 0 but in tests
+grow_hold: .word 0                     # space.tst, window, brk, grow_stack: ticks, 0 but in tests
+start_hold: .word 0                    # thread.tst, start: ticks, 0 but in tests
 free_calls:                            # 1 for a call that runs without K, by
         .word 0, 1, 1, 1, 0, 1, 0, 0, 1 # its number, 0 to SYS_CONOUT (syscall.s,
         .word 0, 0, 0, 0, 0, 0, 0, 0, 0 # kfree_call; syscall.tst checks it):
@@ -61,6 +63,8 @@ stale_alarms: .word 0                  # sched.tst, wake_sleepers: SIGALRMs whos
 down_early: .word 0                    # down.tst, due: steps that found the stage's time not up, for tests
 killed_sleeps: .word 0                 # signal.tst, interrupt_sleeper: sleeps found killed, for tests
 proc_gone: .word 0                     # procinfo.tst, info: slots found free under their lock, for tests
+pages_back: .word 0                    # space.tst, map: pages given back, another's entry first, for tests
+start_refused: .word 0                 # thread.tst, start: threads refused an ending process, for tests
 klock:  .word 0                        # the kernel lock, K: 0 while free, else the
                                        # hart holding it, from 1 (kernel/lock.s)
 sched_lk:   .word 0                    # SCHED: the run queue, the sleepers' list,

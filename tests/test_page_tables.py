@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.kernel import build, exit_with, kernel_with, run_image
+from tests.kernel import build, exit_with, kernel_with, run_image, wait_for
 from tests.test_ipc import window
 
 # window() asks whether the window has a page before it takes one; without
@@ -199,3 +199,66 @@ def test_the_checked_ci_runs_the_page_table_tests():
     )[0]
     run = next(line for line in step.splitlines() if line.strip().startswith("run:"))
     assert "tests/test_page_tables.py" in run.split()
+
+
+# Without K (C4b) the races above are real: two threads of one process ask,
+# on two harts, for the same window, the same heap or the same stack page,
+# each held after its look (grow_hold) so that the other looks too and both
+# map. map gives the second page back (pages_back counts it, the test's
+# precondition), and init, which reads the free pages before it spawns the
+# process and after it waits for it, exits with how many went: none, every
+# page the process took came back.
+RACES = {
+    "window": "li    a0, SYS_WINDOW\n        li    a1, 2\n        sys",
+    "brk": "li    a0, SYS_BRK\n        li    a1, V_USER + 9842 + 2 * PAGE\n        sys",
+    "stack": "li    t0, V_USER - PAGE / 2 - 3 * PAGE + 1\n        sw    zero, 0(t0)",
+}
+TWO_THREADS = """
+        .gp   USER_GP
+        li    a0, SYS_THREAD
+        la    a1, other
+        li    a2, V_USER - 6000
+        li    a3, 0
+        li    a4, 0
+        sys
+        mv    s1, a0
+        {op}
+        li    a0, SYS_JOIN
+        mv    a1, s1
+        li    a2, JOIN_WAIT
+        sys
+        {exit}
+other:  {op}
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+"""
+FREE_AROUND = f"""
+        {FREE.format(reg="s2")}
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {FREE.format(reg="s3")}
+        sub   a1, s2, s3
+        {exit_with("a1")}
+        .align 1
+info:   .words SYSINFO / 3
+"""
+GROW_HELD = 1_500_000  # ticks: the other thread looks long before
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+@pytest.mark.parametrize("race", sorted(RACES))
+def test_two_threads_that_grow_the_same_pages_lose_none(race, harts):
+    child = TWO_THREADS.format(op=RACES[race], exit=exit_with("zero"))
+    kernel = kernel_with(
+        "data.s", "grow_hold: .word 0", f"grow_hold: .word {GROW_HELD}"
+    )
+    image = build(FREE_AROUND, child, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=40_000_000)
+    assert result.code_of(1) == 0, result.console[-300:]
+    (back,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
+    assert back >= 1, back  # precondition: both mapped, one gave its page back
+    assert result.code_of(0) == 0, result.console[-300:]  # pages gone for good

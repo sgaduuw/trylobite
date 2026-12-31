@@ -92,6 +92,8 @@ fn map(own: Proc, e: Word, page: Word) {
     let mapped = put(own, e, entry_of(page, USER_FLAGS));
     if mapped {
         own.set(PCB_MAPPED, own.get(PCB_MAPPED) + 1);
+    } else {
+        lock::count(kdata::pages_back()); // for tests: the race was run
     }
     pages::unlock();
     if !mapped {
@@ -184,6 +186,7 @@ pub fn grow_stack(own: Proc, need: Word) -> bool {
     if need <= have {
         return true;
     }
+    lock::hold_ticks(kdata::grow_hold()); // another thread's window, in tests
     if need > -STACK_LEAF || !pages::reserve(need - have) {
         return false;
     }
@@ -264,6 +267,7 @@ pub fn window(p: Proc) -> Word {
     if window_page(own, k) != 0 {
         return 0;
     }
+    lock::hold_ticks(kdata::grow_hold()); // another thread's window, in tests
     if !pages::reserve(1) {
         return E_NOMEM;
     }
@@ -287,6 +291,9 @@ pub fn brk(p: Proc) -> Word {
             return E_INVAL;
         }
         need = builtin::max(have, (end - start + PAGE - 1) / PAGE);
+    }
+    if need > have {
+        lock::hold_ticks(kdata::grow_hold()); // another thread's window, in tests
     }
     if !pages::reserve(need - have) {
         return E_NOMEM;

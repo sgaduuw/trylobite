@@ -188,6 +188,45 @@ def test_a_kill_between_a_sleeps_test_and_its_sleep_ends_it(call, harts):
     assert came == 1, came  # precondition: the kill landed in the window
 
 
+# A thread started without K (C4b) can meet its process's end: a kill on
+# another hart after ktrap's look at PCB_KILLED and before start takes PROC
+# has marked every thread killed, and a thread started after that would
+# run on, unkilled, and the process never end. start refuses it under PROC
+# (start_refused counts it, the test's precondition: the kill landed in the
+# window, start_hold), and the caller goes at resume, killed.
+STARTS = f"""
+        .gp   USER_GP
+        li    a0, SYS_THREAD
+        la    a1, other
+        li    a2, V_USER - 6000
+        li    a3, 0
+        li    a4, 0
+        sys
+        li    a1, 3
+        {EXIT}
+other:  {FOREVER}
+"""
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_kill_as_a_thread_starts_ends_the_process(harts):
+    kernel = kernel_with("data.s", "start_hold: .word 0", f"start_hold: .word {HELD}")
+    until = """
+1:      csrr  t0, time
+        li    t1, 400000
+        blt   t0, t1, 1b"""
+    image = build(
+        spawn_and_wait(before_wait=until + "\n        " + kill("s1")),
+        STARTS,
+        kernel=str(kernel),
+    )
+    result = run_image(image, harts=harts, max_steps=40_000_000)
+    assert result.exit_code == 0, result.console[-300:]
+    assert result.code_of(0) == 1000 * WAIT_KILLED + SIGKILL, result.console[-300:]
+    (came,) = result.words([image.labels["start_refused"] + image.symbols["KOFF"]])
+    assert came == 1, came  # precondition: the kill landed in the window
+
+
 def test_kill_refuses_a_process_that_is_not_a_child():
     init = f"""
         li    a0, SYS_KILL
