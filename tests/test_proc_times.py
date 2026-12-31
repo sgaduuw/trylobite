@@ -831,9 +831,9 @@ def test_each_process_counts_its_own_waits_for_the_lock(harts):
     assert sum(lock for lock, _ in procs) <= sum(harts_lock), (procs, harts_lock)
 
 
-# Init looks at a client that calls a server for ever LOOKS times: it
-# prints how many looks had PI_LOCK fall, how many had it above PI_SYS,
-# and the last PI_LOCK.
+# Init looks at the second process it starts LOOKS times: it prints how
+# many looks had PI_LOCK fall, how many had it above PI_SYS, and the last
+# PI_LOCK.
 LOOK_AT_LOCK = f"""
         .gp   USER_GP
         li    a0, SYS_SPAWN
@@ -875,13 +875,19 @@ pinfo:  .words PROCINFO / 3
 """
 
 
+# Two callers that wait for K, on three harts: the one looked at waits in
+# its own calls. And a client of a server, whose own calls hardly wait:
+# what its hart waits for others' records, its server's reply and the pick
+# of it, went to its PI_LOCK until kfold (kernel/lock.s), past its
+# PI_SYS 2,982 looks in 3,000 (MEASURED 2026-12-31, plain build).
 @pytest.mark.parametrize("harts", [3], indirect=True)
-def test_a_process_lock_waits_never_go_back_or_past_its_kernel_time(harts):
-    result = run(
-        LOOK_AT_LOCK, SERVER, CLIENT, harts=harts, files=True, max_steps=400_000_000
-    )
+@pytest.mark.parametrize("pair", ["callers", "client"])
+def test_a_process_lock_waits_never_go_back_or_past_its_kernel_time(harts, pair):
+    progs = (CALLS_FOREVER, CALLS_FOREVER) if pair == "callers" else (SERVER, CLIENT)
+    result = run(LOOK_AT_LOCK, *progs, harts=harts, files=True, max_steps=400_000_000)
     fell, above, last = said(result)[:3]
-    assert last > 0, result.console  # it did wait, so the looks saw waits end
+    if pair == "callers":
+        assert last > 0, result.console  # it did wait, so the looks saw waits end
     assert (fell, above) == (0, 0), result.console
 
 
