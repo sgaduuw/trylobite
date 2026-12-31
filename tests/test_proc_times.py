@@ -283,6 +283,12 @@ HARTS_QUIET = HARTS_BUSY.replace(
 )
 assert HARTS_QUIET != HARTS_BUSY
 SPINS_FOREVER = "1:      j     1b"
+YIELDS_FOREVER = """
+        .gp   USER_GP
+1:      li    a0, SYS_YIELD
+        sys
+        j     1b
+"""
 
 
 def harts_counts(init: str, child: str, harts: int) -> list[tuple[int, ...]]:
@@ -893,17 +899,24 @@ def test_the_callers_call_one_that_takes_k():
 
 
 # Two callers that wait for K, on three harts: the one looked at waits in
-# its own calls. And a client of a server, whose own calls hardly wait:
-# what its hart waits for others' records, its server's reply and the pick
-# of it, went to its PI_LOCK until kfold (kernel/lock.s), past its
-# PI_SYS 2,982 looks in 3,000 (MEASURED 2026-12-31, plain build).
+# its own calls. A client of a server, whose own calls hardly wait: what
+# its hart waited as it picked it (its record, which init's proc holds)
+# went to its PI_LOCK until pick's kfold(0) (kernel/lock.s), past its
+# PI_SYS 2,982 looks in 3,000 (MEASURED 2026-12-31, plain build). And a
+# yielder, whose only waits are for its own record in yield's requeue
+# before it leaves ST_RUNNING: without Proc::enter's kfold they went to
+# the hart as it picked, and its PI_LOCK stayed 0 (the review of 43c13b10).
 @pytest.mark.parametrize("harts", [3], indirect=True)
-@pytest.mark.parametrize("pair", ["callers", "client"])
+@pytest.mark.parametrize("pair", ["callers", "client", "yielder"])
 def test_a_process_lock_waits_never_go_back_or_past_its_kernel_time(harts, pair):
-    progs = (CALLS_FOREVER, CALLS_FOREVER) if pair == "callers" else (SERVER, CLIENT)
+    progs = {
+        "callers": (CALLS_FOREVER, CALLS_FOREVER),
+        "client": (SERVER, CLIENT),
+        "yielder": (SPINS_FOREVER, YIELDS_FOREVER),
+    }[pair]
     result = run(LOOK_AT_LOCK, *progs, harts=harts, files=True, max_steps=400_000_000)
     fell, above, last = said(result)[:3]
-    if pair == "callers":
+    if pair != "client":
         assert last > 0, result.console  # it did wait, so the looks saw waits end
     assert (fell, above) == (0, 0), result.console
 

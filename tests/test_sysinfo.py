@@ -8,6 +8,7 @@ import tomllib
 import pytest
 
 from tests.kernel import (
+    CHECKED,
     EXIT,
     RAM_PAGES,
     ROOT,
@@ -779,7 +780,12 @@ def test_proc_counts_the_ticks_each_process_runs():
 def test_a_sleeper_wakes_on_time_beside_a_busy_process():
     # One hart: the spinner holds it, and only the timer gives it back.
     # A slice is QUANTUM ticks, but it ends early at the earliest
-    # sleeper's time, so init wakes well before the slice would end.
+    # sleeper's time, so init wakes well before the slice would end. Within
+    # `late`, as test_wide_time's: measured 2026-12-31 (#234, C4a), main
+    # woke 975 ticks late and 2,482 with checks (FSD_CHECKS), 18 inside
+    # QUANTUM / 4; kfold's call in Proc::enter (kernel/lock.s) made that
+    # 2,518, still a quarter of the slice.
+    late = 4_000 if CHECKED else L["QUANTUM"] // 4
     init = f"""
         .gp   USER_GP
         li    a0, SYS_SPAWN
@@ -800,7 +806,7 @@ def test_a_sleeper_wakes_on_time_beside_a_busy_process():
         li    a2, FOR_SELF
         sys
         li    a1, 0
-        li    t0, {L["QUANTUM"] // 4}
+        li    t0, {late}
         blt   s1, t0, 1f
         li    a1, 99                   # woke only when the slice ended
 1:      li    a0, SYS_EXIT

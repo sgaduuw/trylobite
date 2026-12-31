@@ -267,7 +267,9 @@ def test_what_was_written_before_a_disk_filled_is_not_counted_as_dropped(shell):
     # the blocks free: some 40 ms long, and the later the lines come, the
     # fewer are written. So it is searched for, and the count holds in
     # every try. With some numbers of free blocks there is no such moment,
-    # so a file of a few blocks more is put on the disk until there is.
+    # so a file of a few blocks more is put on the disk until there is: with
+    # checks at one hart it took 4 such blocks (2026-12-31, #234 C4a, whose
+    # kfold moves the timing), at three 3.
     cut = 14  # of the 50 lines, those written before the block's end
     head = "2027-01-15T11:59:59.000Z 9 "
     old = (head + "a" * (99 - len(head)) + "\n") * 181  # 1,583 short of a block
@@ -276,7 +278,7 @@ def test_what_was_written_before_a_disk_filled_is_not_counted_as_dropped(shell):
     while written != cut:
         if late - early <= 5:
             early, late, spare = 0, 3000, spare + 1
-            assert spare < 4, "the disk never filled between the two writes"
+            assert spare < 8, "the disk never filled between the two writes"
         ms = (early + late) // 2
         console, made = run(
             shell,
