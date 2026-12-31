@@ -125,9 +125,10 @@ def test_a_buffer_across_two_pages_prints_whole_while_another_hart_prints():
     # conout prints a page's part at a time, each under C, so another
     # line can land between two only if its printer does not wait for K
     # (MEASURED 2026-12-31: putc's, when C4a first let it run without
-    # K). LONG x's straddle the heap's two pages, half in each.
+    # K). LONG x's straddle the heap's two pages, half in each, printed
+    # once the other has printed for a while.
     at = f"{HEAP_START} + PAGE - {LONG // 2}"
-    program = f"""
+    program = f"""{spin(100_000)}
         li    a0, SYS_DRIVE
         li    a1, SRC_CONSOLE
         sys
@@ -148,8 +149,7 @@ def test_a_buffer_across_two_pages_prints_whole_while_another_hart_prints():
     """
     result = kernel.run(kernel.SPAWN_BOTH, program, kernel.PUTC_LOOP)
     assert result.code_of(1) == 0, result.console
-    assert result.console.count("y\n") >= 1000, result.console  # it printed
-    assert "x" * LONG + "\n" in result.console, result.console
+    assert kernel.printed_through(result.console, "x" * LONG + "\n"), result.console
 
 
 H27 = (3**27 - 1) // 2  # the largest word

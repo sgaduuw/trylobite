@@ -243,6 +243,13 @@ PUTC_LOOP = f"""
 """
 
 
+def printed_through(console: str, line: str) -> bool:
+    """`line` is whole in `console`, and PUTC_LOOP's lines come before it
+    and after it: the other hart printed all the while."""
+    at = console.find(line)
+    return at >= 0 and "y\n" in console[:at] and "y\n" in console[at + len(line) :]
+
+
 def send_to_2(value: int) -> str:
     """Send value to process 2, waiting for it to exist: init may be
     preempted between its two spawns, so process 1 can run first."""

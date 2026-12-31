@@ -198,9 +198,10 @@ def lock_free(path: str, start: str, end: str = "call  klock_take") -> str:
 
 
 def test_what_runs_without_the_lock_writes_only_when_it_stopped():
-    # proc and hartinfo read the counts under the kernel lock, so a count
-    # kept under it never goes back between two readings. What a hart does
-    # before it holds the lock (ktrap's prologue, idle after its wfi) only
+    # proc and hartinfo read the counts a hart keeps in its window, between
+    # two looks at its sequence count (design 5.5), so a count kept there
+    # never goes back between two readings. What a hart does outside a
+    # window (ktrap's prologue, idle after its wfi) only
     # leaves the time it stopped in one word, which a reader takes as the
     # end of the stretch; a count written there would let a reading land
     # between its words and fall by a whole stretch (the review of d029d13).
@@ -361,7 +362,8 @@ def test_a_hart_running_a_process_counts_the_stretch_it_is_in(harts):
 
 
 # A server whose client calls it without a pause traps into receive over
-# and over, and often waits there for the lock that init's proc holds. A
+# and over, and often waits there for its client's record, which init's
+# proc holds. A
 # look in that wait must count its stretch of user mode up to the trap
 # (its hart's hart_left), as the next look does once the stretch is counted: up to
 # now, the next look would show less. Init looks at it LOOKS times and
@@ -873,6 +875,21 @@ LOOK_AT_LOCK = f"""
 pinfo:  .words PROCINFO / 3
 {PUTN}
 """
+
+
+def test_the_callers_call_one_that_takes_k():
+    # HARTS_BUSY, CALLS_FOREVER and LOCKS_BUSY make harts wait for K with
+    # fdflags: a call that skipped it (free_calls) would wait for nothing.
+    text = (ROOT / "kernel/data.s").read_text()
+    words = []
+    for line in text[text.index("free_calls:") :].splitlines():
+        code = line.split("#")[0].removeprefix("free_calls:").strip()
+        if code.startswith(".word"):
+            words += code.removeprefix(".word").split(",")
+        elif code:
+            break  # the next label: the table has ended
+    assert len(words) == L["SYS_CONOUT"] + 1, words  # read whole
+    assert int(words[L["SYS_FDFLAGS"]]) == 0, "fdflags runs without K: pick another"
 
 
 # Two callers that wait for K, on three harts: the one looked at waits in
