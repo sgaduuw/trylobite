@@ -69,6 +69,12 @@ host's OpenSSH):
 A connection costs some 14 million steps more, and the data itself takes some
 12% fewer.
 
+In seconds a connection to `sshd` is slower than the steps say: on the owner's
+laptop signing in with OpenSSH takes 8.4 s, where the Rust took 2.2 s, and
+1.4 s with detrytus's `--no-jit`. The JIT compiles 3,315 pieces of code for one
+such connection, 3,120 of them in the one page that has most of the
+cryptography, and 669 for the Rust. That is detrytus's to mend, not `sshd`'s.
+
 **Checked with OpenSSH 10.2** on the host, both ways: keys, passwords, exit
 codes, a terminal, 306,000 octets of every value but 0 there and back, three
 sessions at once.
