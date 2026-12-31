@@ -414,8 +414,9 @@ krelock:
 # PCB_HART this hart: a thread another hart has picked is ST_RUNNING with
 # PCB_HART still its old hart until resume, so a caller enters only self
 # while it runs, or a thread that is not ST_RUNNING. Nothing owed (the
-# common case, and always at one hart), no window: only this hart writes
-# its lock_owed (ltake) and only lfold reads it.
+# common case, and always at one hart), no window: only this hart touches
+# its lock_owed (ltake adds, lfold empties, kfold looks), with interrupts
+# off in the kernel.
 kfold:
         addi  t5, tp, HART_MAX
         shi   t5, t5, 1

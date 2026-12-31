@@ -784,7 +784,8 @@ def test_a_sleeper_wakes_on_time_beside_a_busy_process():
     # `late`, as test_wide_time's: measured 2026-12-31 (#234, C4a), main
     # woke 975 ticks late and 2,482 with checks (FSD_CHECKS), 18 inside
     # QUANTUM / 4; kfold's call in Proc::enter (kernel/lock.s) made that
-    # 2,518, still a quarter of the slice.
+    # 2,518, 18 past QUANTUM / 4 and a quarter of the 12,126 a resume that
+    # ignored sleepers gave (the review of febaa6ca, MEASURED).
     late = 4_000 if CHECKED else L["QUANTUM"] // 4
     init = f"""
         .gp   USER_GP
