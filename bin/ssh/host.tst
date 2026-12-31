@@ -15,17 +15,23 @@ use tryssh::keys;
 use tryssh::patterns;
 
 // Whether `host` may be in known_hosts: with one of these it would be a pattern
-// there, or more names than one, and stand for other hosts too.
+// there, more names than one, or a line of its own, and stand for other hosts
+// too.
 pub fn is_name(host: [Tryte]) -> bool {
-    !host.any(fn(t) "*?!,|@#[]'\"\\ \t".any(fn(not) not == t))
+    !host.any(fn(t) t <= ' ' || t == 127 || "*?!,|@#[]'\"\\".any(fn(not) not == t))
 }
 
-// The one way to write `host`: a name in lower case, and an address with no
-// zeros before a number, or 010.0.0.2 would be another host than 10.0.0.2.
+// The one way to write `host`, or what is one host would be two: a name in
+// lower case without the dot that may end it, and an address with no zeros
+// before a number.
 fn plain(host: [Tryte]) -> String {
     match Address::parse(host) {
         Some(address) => format("{}", address),
-        None => String::of(patterns::lower(host)[..]),
+        None => {
+            let n = host.len();
+            let dot = n > 0 && host[n - 1] == '.';
+            String::of(patterns::lower(host[..if dot { n - 1 } else { n }])[..])
+        }
     }
 }
 

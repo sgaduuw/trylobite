@@ -119,7 +119,7 @@ pub fn next_line(text: [Tryte], inout at: Word) -> Option[Line] {
 pub struct Known { pub revoked: bool, pub names: Span, pub public: Option[[Tryte; 32]] }
 
 // The next such line of `text` from `at` on, and `at` moved past it. Passed
-// over are blank lines, comments, lines with no key or another marker
+// over are blank lines, comments, lines with no type of key or another marker
 // (@cert-authority), and a revoked key of another type, which ssh takes from
 // no host anyway.
 pub fn next_known(text: [Tryte], inout at: Word) -> Option[Known] {

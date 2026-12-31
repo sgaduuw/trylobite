@@ -556,8 +556,8 @@ def test_a_host_is_the_same_however_its_name_is_written(shell):
     out = session(
         shell,
         KNOW_HOST + "cp other /.ssh/known_hosts\nssh 010.0.00.2 echo in zeros < e\n"
-        "ifconfig nameserver 10.0.0.2\ntstname here | ssh Box.Example echo in\n"
-        "ssh '*.a'\nssh 'a,b'\n",
+        "ifconfig nameserver 10.0.0.2\ntstname here | ssh Box.Example. echo in\n"
+        "ssh '*.a'\nssh 'a,b'\nssh 'a\nb'\n",
         sshd(3),
         programs=(ROOT / "tests" / "tstname.tst",),
         data={"here": HERE},
@@ -568,6 +568,7 @@ def test_a_host_is_the_same_however_its_name_is_written(shell):
     assert out.count("the key of box.example has changed") == 1, out
     assert "ssh: *.a: not a host name\n" in out, out
     assert "ssh: a,b: not a host name\n" in out, out
+    assert "ssh: a\nb: not a host name\n" in out, out
 
 
 def test_names_in_known_hosts_may_be_patterns(shell):
