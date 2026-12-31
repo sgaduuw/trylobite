@@ -20,11 +20,12 @@ name. SHA-1 comes from RustCrypto's `sha1` and `hmac`, as all cryptography here
 comes from audited crates, and is for this alone. A new host is added with its
 name plain, as OpenSSH does unless `HashKnownHosts` is on.
 
-**A host has one name.** Names are compared in lower case and a new host's is kept
-so, without the dot that may end it, and an address is written without zeros
-before its numbers. A host whose name has a character that means something in
-`known_hosts` (`*`, `?`, `!`, a comma, a line break and the like) is refused before
-it is looked up: kept there, it would stand for other hosts.
+**A name is written one way.** Names are compared in lower case and a new host's
+is kept so, and an address is written without zeros before its numbers. A name
+with a last dot is another name, as in OpenSSH, whose files have both. A host
+whose name has a character that means something in `known_hosts` (`*`, `?`, `!`, a
+comma, a line break and the like) is refused before it is looked up: kept there,
+it would stand for other hosts.
 
 **`@cert-authority` is passed over:** ssh takes no certificates.
 

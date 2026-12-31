@@ -556,7 +556,7 @@ def test_a_host_is_the_same_however_its_name_is_written(shell):
     out = session(
         shell,
         KNOW_HOST + "cp other /.ssh/known_hosts\nssh 010.0.00.2 echo in zeros < e\n"
-        "ifconfig nameserver 10.0.0.2\ntstname here | ssh Box.Example. echo in\n"
+        "ifconfig nameserver 10.0.0.2\ntstname here | ssh Box.Example echo in\n"
         "ssh '*.a'\nssh 'a,b'\nssh 'a\nb'\n",
         sshd(3),
         programs=(ROOT / "tests" / "tstname.tst",),

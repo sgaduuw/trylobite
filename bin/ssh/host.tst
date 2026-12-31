@@ -22,16 +22,11 @@ pub fn is_name(host: [Tryte]) -> bool {
 }
 
 // The one way to write `host`, or what is one host would be two: a name in
-// lower case without the dot that may end it, and an address with no zeros
-// before a number.
+// lower case, and an address with no zeros before a number.
 fn plain(host: [Tryte]) -> String {
     match Address::parse(host) {
         Some(address) => format("{}", address),
-        None => {
-            let n = host.len();
-            let dot = n > 0 && host[n - 1] == '.';
-            String::of(patterns::lower(host[..if dot { n - 1 } else { n }])[..])
-        }
+        None => String::of(patterns::lower(host)[..]),
     }
 }
 
