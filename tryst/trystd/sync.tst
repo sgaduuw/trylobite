@@ -4,11 +4,12 @@
 // (FUTEX_WAIT_WORD, docs/kernel.md, Threads), and the holder wakes one
 // when it lets go, so a lock held long costs its waiters nothing. It
 // guards no data of its own: what it guards are statics the program
-// reaches only while it holds it. And a Condvar, for a thread to sleep until
-// what a lock guards has changed.
+// reaches only while it holds it. A Condvar, for a thread to sleep until
+// what a lock guards has changed. And a Mutex, a lock with what it guards.
 
 use layout::FUTEX_WAIT_WORD;
 use layout::FUTEX_WAKE;
+use layout::NPROC;
 use layout::SYS_FUTEX;
 use sys::tst_sys;
 
@@ -90,15 +91,53 @@ impl Condvar {
     }
 
     // Wake one thread that waits, after changing what it waits for.
-    pub fn notify_one(self) {
+    pub fn notify_one(self) { self.notify(1); }
+
+    // Wake every one.
+    pub fn notify_all(self) { self.notify(NPROC); }
+
+    fn notify(self, most: Word) {
         self.seq.fetch_add(1, Order::Release);
         // SAFETY: as in wait.
-        unsafe { tst_sys(SYS_FUTEX, self.word(), FUTEX_WAKE, 1, 0, 0) };
+        unsafe { tst_sys(SYS_FUTEX, self.word(), FUTEX_WAKE, most, 0, 0) };
     }
 
     // The address of its word, as RawLock's.
     fn word(self) -> Word {
         // SAFETY: only the address is taken.
         unsafe { builtin::addr(self.seq) as Word }
+    }
+}
+
+// A lock and the value it guards, which only `with` and `wait` reach.
+pub struct Mutex[T] { lock: RawLock, value: UnsafeCell[T] }
+
+impl[T] Mutex[T] {
+    pub fn new(sink value: T) -> Mutex[T] {
+        Mutex { lock: RawLock::new(), value: UnsafeCell::new(value) }
+    }
+
+    // What `f` gives of the value, which is its alone meanwhile. An `f` that
+    // comes back here waits for itself for ever.
+    pub fn with[R, F: FnOnce(inout T) -> R](self, sink f: F) -> R {
+        self.lock.lock();
+        // SAFETY: the lock is held.
+        let got: R = unsafe { f(inout *self.value.get()) };
+        self.lock.unlock();
+        got
+    }
+
+    // The same for an `f` that gives None until the value is as it needs it:
+    // it is asked again after each notify of `changed`.
+    pub fn wait[R, F: FnMut(inout T) -> Option[R]](self, changed: Condvar, inout f: F) -> R {
+        self.lock.lock();
+        loop {
+            // SAFETY: the lock is held, as it is again after a wait.
+            if let Some(got) = unsafe { f(inout *self.value.get()) } {
+                self.lock.unlock();
+                return got;
+            }
+            changed.wait(self.lock);
+        }
     }
 }

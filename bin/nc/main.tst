@@ -145,9 +145,9 @@ fn drain(peer: Connection) -> Result[(), Failure] {
 }
 
 fn accept_one(port: Word) -> Result[(), Failure] {
-    net(net::listen(port))?;
-    let peer = net(net::accept())?;
-    net(net::listen(0))?;
+    net(net::listen(port, 0))?;
+    let (peer, _) = net(net::accept())?;
+    net(net::listen(0, 0))?;
     drain(peer)
 }
 

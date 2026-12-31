@@ -20,12 +20,12 @@ pub fn run(argc: Word, argv: Word) -> Word {
 
 fn serve(port: Word, path: [Tryte]) -> Result[(), Word] {
     let file = fs::open(path)?;
-    net::listen(port)?;
+    net::listen(port, 0)?;
     let mut out = Out::to(io::STDOUT);
     write(inout out, "http://10.0.0.2:{}/\n", port);
     out.flush()?;
     fd::close(io::STDOUT);
-    let peer = net::accept()?;
+    let (peer, _) = net::accept()?;
     let mut buf: [Tryte; io::CHUNK] = [0; io::CHUNK];
     io::read(peer.fd(), inout buf[..])?;
     io::copy(file.fd(), peer.fd())

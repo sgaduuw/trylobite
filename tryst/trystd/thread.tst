@@ -16,9 +16,9 @@ use sys::tst_sys2;
 // from `stack`: its number, or the negative error (E_NOSLOT). Unsafe to
 // call: `stack` must be word-aligned, and the memory below it the
 // thread's alone, enough for all it calls, until the thread has ended.
-// The heap cannot give that, since nothing frees a block when a thread
-// ends: a `static mut` array, whose last word's address plus 3 is `stack`,
-// can.
+// A `static mut` array gives that, its last word's address plus 3 being
+// `stack`, and so does a Vec of the heap that is never dropped, for threads
+// that last as long as the process: nothing frees it when one ends.
 pub extern fn tst_thread(arg: Word, stack: Word) -> Word;
 
 // Wait for thread `tid` of this process to end: the code its `thread`
