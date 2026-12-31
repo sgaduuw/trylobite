@@ -159,6 +159,17 @@ def test_a_client_that_does_not_sign_in_gives_its_place_back(shell):
     assert "\nstill here\n" in out
 
 
+def test_idle_ticks_do_not_use_up_the_time_to_sign_in(shell):
+    # With no clock given real time is the host's, and idle ticks take none
+    # of it: 700,000,000 go by at once, and the client that has said nothing
+    # is still connected when nc closes, which sshd says.
+    out = session(
+        shell, "sleep 700000000 | nc 10.0.0.2 22 > said\ncat said\n", sshd(1)
+    )
+    assert "SSH-2.0-" in out
+    assert "sshd: key exchange: connection closed\n" in out
+
+
 def test_sshd_refuses_a_key_it_does_not_know(shell):
     out = session(
         shell,
