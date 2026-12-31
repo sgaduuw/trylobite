@@ -226,6 +226,23 @@ GETPID_LOOP = """
 """
 
 
+# A process that prints "y\n" with putc 3,000 times: a line of its own on
+# another hart, flushed under C as often as it can, to land inside a
+# longer line that is not printed whole (test_conout, test_kernel).
+PUTC_LOOP = f"""
+        li    s1, 3000
+1:      li    a0, SYS_PUTC
+        li    a1, 'y'
+        sys
+        li    a0, SYS_PUTC
+        li    a1, 10
+        sys
+        addi  s1, s1, -1
+        bnez  s1, 1b
+        {DONE}
+"""
+
+
 def send_to_2(value: int) -> str:
     """Send value to process 2, waiting for it to exist: init may be
     preempted between its two spawns, so process 1 can run first."""

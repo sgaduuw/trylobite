@@ -117,6 +117,41 @@ def test_a_kernel_line_never_lands_inside_a_programs(delay):
     assert all(re.fullmatch(whole, s) for s in lines), result.console
 
 
+HEAP = "(V_USER + 9842)"  # a one-page program's heap (test_brk)
+LONG = 3000
+
+
+def test_a_buffer_across_two_pages_prints_whole_while_another_hart_prints():
+    # conout prints a page's part at a time, each under C, so another
+    # line can land between two only if its printer does not wait for K
+    # (MEASURED 2026-12-31: putc's, when C4a first let it run without
+    # K). LONG x's straddle the heap's two pages, half in each.
+    at = f"{HEAP} + PAGE - {LONG // 2}"
+    program = f"""
+        li    a0, SYS_DRIVE
+        li    a1, SRC_CONSOLE
+        sys
+        li    a0, SYS_BRK
+        li    a1, {HEAP} + PAGE + 1
+        sys
+        li    t0, {at}
+        li    t1, {LONG}
+        li    t2, 'x'
+1:      st    t2, 0(t0)
+        addi  t0, t0, 1
+        addi  t1, t1, -1
+        bnez  t1, 1b
+        li    t2, 10
+        st    t2, 0(t0)
+        {conout(at, LONG + 1)}
+        {kernel.exit_with("a0")}
+    """
+    result = kernel.run(kernel.SPAWN_BOTH, program, kernel.PUTC_LOOP)
+    assert result.code_of(1) == 0, result.console
+    assert result.console.count("y\n") >= 1000, result.console  # it printed
+    assert "x" * LONG + "\n" in result.console, result.console
+
+
 H27 = (3**27 - 1) // 2  # the largest word
 
 

@@ -14,6 +14,7 @@ from tests.kernel import (
     EXIT,
     GETPID_LOOP,
     LOAD_PAGE_FAULT,
+    PUTC_LOOP,
     REGISTERS,
     ROOT,
     SPAWN_BOTH,
@@ -989,3 +990,10 @@ msg:    .string "{long}\\n"
     result = run(SPAWN_BOTH, puts)
     assert result.code_of(1) == 0, result.console
     assert f"{long}\n" in result.console
+    # And with another hart printing all the while: its lines go out under
+    # C too, between this one's pieces unless it waits for K as puts does
+    # (C4a, putc: docs/superpowers/specs, the lock split).
+    result = run(SPAWN_BOTH, puts, PUTC_LOOP)
+    assert result.code_of(1) == 0, result.console
+    assert result.console.count("y\n") >= 1000, result.console  # it printed
+    assert f"{long}\n" in result.console, result.console
