@@ -37,6 +37,7 @@ use options::Options;
 use trystd::env;
 use trystd::io;
 use trystd::names;
+use trystd::names::Failure;
 use trystd::net;
 use trystd::signal;
 use tryssh::channel::Link;
@@ -65,7 +66,12 @@ pub fn run(argc: Word, argv: Word) -> Word {
             return FAILED;
         }
     };
-    let to = match names::address(o.host[..]) {
+    let to = if host::is_name(o.host[..]) {
+        names::address(o.host[..])
+    } else {
+        Err(Failure::NotAName)
+    };
+    let to = match to {
         Ok(to) => to,
         Err(why) => {
             names::complain("ssh", o.host[..], why);

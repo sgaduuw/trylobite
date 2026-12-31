@@ -7,20 +7,51 @@ use options::PORT;
 use trystd::error;
 use trystd::fs;
 use trystd::io;
+use trystd::net::Address;
+use tryssh::crypto;
 use tryssh::fault::Fault;
 use tryssh::files;
 use tryssh::keys;
-use tryssh::wire;
+use tryssh::patterns;
 
-// The name a host's key is kept under: HOST, or [HOST]:PORT off port 22, as
-// OpenSSH's known_hosts has them.
-fn name_of(o: Options) -> String {
-    if o.port == PORT { String::of(o.host[..]) } else { format("[{}]:{}", o.host, o.port) }
+// Whether `host` may be in known_hosts: with one of these it would be a pattern
+// there, more names than one, or a line of its own, and stand for other hosts
+// too.
+pub fn is_name(host: [Tryte]) -> bool {
+    !host.any(fn(t) t <= ' ' || t == 127 || "*?!,|@#[]'\"\\".any(fn(not) not == t))
+}
+
+// The one way to write `host`, or what is one host would be two: a name in
+// lower case, and an address with no zeros before a number.
+fn plain(host: [Tryte]) -> String {
+    match Address::parse(host) {
+        Some(address) => format("{}", address),
+        None => String::of(patterns::lower(host)[..]),
+    }
+}
+
+// Whether `name` is among a line's `names`: patterns, or one name hashed
+// (OpenSSH's HashKnownHosts), |1|SALT|HASH in Base64, the HMAC-SHA1 of it with
+// the salt as the key.
+fn is_among(names: [Tryte], name: [Tryte]) -> bool {
+    if names.len() > 3 && names[..3].same("|1|") {
+        let hashed = names[3..];
+        return match hashed.position(fn(t) t == '|') {
+            Some(n) => {
+                let hash = crypto::unbase64(hashed[n + 1..]);
+                hash[..].same(crypto::hmac_sha1(crypto::unbase64(hashed[..n])[..], name)[..])
+            }
+            None => false,
+        };
+    }
+    patterns::takes(names, fn(one) Ok(patterns::is_like(patterns::lower(one)[..], name))).unwrap_or(false)
 }
 
 pub fn check(o: Options, key: [Tryte; 32]) -> Result[(), Fault] {
     let path = files::user_file("known_hosts");
-    let name = name_of(o);
+    let host = plain(o.host[..]);
+    // What its key is kept under, as in OpenSSH.
+    let name = if o.port == PORT { String::of(host[..]) } else { format("[{}]:{}", host, o.port) };
     let text: Vec[Tryte] = match fs::read(path[..]) {
         Ok(text) => text,
         Err(E_NOENT) => Vec::new(),
@@ -30,19 +61,33 @@ pub fn check(o: Options, key: [Tryte; 32]) -> Result[(), Fault] {
             return Err(Fault::because("cannot tell whether the host key changed"));
         }
     };
-    let mut known = false;
+    let mut same = false;
+    let mut other = false;
+    let mut revoked = false;
     let mut at = 0;
-    while let Some(line) = keys::next_line(text[..], inout at) {
-        if wire::has_name(line.before.of(text[..]), name[..]) {
-            if line.public == Some(key) {
-                return Ok(());
-            }
-            // A damaged key was another one for all we know.
-            known = true;
+    while let Some(line) = keys::next_known(text[..], inout at) {
+        let names = line.names.of(text[..]);
+        let named = is_among(names, name[..]);
+        // A damaged key was another one for all we know, or, revoked, this.
+        // One revoked for a host is so on all its ports.
+        if line.revoked {
+            revoked = revoked || (named || is_among(names, host[..]))
+                && (line.public.is_none() || line.public == Some(key));
+        } else if named && line.public == Some(key) {
+            same = true;
+        } else if named {
+            other = true;
         }
     }
     let fingerprint = keys::fingerprint(key);
-    if known {
+    if revoked {
+        io::eprint(format("ssh: the key of {}, {}, is revoked in {}", name, fingerprint, path)[..]);
+        return Err(Fault::because("host key revoked"));
+    }
+    if same {
+        return Ok(());
+    }
+    if other {
         io::eprint(format("ssh: the key of {} has changed, to {}", name, fingerprint)[..]);
         io::eprint(format("ssh: someone may be pretending to be it; the old key is in {}", path)[..]);
         return Err(Fault::because("host key changed"));

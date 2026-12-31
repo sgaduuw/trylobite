@@ -6,6 +6,7 @@
 use trystd::net;
 
 extern fn tst_sha256(data: [Tryte], inout out: [Tryte; 32]);
+extern fn tst_hmac_sha1(key: [Tryte], data: [Tryte], inout out: [Tryte; 20]);
 extern fn tst_x25519(scalar: [Tryte; 32], point: [Tryte; 32], inout out: [Tryte; 32]);
 extern fn tst_ed25519_public(seed: [Tryte; 32], inout out: [Tryte; 32]);
 extern fn tst_ed25519_sign(seed: [Tryte; 32], data: [Tryte], inout out: [Tryte; 64]);
@@ -23,6 +24,15 @@ pub fn sha256(data: [Tryte]) -> [Tryte; 32] {
     let mut out: [Tryte; 32] = [0; 32];
     // SAFETY: as above.
     unsafe { tst_sha256(data, inout out) };
+    out
+}
+
+// HMAC-SHA1 (RFC 2104) of `data`, for the host names that OpenSSH hides in
+// known_hosts, and for nothing that has to be secure.
+pub fn hmac_sha1(key: [Tryte], data: [Tryte]) -> [Tryte; 20] {
+    let mut out: [Tryte; 20] = [0; 20];
+    // SAFETY: as above.
+    unsafe { tst_hmac_sha1(key, data, inout out) };
     out
 }
 

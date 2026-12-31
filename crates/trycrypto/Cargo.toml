@@ -9,6 +9,8 @@ path = "src/lib.rs"
 
 [dependencies]
 trystd = { path = "../trystd" }
+sha1 = { version = "0.11", default-features = false }
+hmac = { version = "0.13", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 chacha20 = { version = "0.10", default-features = false, features = ["legacy"] }
 poly1305 = { version = "0.9", default-features = false }

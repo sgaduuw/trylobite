@@ -21,8 +21,8 @@
 
 use trystd::env;
 use trystd::net::Address;
-use trystd::pattern;
 use trystd::time::Utc;
+use tryssh::patterns;
 use tryssh::wire;
 
 // What the client may do once in.
@@ -40,7 +40,7 @@ impl Allowed {
         let mut at = 0;
         while at < options.len() {
             let end = at + options[at..].position(fn(t) t == '=' || t == ',').unwrap_or(options.len() - at);
-            let name = lower(options[at..end]);
+            let name = patterns::lower(options[at..end]);
             at = end;
             if at < options.len() && options[at] == '=' {
                 at += 1;
@@ -93,16 +93,6 @@ fn is_no_matter(name: [Tryte]) -> bool {
     )
 }
 
-fn lower(s: [Tryte]) -> Vec[Tryte] {
-    let mut out = Vec::of(s);
-    for inout t in out[..] {
-        if t >= 'A' && t <= 'Z' {
-            t += 32;
-        }
-    }
-    out
-}
-
 // The value in quotes at `at`, which is moved past it: \" in it is a quote,
 // and any other \ itself. None if it has no quotes, or no last one.
 fn quoted(text: [Tryte], inout at: Word) -> Option[String] {
@@ -128,22 +118,10 @@ fn quoted(text: [Tryte], inout at: Word) -> Option[String] {
 // Whether `list`, a from's, lets a client at `peer` in: none whose address
 // is not known.
 fn is_from(list: [Tryte], peer: Option[Address]) -> Result[bool, String] {
-    let mut found = false;
-    let mut out = peer.is_none();
-    let mut at = 0;
-    while at <= list.len() {
-        let end = at + list[at..].position(fn(t) t == ',').unwrap_or(list.len() - at);
-        let not = at < end && list[at] == '!';
-        let one = list[if not { at + 1 } else { at }..end];
-        if let Some(peer) = peer {
-            if matches(one, peer)? {
-                found = true;
-                out = out || not;
-            }
-        }
-        at = end + 1;
+    match peer {
+        Some(peer) => patterns::takes(list, fn(one) matches(one, peer)),
+        None => Ok(false),
     }
-    Ok(found && !out)
 }
 
 fn matches(one: [Tryte], peer: Address) -> Result[bool, String] {
@@ -166,11 +144,7 @@ fn matches(one: [Tryte], peer: Address) -> Result[bool, String] {
         }
         return Err(format("from has {}, which is no network", one));
     }
-    let mut plain: Vec[bool] = Vec::new();
-    for t in one {
-        plain.push(t != '*' && t != '?');
-    }
-    Ok(pattern::matches(one, plain[..], format("{}", peer)[..]))
+    Ok(patterns::is_like(one, format("{}", peer)[..]))
 }
 
 // Whether `now` is past the moment `text` names.

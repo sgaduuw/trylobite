@@ -1622,8 +1622,8 @@ is a secure shell server (SSH 2, RFCs 4251-4254) on port 22, and
 suite and nothing else: curve25519-sha256 key exchange with OpenSSH's
 strict key exchange, ssh-ed25519 keys and chacha20-poly1305@openssh.com.
 The protocol is ours (`tryst/tryssh`), the cryptography is not:
-`crates/trycrypto` holds audited crates (RustCrypto's sha2, chacha20
-and poly1305, dalek's curve25519, x25519 and ed25519), with random
+`crates/trycrypto` holds audited crates (RustCrypto's sha1, sha2,
+chacha20 and poly1305, dalek's curve25519, x25519 and ed25519), with random
 numbers from `random()` (call 63). sshd makes its host key,
 `/etc/ssh/ssh_host_ed25519_key`, when its first client connects
 (making one is some 9 million steps, too long to hold up boot), and takes
@@ -1655,7 +1655,11 @@ it asks for with their shell's `-c`, or the shell, with `USER`,
 error on one pipe, as a terminal would have them; with a terminal
 asked for, Ctrl-C reaches the program as `SIGINT`. The client checks
 the server's key against `~/.ssh/known_hosts`, adding a host it has
-not seen and refusing one whose key changed, signs in with
+not seen and refusing one whose key changed. A line's names may be patterns
+(`*`, `?`, `!`) or hashed, as `ssh-keygen -H` leaves them, and a key on a
+`@revoked` line is refused for the hosts it names, whatever other lines say;
+a `@cert-authority` line is passed over. A host known only by a key of another
+type is refused as well. It signs in with
 `~/.ssh/id_ed25519`, or a password typed on the console if the server
 takes one, and asks for a terminal when it runs on the console: `~.`
 at the start of a line ends it. It exits with the remote program's
