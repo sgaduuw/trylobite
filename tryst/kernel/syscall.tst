@@ -131,7 +131,7 @@ const MICROS: Word = 1000000;
 // 2026-12-30).
 fn runs_free(n: Word) -> bool {
     match n {
-        SYS_PUTC | SYS_SEND | SYS_RECV | SYS_YIELD | SYS_GETPID | SYS_HART => true,
+        SYS_SEND | SYS_RECV | SYS_YIELD | SYS_GETPID | SYS_HART => true,
         SYS_IOCALL | SYS_READ | SYS_WRITE | SYS_CALL | SYS_RECEIVE | SYS_REPLY => true,
         SYS_COPYIN | SYS_COPYOUT | SYS_ARM | SYS_LOG | SYS_INFO | SYS_PROC => true,
         SYS_SLEEP | SYS_NOTIFY | SYS_ALARM | SYS_CLOCK | SYS_FUTEX | SYS_GETTID => true,

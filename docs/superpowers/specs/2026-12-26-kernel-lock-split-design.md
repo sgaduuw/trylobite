@@ -940,11 +940,17 @@ so each speedup and each new concurrency is measured and tested alone:
   since. The rerun gives C3's `SCHED` and `DEV` figures again.
 
   `puts` and `conout` print a string whole, as they promise, only under
-  `K`: a hart's line (`kernel/console.s`) keeps out another hart's lines
-  up to `CON_LINE` code points, and a longer string goes out a line at a
-  time (`test_a_line_longer_than_a_harts_line_prints_whole` fails without
-  it). C4d holds `C` across the whole string, its pages found first, as
-  `C` is the last lock, or relaxes what they promise.
+  `K`, and only while every other printer of a line takes `K` too: a
+  hart's line (`kernel/console.s`) keeps out another hart's lines up to
+  `CON_LINE` code points, a longer `puts` goes out a line at a time and a
+  `conout` a page at a time, each under `C`. So `putc` keeps `K` as well:
+  with it free, a `putc` loop on another hart landed inside both
+  (MEASURED 2026-12-31 at 3 harts, `test_a_line_longer_than_a_harts_line_prints_whole`
+  and `test_a_buffer_across_two_pages_prints_whole_while_another_hart_prints`).
+  The kernel's own lines from paths without `K` (`harts.tst`, `pages.tst`,
+  `down.tst`) are not audited for this yet. C4d holds `C` across the whole
+  string, its pages found first, as `C` is the last lock, or relaxes what
+  they promise.
 
 A path without `K` runs beside paths that still take it; that is safe
 because every shared word is guarded by its owning lock in both
