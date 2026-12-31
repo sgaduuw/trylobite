@@ -112,7 +112,8 @@ fn line_of(file: [Tryte], fingerprint: bool) -> Result[String, Fault] {
             let mut at = 0;
             let line = keys::next_line(text[..], inout at)
                 .ok_or(Fault::because("not an ssh-ed25519 key"))?;
-            (line.public, Vec::of(line.comment.of(text[..])))
+            let public = line.public.ok_or(Fault::because("not an ssh-ed25519 key"))?;
+            (public, Vec::of(line.comment.of(text[..])))
         }
     };
     Ok(if fingerprint {

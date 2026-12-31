@@ -176,7 +176,7 @@ fn is_authorized(key: [Tryte; 32], known: Table, user: Row, authorized: [Tryte])
     let text = fs::read(path[..]).unwrap_or_else(fn(_) Vec::new());
     let mut at = 0;
     while let Some(line) = keys::next_line(text[..], inout at) {
-        if line.public == key {
+        if line.public == Some(key) {
             return true;
         }
     }

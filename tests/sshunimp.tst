@@ -2,7 +2,8 @@
 // (10.0.0.2) with a password, send two messages it does not know, and
 // say the number each SSH_MSG_UNIMPLEMENTED it answers names
 // (tests/test_ssh.py). RFC 4253 11.4: the sequence number of the packet
-// refused, not its message type (#259).
+// refused, not its message type (#259). Then ask for a program before a
+// channel is open, and say the type of the answer.
 
 use trystd::env;
 use trystd::io;
@@ -10,6 +11,7 @@ use trystd::net;
 use trystd::net::Address;
 use tryssh::fault::Fault;
 use tryssh::kex;
+use tryssh::msg::CHANNEL_REQUEST;
 use tryssh::msg::DISCONNECT_BY_APPLICATION;
 use tryssh::msg::EXT_INFO;
 use tryssh::msg::SERVICE_ACCEPT;
@@ -69,6 +71,13 @@ fn try_it(user: [Tryte], password: [Tryte]) -> Result[(), Fault] {
         let seq = unimplemented(inout s.rx)?;
         println("type {} unimplemented {}", kind, seq);
     }
+    let mut m = Message::of(CHANNEL_REQUEST);
+    m.u32(0);
+    m.string("exec");
+    m.flag(true);
+    m.string("echo ran");
+    s.tx.send(m.octets[..])?;
+    println("early exec answered {}", s.rx.next()? as Word);
     s.tx.disconnect(DISCONNECT_BY_APPLICATION, "done");
     Ok(())
 }

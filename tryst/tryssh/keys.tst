@@ -97,9 +97,9 @@ pub fn public_line(public: [Tryte; 32], comment: [Tryte]) -> String {
 
 // A line with an ssh-ed25519 key: where in the text what is before the
 // key's type is (a known_hosts line's host names, an authorized_keys line's
-// options), and what is after the key.
+// options), and what is after the key. A key that is damaged is None.
 #[derive(Copy, Clone)]
-pub struct Line { pub before: Span, pub public: [Tryte; 32], pub comment: Span }
+pub struct Line { pub before: Span, pub public: Option[[Tryte; 32]], pub comment: Span }
 
 // The next such line of `text` from `at` on, and `at` moved past it. Blank
 // lines, comments and other types of key are passed over.
@@ -123,8 +123,9 @@ fn key_in(text: [Tryte], line: Span) -> Option[Line] {
         before = kind.end;
         kind = next_word(text, kind.end, line.end)?;
     }
-    let key = next_word(text, kind.end, line.end)?;
-    let public = parse_public_blob(crypto::unbase64(key.of(text))[..])?;
+    let none = Span { start: line.end, end: line.end };
+    let key = next_word(text, kind.end, line.end).unwrap_or(none);
+    let public = parse_public_blob(crypto::unbase64(key.of(text))[..]);
     let comment = match next_word(text, key.end, line.end) {
         Some(word) => word.start,
         None => line.end,

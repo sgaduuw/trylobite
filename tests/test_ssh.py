@@ -215,6 +215,8 @@ def test_sshd_answers_an_unknown_message_with_its_sequence_number(shell):
         programs=(SSHUNIMP,),
     )
     assert "type 199 unimplemented 2\ntype 198 unimplemented 3\n" in out, out
+    # Then a program, with no channel open: CHANNEL_FAILURE, 100.
+    assert "early exec answered 100\n" in out, out
 
 
 def test_each_user_has_their_own_authorized_keys(shell):
@@ -278,6 +280,23 @@ def test_a_new_host_does_not_damage_the_last_line_of_known_hosts(shell):
     )
     assert "\ntwo\n" in out, out
     assert out.count("the key of [10.0.0.2]:2222 has changed") == 2, out
+
+
+def test_a_damaged_key_in_known_hosts_is_not_a_new_host(shell):
+    out = session(
+        shell,
+        "ssh-keygen -C test\ncp /.ssh/id_ed25519.pub /.ssh/authorized_keys\n"
+        "cp octet /.ssh/known_hosts\ntouch e\nsleep 2000000\n"
+        "ssh 10.0.0.2 echo in < e\ncp short /.ssh/known_hosts\n"
+        "ssh 10.0.0.2 echo in < e\ncp none /.ssh/known_hosts\n"
+        "ssh 10.0.0.2 echo in < e\n",
+        sshd(3),
+        octet=f"10.0.0.2 ssh-ed25519 {OTHER_KEY[:-10]}\u022b{OTHER_KEY[-9:]}\n",
+        short=f"10.0.0.2 ssh-ed25519 {OTHER_KEY[:-4]}\n",
+        none="10.0.0.2 ssh-ed25519\n",
+    )
+    assert out.count("the key of 10.0.0.2 has changed") == 3, out
+    assert "\nin\n" not in out, out
 
 
 def test_known_hosts_that_cannot_be_read_trusts_no_host(shell):

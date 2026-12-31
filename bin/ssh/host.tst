@@ -34,9 +34,10 @@ pub fn check(o: Options, key: [Tryte; 32]) -> Result[(), Fault] {
     let mut at = 0;
     while let Some(line) = keys::next_line(text[..], inout at) {
         if wire::has_name(line.before.of(text[..]), name[..]) {
-            if line.public == key {
+            if line.public == Some(key) {
                 return Ok(());
             }
+            // A damaged key was another one for all we know.
             known = true;
         }
     }
