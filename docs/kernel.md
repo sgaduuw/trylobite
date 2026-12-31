@@ -1561,8 +1561,8 @@ closed, so a late copy of the other end's FIN gets a reset. A connection
 the program has closed gets five minutes of real time to end, and is then
 reset: an other end that keeps its window closed, or takes an octet at a
 time, and answers every probe would hold its entry for ever. A read or
-write in which another thread waits when the last descriptor closes is
-answered then: the write with how much went in, if some did, else
+write in which another thread waits when the last descriptor closes, or
+which is still on its way to `ipd`, is answered then: the write with how much went in, if some did, else
 `E_BADF`.
 
 **Its two threads.** The IP server does all its work on one thread, and

@@ -379,6 +379,12 @@ pub fn io(inout srv: Server, pid: Word, op: Word, a: [Word; 3]) -> Option[Word] 
     if h < 0 || h >= NTCP || srv.tcp.tcbs[h].state == State::Free {
         return Some(E_BADF);
     }
+    if srv.tcp.tcbs[h].shut {
+        // Another thread closed it with this call on its way: the kernel
+        // gives a notice before the calls that wait, so `closed` did not
+        // find it held.
+        return Some(E_BADF);
+    }
     let k = h;
     // A constant cannot be a pattern, so the operations are compared in
     // turn, in the Rust's order.
@@ -1040,7 +1046,7 @@ pub fn ack(inout srv: Server, k: Word) {
 
 // Reset connection `k`: once open, from no further on than its window
 // reaches, as the other end drops a reset outside it (RFC 9293, 3.10.7.4),
-// and a probe of a closed one is.
+// as a probe of a closed window is.
 fn rst(inout srv: Server, k: Word) {
     let h = srv.tcp.tcbs[k].head(false);
     let una = srv.tcp.tcbs[k].una;
