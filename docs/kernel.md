@@ -463,7 +463,7 @@ way counts as kernel time until it ends and neither word ever shows less
 than it did; kernel work is `PI_SYS` less `PI_LOCK`, which one reading
 may show high by a wait not yet ended. The harts' `HI_LOCK` together are
 at least the slots' `PI_LOCK` together: a hart also waits with no slot,
-after its `wfi` and as it starts. A process's name is the
+after its `wfi`, as it starts and as it picks. A process's name is the
 last part of the first argument `spawnw` gave it (`/bin/ps` is `ps`), or
 for a program of the kernel image what it gave `name` as it started:
 `init`, `consd`, `diskd`, `fsd`, `piped`, `netd`, `ipd`. Init starts

@@ -415,8 +415,8 @@ the wrap, which under `K` hangs every hart). The open fence is `w, rw`,
 not `w, w`, because `ktrap` and `idle` read a floor inside the window:
 with `w, w` that read could take its value from before the open count,
 and a reader's raise after it would be missed by the hart while passing
-the reader's check. The windows are in `ktrap`, `resume`, `idle`,
-`ksecondary` and `krelock`; none nests, and none calls a reader.
+the reader's check. The windows are in `ktrap`, `resume`, `retry`,
+`idle`, `ksecondary`, `krelock` and `kfold`; none nests, and none calls a reader.
 `harts::start` opens the window of a hart it starts, which is stopped,
 so it is still the only writer, with `fence i, rw` after the `HC_STATE`
 read that found it stopped and `fence w, o` after the close, before the
@@ -434,8 +434,9 @@ move, and one that sees a thread moved away and back sees the new
 window's count. A store outside the window would reopen the hole (the
 review of 17e2a91 found one before the window: a thread moved A, B, A
 could pass a look with torn words). A count per thread would validate
-the thread itself; worth it only if more of its words join the window. Under
-`K` no reader meets an open window: both run under it.
+the thread itself; worth it only if more of its words join the window.
+Since C4a `proc` and `hartinfo` read without `K`, so a reader can meet
+an open window, and spins: a window is a few instructions.
 
 **The floors.** A reader ends a stretch still under way (user mode,
 idle) at the later of its own `now` and the floor, and no later look
@@ -955,6 +956,43 @@ so each speedup and each new concurrency is measured and tested alone:
   left in the hart's line (a `putc` without its newline; 14 tries did not
   make it land). C4d holds `C` across the whole string, its pages found
   first, as `C` is the last lock, or relaxes what they promise.
+
+  C4a landed (2026-12-31). `free_calls` runs to `SYS_CONOUT`, and
+  `yield`, `getpid`, `hart`, `arm`, `log`, `info`, `proc`, `sleep`,
+  `alarm`, `clock`, `gettid`, `hartinfo`, `monotonic`, `getpgrp`,
+  `getcred`, `random` and `orphaned` run without `K`; `runs_free` names
+  them by a `match`. `proc` takes the slot's lock before it reads what
+  it shows, the signal words with the rest, and returns `E_NOPROC` for a
+  slot that ended since its first look (`proc_hold`, `proc_gone`); a
+  `sleep` killed before its lock is readied as C3's futex was
+  (`sleep_hold`, `killed_sleeps`). Freeing `proc` made a hart wait a
+  while for a record it picks, and those waits went to the next thread
+  `resume` folded into, past its kernel time (`PI_LOCK` above `PI_SYS`
+  in 2,982 looks in 3,000, MEASURED, plain build). So the lock waits fold
+  where they happen: `kfold` (`kernel/lock.s`) from `Proc::enter`, as a
+  thread leaves `ST_RUNNING`, and as `kfold(0)`, the hart's alone, in
+  `pick` after it takes the record. That costs 1.4% more steps at 1 hart
+  (`make benchmark` in the review, 83,197,043 against 82,071,364),
+  nearly all of it `Proc::enter` no longer inlined by the compiler with
+  the call in it (82,196,402 without it): the long-lived fix is the
+  compiler's inline rule, not a guard here (one was tried: still 19
+  calls).
+
+  MEASURED 2026-12-31 on coruscant, the hold probe of C4's figures
+  above (two runs a row): on small, `K` is held 1.2% of the window at 1
+  hart, 1.7 to 1.8% at 3 and 2.1% at 6, against 5.2, 14.2 and 17.1%
+  before; on big4, 0.1 to 0.2%. `arm`, `alarm`, `clock`, `monotonic` and
+  `getcred` are gone from its holders, which are now `fill`, `close`,
+  `lookup` and `reserve` (C4c's). `SCHED` and `DEV` did not change, and
+  `SCHED` at 6 harts on small is still held 18 to 22%. httpbench (main
+  23df034e before and after, detrytus 3583368a, 7 rounds, seed 340,
+  `--threads --device-latency none`): small 279 to 271 req/s at 1 hart
+  (the control 275 to 273), 1023 to 1012 at 3 and 1025 to 1030 at 6;
+  big4 12.5 to 12.1, 21.4 to 21.7 and 19.9 to 20.3. At 1 hart small
+  fell 3%, more than the control's 0.7% and the 1.4% more steps (not
+  traced further); at 3 and 6 harts throughput did not move beyond the
+  spread. With `K` this rarely held, what 3 and 6 harts queue on is
+  `SCHED` (REASONED from the hold probe; not measured as throughput).
 
 A path without `K` runs beside paths that still take it; that is safe
 because every shared word is guarded by its owning lock in both

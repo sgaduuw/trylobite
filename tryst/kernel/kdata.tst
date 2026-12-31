@@ -3,8 +3,9 @@
 // SAFETY notes predate the split and say the kernel lock: #234's phase B
 // put every word under its own; the words a call without K touches, phase
 // C1, are SCHED's, taken for them, by an audit of the call paths). info
-// reads load_avg, ticks, ram_pages, free_count and booted with no lock at
-// all since C4a: a word each, racy by design (the lock split, section 3.1).
+// reads load_avg, ticks, ram_pages and free_count with no lock at all
+// since C4a (booted under CLOCK): a word each, racy by design (the lock
+// split, section 3.1).
 
 use globals;
 use lock;
