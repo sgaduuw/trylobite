@@ -25,6 +25,7 @@ kentry:
         beqz  a0, no_init
         call  k$start_harts
         call  timer_on
+        call  klock_give               # pick runs without K (design 7, C2)
         j     pick                     # init, the only process
 
 ksecondary:
@@ -41,6 +42,7 @@ ksecondary:
         add   sp, sp, t0
         call  k$hart_joins             # awake, for stuck (harts.tst)
         call  timer_on
+        call  klock_give               # K was only the wait for hart 0's boot
         j     pick
 
 # timer_on: this hart's first slice, and its timer interrupt enabled;

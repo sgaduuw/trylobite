@@ -33,10 +33,13 @@ ktrap:
         la    t2, hart_left            # the one word written before the
         add   t2, t2, t5               # lock (tests/test_proc_times.py)
         sw    t0, 0(t2)
-        li    s1, 0                    # s1: 1 for a call that runs without
-        csrr  t0, stcause              # K (free_calls, kernel/data.s), which
-        li    t1, CAUSE_SYSCALL        # syscall.s takes after it; 0 for every
-        bne   t0, t1, 6f               # other trap, which takes K here
+        li    s1, 1                    # s1: 1 for a trap that runs without K,
+        csrr  t0, stcause              # the timer's (C2) and a call in
+        li    t1, CAUSE_TIMER          # free_calls (kernel/data.s); 0 for
+        beq   t0, t1, 7f               # every other, which takes K here and
+        li    s1, 0                    # gives it before resume, pick or
+        li    t1, CAUSE_SYSCALL        # schedule, which run without it
+        bne   t0, t1, 6f
         lw    a0, PCB_A0(s0)
         call  kfree_call
         mv    s1, a0
@@ -85,18 +88,23 @@ ktrap:
         li    t1, CAUSE_EXTERNAL
         beq   t0, t1, on_external
         j     on_fault
-8:      beqz  s1, on_kill              # a call that skipped K: the ending
+8:      beqz  s1, on_kill              # a trap that skipped K: the ending
         li    a0, 0                    # needs it, and its wait is the
         call  krelock                  # hart's (lfold)
-        la    t0, free_kills           # counted, under K, so a test can
-        lw    t1, 0(t0)                # tell it came this way
+        csrr  t0, stcause              # a free call's ending counted, under
+        li    t1, CAUSE_SYSCALL        # K, so a test can tell it came this
+        bne   t0, t1, on_kill          # way; not a timer trap's (C2)
+        la    t0, free_kills
+        lw    t1, 0(t0)
         addi  t1, t1, 1
         sw    t1, 0(t0)
         j     on_kill
 
 # Run the process whose record is in s0: switch to its page table (the
-# kernel is mapped, globally, in every one) just before it returns, let the
-# kernel lock go, restore its registers and return to ring -1.
+# kernel is mapped, globally, in every one) just before it returns, restore
+# its registers and return to ring -1. It runs without K (design 7, C2):
+# the record is this hart's while the process is ST_RUNNING, and what it
+# reads of another's it reads as said below.
 #
 # Each process has its own ASID, its slot number plus 1, so switching
 # needs no fence.vm, except when the slot has been reused since this hart
@@ -106,11 +114,17 @@ ktrap:
 # epoch is also where new text may be: spawn, spawnw, spawnas and loadw
 # copy a program only into a slot claim has just given a new epoch, so
 # the same branch runs fence.i, and the hart drops any code it decoded
-# from those pages before (isa.md 5.5, #278). The kernel lock orders the
-# copying hart's stores before it.
+# from those pages before (isa.md 5.5, #278). The locks order the copying
+# hart's stores before it: spawn's PROC and P[child], then SCHED as it
+# makes the child ready, and pick's SCHED and P[q] here, each take an
+# acquire and each give a release (kernel/lock.s).
+#
+# PCB_KILLED and PCB_SIGNOTE are read without the lock that posts them: one
+# posted just after the look waits for the thread's next trap, as for a
+# thread running on another hart (signal.tst).
 resume:
         lw    t0, PCB_KILLED(s0)       # killed while it waited or was ready
-        bnez  t0, on_kill
+        bnez  t0, 6f
         lw    t0, PCB_SIGNOTE(s0)      # a signal may be there for it: take
         bnez  t0, on_signal            # it before it runs on (signal.tst)
         lw    t0, procs_at
@@ -139,9 +153,13 @@ resume:
         lw    t2, PCB_SLICEH(s0)       # but no later than the earliest
         lw    t1, sleepers             # sleeper's time, which only a pick
         beqz  t1, 3f                   # wakes: a long slice must not make
-        lw    t1, next_wakeh           # sleepers and alarms late. Times
-        blt   t2, t1, 3f               # are two words (t0, t2 and t3, t1):
-        lw    t3, next_wake            # the high words decide, the low
+2:      lw    t1, next_wakeh           # sleepers and alarms late. Times
+        fence r, r                     # are two words (t0, t2 and t3, t1),
+        lw    t3, next_wake            # SCHED's and read without it: high,
+        fence r, r                     # low, high, again until the high
+        lw    t4, next_wakeh           # word held (design 3.1). A pair torn
+        bne   t1, t4, 2b               # anyway costs a slice at most.
+        blt   t2, t1, 3f               # The high words decide, the low
         bgt   t2, t1, 4f               # ones only when they are equal
         bge   t3, t0, 3f
 4:      mv    t0, t3
@@ -152,7 +170,7 @@ resume:
         bnez  t0, retry                # in receive or lookup (ipc.tst, names.tst)
         call  k$wake_one               # what is still ready gets a hart
                                        # (harts.tst): every way back to user
-                                       # mode passes here, under the lock
+                                       # mode passes here
         call  kflush                   # what this pass printed, a line at most
         addi  t5, tp, HART_MAX         # t5: its entry in the hart tables,
         shi   t5, t5, 1                # for the window and lfold
@@ -184,27 +202,30 @@ resume:
         csrw  ststatus, t0
         lw    t0, PCB_PTBR(s0)         # its page table, last of all: until
         csrw  ptbr, t0                 # here the kernel runs on its own
-        csrw  sscratch, s0
-        call  klock_give               # the record is ours: restoring needs no lock
+        csrw  sscratch, s0             # the record is ours: restoring needs no lock
         lwm   sp, t6, (s0)             # every register, sp from its slot at 0
         tret                           # (lwm reads s0 before it loads any)
+6:      li    a0, 0                    # killed: K for what follows, its
+        call  krelock                  # wait the hart's, as the thread's
+        j     on_kill                  # PCB_HART may be another's yet (lfold)
 
 # retry: run the system call of the process in s0 again, on the kernel's
 # page table as every call runs (it reads the arguments through the direct
 # map, mem.tst).
 retry:
         sw    zero, PCB_RETRY(s0)
-        lw    a0, PCB_A0(s0)           # a call that runs without K runs so
-        call  kfree_call               # again (s1, as ktrap sets it): resume
-        mv    s1, a0                   # held K, and nothing else
-        beqz  s1, 1f
         addi  t5, tp, HART_MAX         # the thread is this hart's from here,
         shi   t5, t5, 1                # as resume makes it (in a window,
         call  hopen                    # design 5.5): its call runs here, and
         sw    tp, PCB_HART(s0)         # its waits in it are its own (lfold,
         fence w, w                     # syscall.s), wherever it ran before
         call  hclose
-        call  klock_give
+        lw    a0, PCB_A0(s0)           # a call that runs without K runs so
+        call  kfree_call               # again (s1, as ktrap sets it); one
+        mv    s1, a0                   # that needs K takes it, its wait
+        bnez  s1, 1f                   # the thread's
+        mv    a0, s0
+        call  krelock
 1:      li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):
         shi   t0, tp, 7                # hart 0's top, 2187 trytes a hart
         add   sp, sp, t0
@@ -221,9 +242,11 @@ on_timer:
 
 # Devices and hot-plug events, on hart 0; the interrupted process carries
 # on. A reader that console input woke waits for a hart like any other.
+# The devices are still K's (design 7, C3).
 on_external:
         call  k$hotplug_events
         call  k$device_irqs
+        call  klock_give
         j     resume
 
 # A process faulted: if a load or store faulted on a page it has (a walk
@@ -236,8 +259,11 @@ on_fault:
         csrr  a1, stcause
         csrr  a2, stval
         call  k$fault
-        bnez  a0, resume
-        la    a0, msg_fault
+        beqz  a0, 2f
+        call  klock_give               # (leaves a0)
+        j     resume
+2:
+        la    a0, msg_fault            # still holding K, for release
         call  kputs
         call  current_pid
         call  kputn
@@ -274,10 +300,15 @@ on_kill:
 # The thread in s0 has a signal to take (PCB_SIGNOTE): take_signal takes
 # one, ending the process or starting its handler, or clears the note;
 # then resume looks again. A thread of a stopped process parks instead
-# (ST_STOPPED), and another runs.
+# (ST_STOPPED), and another runs. resume comes here without K: take_signal
+# needs it, and its wait is the hart's, as the thread's PCB_HART may be
+# another's yet (lfold). It gives K before either.
 on_signal:
+        li    a0, 0
+        call  krelock
         mv    a0, s0
         call  k$take_signal
+        call  klock_give               # (leaves a0)
         beqz  a0, resume
         j     pick
 

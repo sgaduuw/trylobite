@@ -203,8 +203,22 @@ fn wake_sleepers() {
         if q.has_alarm() && q.alarm() <= now {
             q.clear_alarm(); // it rings
             if q.get(PCB_SIGALRM) == ALARM_SIGNAL {
-                q.unlock(); // post takes the locks of the process's threads
-                signal::post(q.space(), SIGALRM);
+                // Posting takes PROC, which comes before q's lock, so q goes
+                // first, and between the two its process may end and its slot
+                // take a new tenant, which must not get the signal (design 6).
+                // claim gives a slot a new epoch under PROC: the same epoch
+                // under PROC is the same tenant.
+                let s = q.space();
+                let epoch = epoch_of(s);
+                q.unlock();
+                lock::hold_ticks(kdata::alarm_hold()); // the window, in tests
+                lock_proc();
+                if epoch_of(s) == epoch {
+                    signal::post_held(s, SIGALRM);
+                } else {
+                    lock::count(kdata::stale_alarms()); // for tests
+                }
+                unlock_proc();
                 q.lock();
             } else {
                 q.set(PCB_RANG, 1);
@@ -217,16 +231,17 @@ fn wake_sleepers() {
         q.unlock();
     }
     if kdata::down() != 0 {
-        let end = kdata::down_end();
-        if end <= Time::now() {
-            // With the list as it is to be: it may set the next stage's time.
-            down::step(true);
-        } else {
-            take();
-            wake_at(end);
-            give();
-        }
+        // With the list as it is to be: it may set the next stage's time. A
+        // look without PROC, which down::due takes and looks again under.
+        let up = kdata::down_end() <= Time::now();
+        lock::hold_ticks(kdata::down_hold()); // the window, in tests
+        down::due(up);
     }
+}
+
+// The epoch of slot `s` (spawn.tst, claim, under PROC).
+fn epoch_of(s: Proc) -> Word {
+    load(kdata::epochs_at() + 3 * s.pid())
 }
 
 // Under SCHED: the record of one on the sleepers' list whose time has come at
@@ -303,8 +318,13 @@ fn wake_at(at: Time) {
 pub fn down_waits() {
     let end = Time::now().plus(DOWN_WAIT);
     kdata::set_down_end(end);
+    wakes_at(end);
+}
+
+// Have the clock call wake_sleepers at `at`, or before (down.tst).
+pub fn wakes_at(at: Time) {
     take();
-    wake_at(end);
+    wake_at(at);
     give();
 }
 
@@ -363,14 +383,19 @@ pub fn stuck() -> Word {
     }
     if kdata::down() != 0 {
         // Shutting down: idle may power off, under PROC, which comes before
-        // SCHED (design 5.4), and tests down again under it. The run queue is
-        // not tested again once SCHED is back: under the kernel lock nothing
-        // joins it meanwhile, and C2 adds that test with the idle-list rule.
+        // SCHED (design 5.4), and tests down again under it. Another hart may
+        // queue one while SCHED is given, and finding this one not yet on
+        // the idle list it rings nobody: so the queue is tested again once
+        // SCHED is back, and pick runs what it finds.
         give();
         lock_proc();
         take();
         down::idle(); // it may power off
         unlock_proc();
+        if kdata::nrun() != 0 {
+            give();
+            return -1;
+        }
         return 0; // the clock goes on with it
     }
     // A process running on another hart can still send or spawn, and an armed

@@ -134,18 +134,36 @@ word:   .string "from a thread;"
 def test_the_clocks_microseconds_stay_below_a_second():
     # Each round sets the clock, by the time it last read, to what its next
     # reading makes a second exactly, give or take: the round's number moves it a
-    # microsecond at a time over every moment near one.
+    # microsecond at a time over every moment near one, 600 either side. How
+    # long a round takes from one reading to the next is measured first, the
+    # least of five, as a checked kernel's call path is longer and any change
+    # to it moves it: guessed, it put every round past the second (#463).
     child = f"""
         .gp   USER_GP
+        li    s8, 5                  # rounds to measure one by
+        li    s3, {MICROS}           # the least seen
+8:      {call("SYS_CLOCK")}
+        mv    s4, a1
+        li    a2, 0                  # a step of nothing, as a round's
+        li    a1, 0
+        li    a0, SYS_STEPCLOCK
+        sys
+        {call("SYS_CLOCK")}
+        sub   t0, a1, s4
+        bge   t0, s3, 9f
+        mv    s3, t0
+9:      addi  s8, s8, -1
+        bnez  s8, 8b
+        li    t0, {MICROS - 600}
+        sub   s3, t0, s3             # s3: the second less 600 and the round
         li    s8, 1200               # rounds
         li    s5, 0                  # the largest seen
         li    s6, 0                  # rounds that carried
         li    s7, 0                  # seconds they carried to
 1:      {call("SYS_CLOCK")}
         mv    s4, a0
-        li    a2, {MICROS - 1200}
-        sub   a2, a2, a1
-        add   a2, a2, s8             # to a second less 1,200, and the round
+        sub   a2, s3, a1
+        add   a2, a2, s8             # to a second less 600, and the round
         li    a1, 0
         li    a0, SYS_STEPCLOCK
         sys

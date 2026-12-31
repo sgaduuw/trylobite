@@ -189,11 +189,12 @@ def test_every_change_of_state_goes_through_enter():
     assert others == [], others
 
 
-def lock_free(path: str, start: str) -> str:
-    """The lines of kernel/`path` from `start` to its first klock_take."""
+def lock_free(path: str, start: str, end: str = "call  klock_take") -> str:
+    """The lines of kernel/`path` from `start` to the first `end`, the
+    lock it takes first."""
     text = (ROOT / "kernel" / path).read_text()
     begin = text.index(start)
-    return text[begin : text.index("call  klock_take", begin)]
+    return text[begin : text.index(end, begin)]
 
 
 def test_what_runs_without_the_lock_writes_only_when_it_stopped():
@@ -204,7 +205,7 @@ def test_what_runs_without_the_lock_writes_only_when_it_stopped():
     # end of the stretch; a count written there would let a reading land
     # between its words and fall by a whole stretch (the review of d029d13).
     trap = lock_free("trap.s", "ktrap:")
-    woke = lock_free("sched.s", "        wfi\n")
+    woke = lock_free("sched.s", "        wfi", "call  ltake")  # SCHED, since C2
     assert "hart_left" in trap, trap
     assert "hart_woke" not in woke and "0(t6)" in woke, woke  # t6: hart_woke
     counted = (
@@ -639,9 +640,8 @@ KTRAP = (
     AGAIN.format(seen="hart_seen", at="t5", stored="t0"),
 )
 WOKE = (
-    "        csrr  s2, time                 # it has work from now: re-taking the\n",
-    "        sw    s2, 0(t6)                "
-    "# lock counts as waiting for it (HI_LOCK),\n",
+    "        csrr  s2, time                 # it has work from now: taking SCHED\n",
+    "        sw    s2, 0(t6)                # counts as waiting for it (HI_LOCK),\n",
     AGAIN.format(seen="hart_dozed", at="t5", stored="s2"),
 )
 

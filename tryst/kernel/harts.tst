@@ -147,7 +147,7 @@ pub fn leaves(k: Word) {
     sched::give();
 }
 
-// As this hart lets the lock go (resume): if a process is still
+// As this hart returns to a process (resume): if a process is still
 // queued, nobody here runs it, so ring one hart that waits for work, if any
 // (an entry pick will pass over, its process stopped since, rings one in
 // vain: that hart finds the queue empty and waits again).

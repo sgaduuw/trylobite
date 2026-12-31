@@ -11,6 +11,7 @@
 
 use console::puts;
 use kdata;
+use lock;
 use layout::HALT_INIT;
 use layout::PCB_FILE;
 use layout::PCB_PARENT;
@@ -24,6 +25,7 @@ use proc::proc_held;
 use proc::unlock_proc;
 use sched;
 use signal;
+use word::Time;
 
 // What the machine is doing (`down`, kernel/data.s): 0 until init dies.
 const OTHERS: Word = 1; // asking the programs init did not start to end,
@@ -67,16 +69,37 @@ fn start(stage: Word) {
     }
 }
 
-// A process has ended (wait.tst, release), or (`late`) a stage's time is up
-// (sched.tst, wake_sleepers): go on once nobody is left that the stage waits for.
-// The servers may still be busy after the last of the programs: idle powers off
-// when they are not. Under PROC, as start posts signals; both callers hold nothing.
-pub fn step(late: bool) {
+// A process has ended (wait.tst, release): go on once nobody is left that the
+// stage waits for. Under PROC, as start posts signals; the caller holds nothing.
+pub fn step() {
     lock_proc();
-    steps(late);
+    steps(false);
     unlock_proc();
 }
 
+// The clock's look at the stage (sched.tst, wake_sleepers): `up` if it found
+// the stage's time up, without PROC. It is tested again under it: two harts
+// may both have found it up, and the second, stepping, would skip the next
+// stage's wait, or power off at the last before the servers are done. Not
+// up, the clock calls again then. Only once the shutdown began (the clock
+// looked at `down`): it never ends but by powering off.
+pub fn due(up: bool) {
+    lock_proc();
+    let end = kdata::down_end();
+    if end <= Time::now() {
+        steps(true);
+    } else {
+        if up {
+            lock::count(kdata::down_early()); // another stepped: for tests
+        }
+        sched::wakes_at(end);
+    }
+    unlock_proc();
+}
+
+// Go on once nobody is left that the stage waits for, or (`late`) its time is
+// up. The servers may still be busy after the last of the programs: idle powers
+// off when they are not. Under PROC.
 fn steps(late: bool) {
     let mut late = late;
     while kdata::down() != 0 {
@@ -128,6 +151,6 @@ pub fn idle() {
 
 fn off(why: [Tryte]) {
     puts(why);
-    // SAFETY: kernel/sched.s's, under the kernel lock. It does not come back.
+    // SAFETY: kernel/sched.s's. It does not come back.
     unsafe { halt(HALT_INIT) }
 }

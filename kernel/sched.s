@@ -1,5 +1,6 @@
-# Round-robin scheduling, under the kernel lock and SCHED (sched.tst): a
-# call that ran without K takes it first (syscall.s), until phase C2.
+# Round-robin scheduling, under SCHED (sched.tst) and without K (design 7,
+# C2): every way here gives K first, and hart 0 takes it in idle only for
+# the devices, which are still K's.
 
 # schedule: s0, preempted or yielding, can run again after those ready
 # (sched.tst), and this hart picks. Who comes here says so: one that slept
@@ -19,7 +20,10 @@ pick:
         add   t0, t0, t1
         lw    t1, 0(t0)
         bnez  t1, hart_leave
-        call  k$pick
+        beqz  tp, 2f                   # hart 0 is never asked to go, and
+        la    a0, pick_hold            # takes the events that ask: between
+        call  khold_ticks              # the look and k$pick's SCHED, in
+2:      call  k$pick                   # tests (idle looks again)
         beqz  a0, 1f
         mv    s0, a0                   # it is ST_RUNNING now
         call  slice_end                # a whole slice from now: its own,
@@ -28,6 +32,7 @@ pick:
         j     resume
 1:      call  k$stuck                  # nobody is ready: why?
         beqz  a0, idle                 # someone may yet wake
+        bltz  a0, pick                 # one was queued while stuck let SCHED go
         li    t0, 1
         bne   a0, t0, 5f
         la    a0, msg_done             # every process has ended
@@ -43,17 +48,23 @@ pick:
         li    a0, 1
         j     halt
 
-# idle: offer this hart for work (wake_one rings its doorbell), let the
-# lock go and wait. It comes holding the SCHED that k$pick found the
-# queue empty in, and puts itself on the list in that hold (design 5.1).
-# The doorbell stays rung while a word waits in this hart's mailbox, so
-# a wake-up sent between giving the lock and the wfi is not lost. Only
-# the doorbell is enabled meanwhile: a pending timer would end every
-# wait at once.
+# idle: offer this hart for work (wake_one rings its doorbell) and wait.
+# It comes holding the SCHED that k$pick found the queue empty in, and puts
+# itself on the list in that hold (design 5.1), unless it was asked to go
+# since pick looked: ask_to_leave rings only a hart on the list, so one
+# that came between the look and the insert would never be rung. The
+# doorbell stays rung while a word waits in this hart's mailbox, so a
+# wake-up sent between giving SCHED and the wfi is not lost. Only the
+# doorbell is enabled meanwhile: a pending timer would end every wait at
+# once.
 idle:
         mv    t0, tp
         addi  t0, t0, HART_MAX
         shi   t0, t0, 1
+        la    t1, leaving              # asked to go, in a hold of SCHED's
+        add   t1, t0, t1               # since pick's look
+        lw    t1, 0(t1)
+        bnez  t1, 6f
         la    t1, idle_harts
         add   s1, t0, t1               # s1: this hart's entry
         li    t0, 1
@@ -90,15 +101,14 @@ idle:
         add   t1, t6, t1               # (hart_dozed, info.tst's idle_end):
         sw    t2, 0(t1)                # from its start, so far
         call  hclose
-        call  klock_give               # on the kernel's page table (ktrap)
-        wfi
-        csrr  s2, time                 # it has work from now: re-taking the
-        sw    s2, 0(t6)                # lock counts as waiting for it (HI_LOCK),
-        call  klock_take               # and hartinfo ends its idle here, or
-        la    t0, sched_lk             # where a look counted it to. Off the
-        li    t1, LOCK_SCHED           # list under SCHED right after K (5.4),
-        call  ltake                    # and before lfold: its wait is no
-        lw    t0, 0(s1)                # process's either
+        wfi                            # on the kernel's page table (ktrap)
+        csrr  s2, time                 # it has work from now: taking SCHED
+        sw    s2, 0(t6)                # counts as waiting for it (HI_LOCK),
+        la    t0, sched_lk             # and hartinfo ends its idle here, or
+        li    t1, LOCK_SCHED           # where a look counted it to. Off the
+        call  ltake                    # list under SCHED before anything
+        lw    t0, 0(s1)                # else (5.4), and before lfold: its
+                                       # wait is no process's either
         beqz  t0, 4f                   # (still on it: nobody rang it)
         sw    zero, 0(s1)
         lw    t0, nidle
@@ -134,9 +144,18 @@ idle:
         bgez  t1, 1b                   # arrive now, with the entry cleared
         bnez  tp, 3f
         call  k$hotplug_events
+        li    a0, 0                    # the devices are still K's (C3), its
+        call  krelock                  # wait the hart's
         call  k$device_irqs
+        call  klock_give
 3:      call  timer_on
         j     pick
+6:      la    a0, late_leaves          # counted, for tests
+        call  kcount
+        la    t0, sched_lk
+        li    t1, LOCK_SCHED
+        call  lgive
+        j     hart_leave
 
 # a0 = the number of the process in s0.
 current_pid:

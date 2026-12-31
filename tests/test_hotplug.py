@@ -436,3 +436,67 @@ hinfo:  .words HARTINFO / 3
     assert sum(lock for lock, _ in procs) < hart1 // 10, (procs, hart1)
     for lock, sys_ in procs:
         assert 0 <= lock <= sys_, (procs, r.console[-400:])
+
+
+# pick looks at leaving without SCHED, before k$pick, and ask_to_leave rings
+# only a hart on the idle list: a hart asked to go between the look and
+# idle's insert would never be rung, so idle looks again in its hold (kernel/
+# sched.s). Hart -1's first pick, at boot, is held between the look and
+# k$pick (pick_hold) as hart -1 is asked to go, and finds nothing to run:
+# init spins elsewhere, and its child blocks in recv. Hart -1 must leave
+# then, not when the child's kill next rings an idle hart: init says "late"
+# just before it kills the child. Timing, MEASURED
+# 2026-12-31: every pick but hart 0's holds 400,000 ticks (khold_ticks),
+# and hart -1's first, at boot, held over [20,811, 420,825] plain and
+# [24,097, 424,111] checked; an ask at any of 100,000 to 400,000 came by
+# the window in both. The precondition below, late_leaves, says whether it
+# still does.
+PICK_HELD = 400_000
+UNPLUG_AT = 200_000
+LATE_AT = 3_000_000
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_hart_asked_to_go_as_it_goes_idle_still_leaves():
+    child = """
+        li    a0, SYS_RECV             # nobody sends: only the kill ends it
+        sys
+        j     ."""
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+1:      csrr  t0, time
+        li    t1, {LATE_AT}
+        blt   t0, t1, 1b
+        la    a1, late
+        li    a0, SYS_PUTS
+        sys
+        li    a0, SYS_KILL
+        mv    a1, s1
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys
+        li    a0, SYS_WAIT
+        mv    a1, s1
+        sys
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+late:   .string "late\\n"
+"""
+    kernel = kernel_with(
+        "data.s", "pick_hold: .word 0", f"pick_hold: .word {PICK_HELD}"
+    )
+    image = build(init, child, kernel=str(kernel))
+    result = run_image(image, harts=3, unplug=[(UNPLUG_AT, -1)], max_steps=100_000_000)
+    assert result.exit_code == 0, result.console
+    lines = result.console.splitlines()
+    (late,) = result.words([image.labels["late_leaves"] + image.symbols["KOFF"]])
+    assert "trylobite: hart -1 left" in lines, (late, result.console)
+    assert lines.index("trylobite: hart -1 left") < lines.index("late"), (
+        late,
+        result.console,
+    )
+    assert late == 1, late  # precondition: it came by the window

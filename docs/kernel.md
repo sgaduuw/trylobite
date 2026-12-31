@@ -446,13 +446,12 @@ the ticks since the last to the word of the state it leaves. Each word
 goes past the largest word, +H27, after some 44 days at a microsecond a
 tick, as `PI_CPU` does. `PI_LOCK` is the part of `PI_SYS` the slot
 waited for the kernel's locks. A slot waits for the kernel lock as it
-enters the kernel from user mode, and `ktrap` adds the wait once it
-holds the lock, in its hart's window (`lfold`, kernel/lock.s); a call
-that runs without it (`call`, `receive`, `reply`, `read`, `write`,
-`iocall` and the copies, `free_calls` in kernel/data.s) waits for it
-after the call instead, and adds the wait the same way, unless the call
-sleeps, when the wait is its hart's alone, as another hart may run the
-slot by then; a wait for
+enters the kernel from user mode, but for a timer trap and a call that
+runs without it (`call`, `receive`, `reply`, `read`, `write`, `iocall`
+and the copies, `free_calls` in kernel/data.s), and `ktrap` adds the
+wait once it holds the lock, in its hart's window (`lfold`,
+kernel/lock.s); a call that runs without it waits for it only if it
+ends the slot (`release`), and adds the wait the same way; a wait for
 any other lock is added as its hart resumes a slot, so a wait under
 way counts as kernel time until it ends and neither word ever shows less
 than it did; kernel work is `PI_SYS` less `PI_LOCK`, which one reading
