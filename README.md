@@ -409,11 +409,11 @@ because the machine exists only as a specification and its emulator.
 
 The kernel is **Tryst**, detrytus's own language, but for assembly at the
 machine's edge and its entropy pool, which is Rust. The programs on
-the disk are Rust or, most of those in `/bin`, Tryst. There is no Rust compiler for the machine
-as such: Rust is compiled as usual to LLVM's intermediate code, and
+the disk are Tryst too, but for the cryptography they call, which is
+Rust. There is no Rust compiler for the machine as such: Rust is compiled as usual to LLVM's intermediate code, and
 detrytus's own tool, `detrytus ll`, translates that to detrytus machine
-code. The programs use **trystd**, trylobite's own small version of
-Rust's standard library. There is no C compiler yet, so no software has
+code. The programs use **trystd**, trylobite's own small standard
+library, named after Rust's. There is no C compiler yet, so no software has
 been ported from elsewhere.
 
 Some things that are missing: a repair mode for `fsck`, SSH
