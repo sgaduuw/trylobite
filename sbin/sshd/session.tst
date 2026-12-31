@@ -7,6 +7,7 @@
 // exit-status.
 
 use layout::SIGHUP;
+use allowed::Allowed;
 use program;
 use program::Program;
 use trystd::error;
@@ -39,21 +40,28 @@ use tryssh::wire::Message;
 use tryssh::wire::Reader;
 
 // Serve the session of `user`, a line of `known`, whom this process runs
-// as. `link` is to be the static that the program's `thread` gives
-// program::carry_output.
+// as and who may do what `allowed` says. `link` is to be the static that the
+// program's `thread` gives program::carry_output.
 pub fn session(
     link: Option[Link],
     inout rx: Receiver,
     known: Table,
     user: Row,
+    allowed: Allowed,
 ) -> Result[(), Fault] {
     match link {
-        Some(link) => serve(link, inout rx, known, user),
+        Some(link) => serve(link, inout rx, known, user, allowed),
         None => Ok(()),
     }
 }
 
-fn serve(link: Link, inout rx: Receiver, known: Table, user: Row) -> Result[(), Fault] {
+fn serve(
+    link: Link,
+    inout rx: Receiver,
+    known: Table,
+    user: Row,
+    allowed: Allowed,
+) -> Result[(), Fault] {
     let mut open = false;
     let mut terminal = false;
     let mut program: Option[Program] = None;
@@ -93,11 +101,11 @@ fn serve(link: Link, inout rx: Receiver, known: Table, user: Row) -> Result[(), 
                 } else if !open || program.is_some() {
                     false
                 } else if asked.same("pty-req") {
-                    terminal = true;
-                    true
+                    terminal = allowed.terminal;
+                    terminal
                 } else if asked.same("shell") || asked.same("exec") {
                     let command = if asked.same("exec") { Some(r.string()?) } else { None };
-                    match program::start(known, user, command, m, terminal) {
+                    match program::start(known, user, command, m, allowed.command, terminal) {
                         Ok((p, pipe)) => {
                             started = Some(p);
                             program = Some(p);

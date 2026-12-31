@@ -4,17 +4,21 @@
 //
 // - A key (RFC 4252, 7) counts if its line is in the user's authorized
 //   keys file, which must be the user's or root's and writable by no one
-//   else, as OpenSSH's StrictModes has it.
+//   else, as OpenSSH's StrictModes has it, and if the line's options let
+//   the client in (allowed.tst).
 // - A password (8) is checked as login checks it, against /etc/shadow. A
 //   user with no password cannot sign in with one, and root signs in by key
 //   only (OpenSSH's PermitRootLogin prohibit-password). A name that is no
 //   user's costs as long a check as one that is, and both fail alike.
 //   Changing an expired password is not offered.
 
+use allowed::Allowed;
 use trystd::error;
 use trystd::fs;
+use trystd::net::Address;
 use trystd::password;
 use trystd::shadow;
+use trystd::time;
 use trystd::users;
 use trystd::users::Row;
 use trystd::users::Table;
@@ -49,14 +53,16 @@ fn refuse(code: Word, why: [Tryte]) -> Refusal {
 
 fn protocol(sink _why: Fault) -> Refusal { refuse(DISCONNECT_PROTOCOL_ERROR, "protocol error") }
 
-// The line of `known` of the user who signed in to session `id`.
+// The line of `known` of the user who signed in to session `id` from `peer`,
+// and what they may do.
 pub fn sign_in(
     inout tx: Sender,
     inout rx: Receiver,
     id: [Tryte; 32],
     known: Table,
     authorized: [Tryte],
-) -> Result[Row, Refusal] {
+    peer: Option[Address],
+) -> Result[(Row, Allowed), Refusal] {
     let asked = rx.next().map_err(protocol)?;
     let mut r = Reader::new(rx.message(), 1);
     if asked != SERVICE_REQUEST || !r.is_string("ssh-userauth").map_err(protocol)? {
@@ -79,16 +85,17 @@ pub fn sign_in(
         }
         let method = r.string().map_err(protocol)?.of(request);
         let answer = if method.same("publickey") {
-            by_key(inout tx, request, inout r, id, known, user, authorized).map_err(protocol)?
+            by_key(inout tx, request, inout r, id, known, user, authorized, peer)
+                .map_err(protocol)?
         } else if method.same("password") {
             by_password(request, inout r, known, user).map_err(protocol)?
         } else {
             Answer::No
         };
         match answer {
-            Answer::Yes(user) => {
+            Answer::Yes(user, allowed) => {
                 tx.send([USERAUTH_SUCCESS][..]).map_err(protocol)?;
-                return Ok(user);
+                return Ok((user, allowed));
             }
             Answer::Given => continue,
             Answer::No => {}
@@ -108,8 +115,7 @@ pub fn sign_in(
 
 // What a request comes to: the user is in, or not, or it was answered
 // already and was no try.
-#[derive(Copy, Clone)]
-enum Answer { Yes(Row), No, Given }
+enum Answer { Yes(Row, Allowed), No, Given }
 
 // A publickey request, of which `r` has read the start: signed by an
 // authorized key, or only asking whether the key would do, which it is told
@@ -122,6 +128,7 @@ fn by_key(
     known: Table,
     user: Option[Row],
     authorized: [Tryte],
+    peer: Option[Address],
 ) -> Result[Answer, Fault] {
     let signed = r.flag()?;
     let ours = r.is_string("ssh-ed25519")?;
@@ -133,9 +140,10 @@ fn by_key(
         (Some(user), Some(key)) => (user, key),
         _ => return Ok(Answer::No),
     };
-    if !is_authorized(key, known, user, authorized) {
-        return Ok(Answer::No);
-    }
+    let allowed = match allowed_by(key, known, user, authorized, peer) {
+        Some(allowed) => allowed,
+        None => return Ok(Answer::No),
+    };
     if !signed {
         let mut m = Message::of(USERAUTH_PK_OK);
         m.string("ssh-ed25519");
@@ -154,33 +162,53 @@ fn by_key(
     m.flag(true);
     m.string("ssh-ed25519");
     m.string(blob);
-    Ok(if keys::verify(key, m.octets[..], signature) { Answer::Yes(user) } else { Answer::No })
+    Ok(if keys::verify(key, m.octets[..], signature) { Answer::Yes(user, allowed) } else { Answer::No })
 }
 
-// Whether `key` is in the authorized keys file of `user`, one that they or
-// root own and no one else may write to.
-fn is_authorized(key: [Tryte; 32], known: Table, user: Row, authorized: [Tryte]) -> bool {
+// What `key` allows a client at `peer`, if it is in the authorized keys file
+// of `user`, one that they or root own and no one else may write to: what the
+// first line with it says whose options let them in.
+fn allowed_by(
+    key: [Tryte; 32],
+    known: Table,
+    user: Row,
+    authorized: [Tryte],
+    peer: Option[Address],
+) -> Option[Allowed] {
     let name = known.field(user, users::NAME);
     let path = keys_file(authorized, known.field(user, users::HOME), name);
     let stat = match fs::stat(path[..]) {
         Ok(stat) => stat,
-        Err(_) => return false,
+        Err(_) => return None,
     };
     let owned = stat.uid == ROOT || stat.uid == known.number(user, users::ID);
     // The group's write bit, 020, and the others', 002.
     if !owned || stat.mode / 16 % 2 == 1 || stat.mode / 2 % 2 == 1 {
         let why = format("not trusted: must be {}'s or root's and writable by no one else", name);
         error::because("sshd", path[..], why[..]);
-        return false;
+        return None;
     }
     let text = fs::read(path[..]).unwrap_or_else(fn(_) Vec::new());
     let mut at = 0;
     while let Some(line) = keys::next_line(text[..], inout at) {
         if line.public == Some(key) {
-            return true;
+            match Allowed::by(line.before.of(text[..]), peer, time::now()) {
+                Ok(allowed) => return Some(allowed),
+                Err(why) => {
+                    // It may have some of the line, which is the user's and
+                    // is not to tell root's terminal anything.
+                    let mut why = Vec::of(format("key not used: {}", why)[..]);
+                    for inout t in why[..] {
+                        if t < ' ' || t > '~' {
+                            t = '?';
+                        }
+                    }
+                    error::because("sshd", path[..], why[..]);
+                }
+            }
         }
     }
-    false
+    None
 }
 
 // `pattern` with %h the user's home (/ as nothing, so that root's are
@@ -237,7 +265,7 @@ fn by_password(
     let good = password::verify_octets(typed, hash[..]);
     // A new password with the old one is a change, which is not offered.
     Ok(match user {
-        Some(user) => if good && !change { Answer::Yes(user) } else { Answer::No },
+        Some(user) => if good && !change { Answer::Yes(user, Allowed::all()) } else { Answer::No },
         None => Answer::No,
     })
 }

@@ -1631,7 +1631,14 @@ any user of `/etc/passwd`: by public key, from the user's
 `~/.ssh/authorized_keys` (`-a` takes a pattern, `%h` the user's home
 and `%u` their name, as OpenSSH's AuthorizedKeysFile; root's home is
 `/`), which counts only if it is the user's or root's and nobody else
-may write to it; or by password, checked against `/etc/shadow` as
+may write to it. A line's options hold, as OpenSSH's (`sbin/sshd/allowed.tst`):
+`command="..."` runs in place of what is asked, which the program finds in
+`SSH_ORIGINAL_COMMAND`; `from="..."` takes addresses, `*` and `?` in them,
+`ADDRESS/PREFIX` and `!` (host names match nothing); `expiry-time="..."` is
+in UTC; `restrict` and `no-pty` give no terminal. Options about what sshd
+does not do, forwarding among them, change nothing, and a line with one
+that is damaged or not known, or a `cert-authority`, lets nobody in: sshd
+says why. A user may also sign in by password, checked against `/etc/shadow` as
 `login` checks it. A user with no password cannot sign in with one,
 and root signs in by key only
 (OpenSSH's `PermitRootLogin prohibit-password`); a name that is no

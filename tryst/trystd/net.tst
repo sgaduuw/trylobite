@@ -77,6 +77,15 @@ impl Address {
     // This one, or None for 0.0.0.0, which stands for none.
     pub fn given(self) -> Option[Address] { Address::some(self.word()) }
 
+    // This one with all but its first `prefix` bits 0, 0 to 32: its network.
+    pub fn masked(self, prefix: Word) -> Address {
+        let mut size = 1;
+        for _ in prefix..32 {
+            size *= 2;
+        }
+        Address { bits: U32::wrap(self.word() / size * size) }
+    }
+
     fn word(self) -> Word { self.bits.word() }
 }
 

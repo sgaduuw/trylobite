@@ -33,11 +33,7 @@ pub fn check(o: Options, key: [Tryte; 32]) -> Result[(), Fault] {
     let mut known = false;
     let mut at = 0;
     while let Some(line) = keys::next_line(text[..], inout at) {
-        // More than one word is another type of key with ours in its comment,
-        // or a marker (@revoked).
-        let names = line.before.of(text[..]);
-        let one = names.position(fn(t) t == ' ' || t == '\t').is_none();
-        if one && wire::has_name(names, name[..]) {
+        if wire::has_name(line.before.of(text[..]), name[..]) {
             if line.public == Some(key) {
                 return Ok(());
             }

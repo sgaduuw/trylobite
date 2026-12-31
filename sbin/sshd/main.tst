@@ -15,6 +15,7 @@
 //   remember (known_hosts) to know it is this machine they reach again.
 // - **Users** are those of /etc/passwd, who sign in with a key or a
 //   password (auth.tst). AUTHORIZED_KEYS is where a user's keys are,
+//   with what each may be used for (allowed.tst),
 //   %h/.ssh/authorized_keys unless -a says: %h is the user's home, %u
 //   their name, as in OpenSSH's AuthorizedKeysFile; root's home is /.
 // - **After signing in** the connection's process becomes the user for
@@ -32,10 +33,12 @@
 // ssh-ed25519 and chacha20-poly1305@openssh.com. One session channel a
 // connection; no port forwarding, agent, X11 or subsystems (sftp).
 //
-// Each connection is a process of its own, `sshd -i FD -h HOSTKEY -a
-// AUTHORIZED_KEYS` with the connection as descriptor FD: a session needs
+// Each connection is a process of its own, `sshd -i FD -r ADDRESS -h HOSTKEY
+// -a AUTHORIZED_KEYS` with the connection from ADDRESS as descriptor FD,
+// which a key may be only for some of (allowed.tst): a session needs
 // several more, of a process's NDESC, and becomes another user.
 
+mod allowed;
 mod auth;
 mod hostkey;
 mod program;
@@ -51,6 +54,7 @@ use trystd::fs;
 use trystd::io;
 use trystd::io::STDERR;
 use trystd::net;
+use trystd::net::Address;
 use trystd::os;
 use trystd::process;
 use trystd::signal;
@@ -82,6 +86,7 @@ struct Options {
     port: Word,
     count: Option[Word], // how many connections to serve
     fd: Option[Word],    // the one connection to serve, for the listening sshd
+    peer: Option[Address], // where that one is from
     host_key: String,
     authorized: String,
 }
@@ -119,7 +124,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
         }
     };
     match o.fd {
-        Some(fd) => connection(fd, o.host_key[..], o.authorized[..]),
+        Some(fd) => connection(fd, o),
         None => match listen(args.at(0), o) {
             Ok(_) => 0,
             Err(e) => {
@@ -135,6 +140,7 @@ fn options(args: Args) -> Option[Options] {
         port: 22,
         count: None,
         fd: None,
+        peer: None,
         host_key: String::of("/etc/ssh/ssh_host_ed25519_key"),
         authorized: String::of("%h/.ssh/authorized_keys"),
     };
@@ -155,6 +161,8 @@ fn options(args: Args) -> Option[Options] {
             o.authorized = String::of(value);
         } else if option.same("-i") {
             o.fd = Some(parse_word(value)?);
+        } else if option.same("-r") {
+            o.peer = Some(Address::parse(value)?);
         } else {
             return None;
         }
@@ -172,7 +180,7 @@ fn listen(me: [Tryte], o: Options) -> Result[(), Word] {
     let mut sessions: Vec[Word] = Vec::new();
     let mut served = 0;
     while o.count.is_none_or(fn(n) served < n) {
-        let (stream, _) = net::accept()?;
+        let (stream, client) = net::accept()?;
         // Those that have ended give their place in the process table back
         // now. There are never more of them than connections the port may
         // hold, LISTEN_DEFAULT, so nothing has to wait for them meanwhile.
@@ -186,7 +194,7 @@ fn listen(me: [Tryte], o: Options) -> Result[(), Word] {
         if served == 1 && fs::stat(o.host_key[..]).is_err() && hostkey::load(o.host_key[..]).is_none() {
             process::exit(1);
         }
-        match start(me, stream.fd(), o) {
+        match start(me, stream.fd(), client.address, o) {
             Ok(pid) => sessions.push(pid),
             Err(e) => error::complain("sshd", me, e),
         }
@@ -203,17 +211,18 @@ fn has_ended(pid: Word) -> bool {
     os::process(pid).is_none_or(fn(p) p.state() == ST_ZOMBIE) && process::wait(pid, false).is_ok()
 }
 
-fn start(me: [Tryte], fd: Word, o: Options) -> Result[Word, Word] {
+fn start(me: [Tryte], fd: Word, peer: Address, o: Options) -> Result[Word, Word] {
     // The IP server gives a connection marked not to be inherited.
     fd::lend(fd)?;
-    let args = format("{}\0-i\0{}\0-h\0{}\0-a\0{}\0", me, fd, o.host_key, o.authorized);
+    let mut args = format("{}\0-i\0{}\0-r\0{}\0", me, fd, peer);
+    write(inout args, "-h\0{}\0-a\0{}\0", o.host_key, o.authorized);
     process::start(args[..])
 }
 
 // One client on descriptor `given`, from the key exchange to the end of its
 // session.
-fn connection(given: Word, host_key: [Tryte], authorized: [Tryte]) -> Word {
-    let key = match hostkey::load(host_key) {
+fn connection(given: Word, o: Options) -> Word {
+    let key = match hostkey::load(o.host_key[..]) {
         Some(key) => key,
         None => return 1,
     };
@@ -230,14 +239,14 @@ fn connection(given: Word, host_key: [Tryte], authorized: [Tryte]) -> Word {
     if given > STDERR {
         fd::close(given);
     }
-    match serve(fd, key, authorized) {
+    match serve(fd, key, o) {
         Ok(_) | Err(Fault::Closed) => {}
         Err(why) => io::eprint(format("sshd: {}", why)[..]),
     }
     0
 }
 
-fn serve(fd: Word, key: Key, authorized: [Tryte]) -> Result[(), Fault] {
+fn serve(fd: Word, key: Key, o: Options) -> Result[(), Fault] {
     // SAFETY: WATCHING is that thread's alone.
     let tid = unsafe {
         thread::tst_thread(WATCH_SIGN_IN, builtin::addr(WATCHING[STACK - 1]) as Word + 3)
@@ -251,8 +260,9 @@ fn serve(fd: Word, key: Key, authorized: [Tryte]) -> Result[(), Fault] {
     let mut tx = session.tx;
     let mut rx = session.rx;
     let known = users::users();
-    let user = match auth::sign_in(inout tx, inout rx, id, known, authorized) {
-        Ok(user) => user,
+    let signed_in = auth::sign_in(inout tx, inout rx, id, known, o.authorized[..], o.peer);
+    let (user, allowed) = match signed_in {
+        Ok(got) => got,
         Err(refusal) => {
             tx.disconnect(refusal.code, refusal.why[..]);
             return Ok(());
@@ -267,7 +277,7 @@ fn serve(fd: Word, key: Key, authorized: [Tryte]) -> Result[(), Fault] {
     // it changes only behind its locks.
     unsafe {
         LINK = Some(Link::new(tx));
-        session::session(LINK, inout rx, known, user)
+        session::session(LINK, inout rx, known, user, allowed)
     }
 }
 
