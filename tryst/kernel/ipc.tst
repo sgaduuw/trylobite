@@ -27,6 +27,7 @@
 
 use desc;
 use kdata;
+use layout::E_BADF;
 use layout::E_FAULT;
 use layout::E_FULL;
 use layout::E_INVAL;
@@ -203,14 +204,14 @@ fn sleep_in_receive(p: Proc) -> bool {
 // sleep until rouse wakes it. Whether it sleeps.
 pub fn receive(p: Proc) -> bool {
     // What it chooses from is its own, and call's test is under its lock, which
-    // it gives only to wait for a caller it chose, or in take_notice's walk of
-    // the held callers (interrupted_caller).
+    // it gives only to wait for a caller it chose, or in take_notice's walks of
+    // the callers (interrupted_caller, fail_closed).
     p.lock();
     loop {
         p.set(PCB_SERVES, 1);
         if p.get(PCB_PENDING) != 0 {
-            // Cleared first, as take_notice may give p's lock (interrupted_caller),
-            // and a notice made then sets it again. Its rouse finds p running and
+            // Cleared first, as take_notice may give p's lock (its walks), and a
+            // notice made then sets it again. Its rouse finds p running and
             // wakes nobody, so p looks again rather than sleep on it.
             p.set(PCB_PENDING, 0);
             if take_notice(p) {
@@ -260,12 +261,7 @@ pub fn receive(p: Proc) -> bool {
         // would.
         let c = Proc::of(n);
         lock::hold(kdata::take_hold()); // a window, in tests: chosen, not yet locked
-        if c.addr() > p.addr() {
-            c.lock();
-        } else if !c.try_lock() {
-            p.unlock();
-            p.lock_with(c);
-        }
+        lock_caller(p, c);
         if may_take(p, n) {
             take(p, c);
             c.unlock();
@@ -379,6 +375,7 @@ fn take_kind(p: Proc, k: Word) -> bool {
     }
     let h = first_flag(p.addr() + PCB_CLOSED, NHANDLE);
     if h != NONE {
+        fail_closed(p, h);
         return flagged(p, NOTE_CLOSED, h);
     }
     let sender = first_flag(p.addr() + PCB_SIGNALS, NPROC);
@@ -387,6 +384,54 @@ fn take_kind(p: Proc, k: Word) -> bool {
     }
     let gone = first_flag(p.addr() + PCB_NOTES, NPROC);
     gone != NONE && flagged(p, NOTE_ENDED, gone)
+}
+
+// Handle `h` of server `p` has closed, and `p` is about to hear of it, after
+// which it may give the number to something else: a call still queued on it, from
+// before the close (another thread of its process made it), would reach that
+// (#476). It fails with E_BADF. No more can come: io finds no descriptor to make
+// one by. The caller holds p's lock, which may be given and taken again. If a
+// thread of the server gives `h` out meanwhile, it is in use, and its calls stay.
+fn fail_closed(p: Proc, h: Word) {
+    if p.get(PCB_CALLERS) == 0 {
+        return;
+    }
+    let end = slot(p.get(PCB_CALL_HI)) + 1; // every caller is between the two (receive)
+    for n in slot(p.get(PCB_CALL_LO))..end {
+        if is_stale(p, n, h) {
+            let c = Proc::of(n);
+            lock_caller(p, c);
+            if is_stale(p, n, h) {
+                c.set(PCB_A0, E_BADF);
+                c.ready();
+            }
+            c.unlock();
+        }
+    }
+}
+
+// Whether slot `n`'s call waits for `p` and is a descriptor's, on handle `h`,
+// which no descriptor names. A queued caller's words stay as they are while p's
+// lock is held, as it leaves the set only under it.
+fn is_stale(p: Proc, n: Word, h: Word) -> bool {
+    let c = Proc::of(n);
+    p.calling(n)
+        && c.get(PCB_A3) == h
+        && c.get(PCB_A2) < 0
+        && c.get(PCB_A2) != PASSED
+        && !desc::is_named(p, h)
+}
+
+// Take the lock of `c`, a caller of `p`, whose lock is held. One above p is taken
+// in order. One below it is tried, and if another hart holds it, p's lock goes
+// and both are taken lowest first (design 6): test the caller again after.
+fn lock_caller(p: Proc, c: Proc) {
+    if c.addr() > p.addr() {
+        c.lock();
+    } else if !c.try_lock() {
+        p.unlock();
+        p.lock_with(c);
+    }
 }
 
 // receive's result for a counted flag first_flag took (and cleared).
@@ -426,12 +471,7 @@ fn interrupted_caller(p: Proc) -> Word {
         if c != p && c.get(PCB_INTR) != 0 && c.get(PCB_PEER) == me {
             took = true;
             lock::hold(kdata::intr_hold()); // a window, in tests: read, not yet locked
-            if c.addr() > p.addr() {
-                c.lock();
-            } else if !c.try_lock() {
-                p.unlock();
-                p.lock_with(c);
-            }
+            lock_caller(p, c);
             let mine = c.get(PCB_INTR) != 0 && c.get(PCB_PEER) == me;
             lock::hold(kdata::clear_hold()); // a window, in tests: tested, not yet cleared
             if mine {

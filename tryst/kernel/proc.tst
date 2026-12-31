@@ -433,8 +433,9 @@ impl Proc {
     // often runs it itself, as the caller it blocks does a server.
     pub fn ready(self) {
         if self.state() == ST_CALL {
-            // Its call is off (its server ended, or it was interrupted): the
-            // server's set is P[server]'s, held with this one (lock_call).
+            // Its call is off (its server ended, it was interrupted, or its
+            // handle closed): the server's set is P[server]'s, held with this
+            // one (lock_peer).
             debug_assert(Proc::of(self.get(PCB_PEER)).held());
             Proc::of(self.get(PCB_PEER)).unmark_calling(self.pid());
         }
