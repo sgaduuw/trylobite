@@ -50,10 +50,10 @@ release:
 # kfree_call: a0 = a system call's number, any word the caller left; a0 =
 # 1 if it runs without K (free_calls), else 0. A leaf: clobbers t0 and t1.
 kfree_call:
-        addi  t0, a0, -SYS_IOCALL
+        mv    t0, a0
         li    a0, 0
         bltz  t0, 1f
-        li    t1, 9                    # free_calls' words
+        li    t1, SYS_FUTEX + 1        # free_calls' words: futex is the last
         bge   t0, t1, 1f
         shi   t0, t0, 1                # a word is three trytes
         la    t1, free_calls
