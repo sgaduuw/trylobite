@@ -10,8 +10,9 @@
 #
 # A call in free_calls (kernel/data.s) runs without K, s1 = 1 (ktrap,
 # retry); every other holds it, and gives it after, as resume, pick and
-# schedule run without it (design 7, C2). release is still K's: a call
-# that ended takes it, its wait the thread's (krelock).
+# schedule run without it (design 7, C2). release is still K's, and only
+# calls that keep K end (EXIT, TEXIT): a free one that did would reach it
+# without, and a checked kernel panics at its klock_give.
 
         .compress
 on_syscall:
@@ -24,16 +25,13 @@ syscall_again:                         # resume runs a call again (retry)
         mv    a0, s0
         call  k$on_syscall
         li    t0, 2
-        beq   a0, t0, 2f               # it has ended
+        beq   a0, t0, release          # it has ended, holding K
         bnez  s1, 3f
         call  klock_give               # (leaves a0)
 3:      beqz  a0, resume
         li    t0, 1
         beq   a0, t0, pick             # it sleeps
         j     schedule                 # it yields
-2:      beqz  s1, release              # it holds K, which release needs;
-        mv    a0, s0                   # one that ran without takes it
-        call  krelock
 
 # release: end the process in s0, return its pages, and bury it
 # (wait.tst). Its saved a0 and a1 say how it ended. The kernel is on its own
