@@ -1629,7 +1629,10 @@ may write to it; or by password, checked against `/etc/shadow` as
 `login` checks it. A user with no password cannot sign in with one,
 and root signs in by key only
 (OpenSSH's `PermitRootLogin prohibit-password`); a name that is no
-user's is refused after as long a check as a wrong password. Each
+user's is refused after as long a check as a wrong password. A client
+that has not signed in after 600,000,000 ticks, ten minutes on an idle
+machine, is dropped, so that those that say nothing cannot hold the port's
+four connections (`LISTEN_DEFAULT`) for ever. Each
 connection gets a process of its own (`sshd -i FD`, the connection its descriptor FD),
 which, once the client has signed in, becomes the user for good (their
 groups, group id and user id), goes to their home and runs the command

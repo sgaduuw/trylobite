@@ -129,6 +129,28 @@ def test_ssh_and_sshd_on_another_port(shell):
     assert "$ cat /.ssh/known_hosts\n[10.0.0.2]:2222 ssh-ed25519 AAAA" in out
 
 
+def test_a_client_that_does_not_sign_in_gives_its_place_back(shell):
+    # Four that say nothing hold every connection the port may have
+    # (LISTEN_DEFAULT), until SIGN_IN_LIMIT (sbin/sshd/main.tst) is over.
+    # The session after them lasts longer than that itself: the limit is
+    # for signing in alone.
+    out = session(
+        shell,
+        "ssh-keygen -C test\n"
+        "cp /.ssh/id_ed25519.pub /.ssh/authorized_keys\nsleep 2000000\n"
+        "touch e\n"
+        + "sleep 900000000 | nc 10.0.0.2 22 > said &\n"
+        * 4
+        + "sleep 100000000\n"
+        "ssh 10.0.0.2 echo too soon < e\n"
+        "sleep 600000000\n"
+        "ssh 10.0.0.2 'sleep 700000000; echo still here' < e\n",
+        sshd(5),
+    )
+    assert "$ ssh 10.0.0.2 echo too soon < e\nssh: 10.0.0.2: timed out\n" in out
+    assert "\nstill here\n" in out
+
+
 def test_sshd_refuses_a_key_it_does_not_know(shell):
     out = session(
         shell,

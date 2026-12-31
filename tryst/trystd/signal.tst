@@ -5,6 +5,7 @@
 use env;
 use io::Out;
 use io::STDOUT;
+use layout::ALARM_SIGNAL;
 use layout::FOR_SELF;
 use layout::KILL_ANY;
 use layout::NSIG;
@@ -27,11 +28,13 @@ use layout::SIGTTIN;
 use layout::SIGTTOU;
 use layout::SIGUSR1;
 use layout::SIGUSR2;
+use layout::SYS_ALARM;
 use layout::SYS_KILL;
 use layout::SYS_KILLPG;
 use layout::SYS_SIGACTION;
 use layout::SYS_SIGMASK;
 use process;
+use sys::halves;
 use sys::tst_sys;
 
 // Add the name of signal `sig`, without SIG: nothing for one without a name.
@@ -171,6 +174,15 @@ pub fn notice(sig: Word, flag: AtomicWord) -> Result[(), Word] {
     // alarm and goes back.
     let got = unsafe { tst_notice(sig, builtin::addr(flag) as Word) };
     if got < 0 { Err(got) } else { Ok(()) }
+}
+
+// Have SIGALRM come to this process, which it ends unless caught, once the
+// machine's clock reaches `until` (time::ticks), in place of any alarm this
+// thread set before, ipc::alarm_until's too; NO_ALARM for none.
+pub fn alarm_until(until: DWord) {
+    let (low, high) = halves(until);
+    // SAFETY: the call names no memory.
+    unsafe { tst_sys(SYS_ALARM, low, high, ALARM_SIGNAL, 0, 0) };
 }
 
 // Hold signal `sig` off this thread, and those it starts from now on: it

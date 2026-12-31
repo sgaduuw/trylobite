@@ -22,6 +22,9 @@
 //   their home and runs their shell from /etc/passwd with USER,
 //   LOGNAME, HOME and SHELL set: what the client sends from then on
 //   reaches nothing that runs as root.
+// - **A client that does not sign in** is dropped after SIGN_IN_LIMIT, as
+//   by OpenSSH's LoginGraceTime: the port holds few connections, and those
+//   that say nothing would keep everyone else out.
 // - **A session** (RFC 4254, session.tst) is a shell or one command,
 //   `SHELL -c COMMAND`, on a channel.
 //
@@ -38,6 +41,7 @@ mod hostkey;
 mod program;
 mod session;
 
+use layout::NO_ALARM;
 use layout::SIGPIPE;
 use layout::ST_ZOMBIE;
 use trystd::env;
@@ -51,6 +55,7 @@ use trystd::net;
 use trystd::os;
 use trystd::process;
 use trystd::signal;
+use trystd::time;
 use trystd::users;
 use trystd::users::Row;
 use trystd::users::Table;
@@ -59,6 +64,14 @@ use tryssh::fault::Fault;
 use tryssh::kex;
 use tryssh::keys::Key;
 use tryssh::msg::DISCONNECT_BY_APPLICATION;
+
+// How long a client may take to sign in, in ticks: ten minutes on a machine
+// with nothing else to do, but a busy one's clock counts the work of all its
+// processes. Signing in with a key took 48 million of them, 189 million for
+// each of four at once, and 103 million with ssh on the same machine
+// (measured 2026-12-31), so OpenSSH's two minutes would turn clients away
+// that did nothing wrong.
+const SIGN_IN_LIMIT: Word = 600000000;
 
 struct Options {
     port: Word,
@@ -210,6 +223,9 @@ fn connection(given: Word, host_key: [Tryte], authorized: [Tryte]) -> Word {
 }
 
 fn serve(fd: Word, key: Key, authorized: [Tryte]) -> Result[(), Fault] {
+    // SIGALRM ends this process, and the connection with it, wherever the
+    // client keeps it waiting.
+    signal::alarm_until(time::ticks() + SIGN_IN_LIMIT as DWord);
     let session = kex::server(fd, key)
         .map_err(fn(why) Fault::Protocol(format("key exchange: {}", why)))?;
     let id = session.id;
@@ -223,6 +239,7 @@ fn serve(fd: Word, key: Key, authorized: [Tryte]) -> Result[(), Fault] {
             return Ok(());
         }
     };
+    signal::alarm_until(NO_ALARM as DWord);
     if !become(known, user) {
         tx.disconnect(DISCONNECT_BY_APPLICATION, "cannot become the user");
         return Ok(());
