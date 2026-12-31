@@ -4,13 +4,13 @@
 use layout::E_NOENT;
 use options::Options;
 use trystd::error;
-use trystd::fs;
 use trystd::io;
 use trystd::io::STDERR;
 use trystd::prompt;
 use trystd::text;
 use tryssh::crypto;
 use tryssh::fault::Fault;
+use tryssh::files;
 use tryssh::keys;
 use tryssh::keys::Key;
 use tryssh::msg::DISCONNECT_BY_APPLICATION;
@@ -21,7 +21,6 @@ use tryssh::msg::USERAUTH_BANNER;
 use tryssh::msg::USERAUTH_FAILURE;
 use tryssh::msg::USERAUTH_REQUEST;
 use tryssh::msg::USERAUTH_SUCCESS;
-use tryssh::private;
 use tryssh::transport::Receiver;
 use tryssh::transport::Sender;
 use tryssh::wire;
@@ -80,23 +79,11 @@ pub fn sign_in(o: Options, inout tx: Sender, inout rx: Receiver, id: [Tryte; 32]
 // The key in the file `path`, if there is one; what is wrong with it is said,
 // and it may go on without.
 fn identity(path: [Tryte]) -> Option[Key] {
-    match fs::read(path) {
-        Ok(text) => {
-            let mut text = text;
-            let key = private::read(text[..]);
-            crypto::wipe(inout text[..]);
-            match key {
-                Ok((key, _)) => Some(key),
-                Err(why) => {
-                    error::because("ssh", path, format("{}", why)[..]);
-                    None
-                }
-            }
-        }
-        Err(e) => {
-            if e != E_NOENT {
-                error::complain("ssh", path, e);
-            }
+    match files::read_key(path) {
+        Ok((key, _)) => Some(key),
+        Err(Fault::Call(E_NOENT)) => None,
+        Err(why) => {
+            error::because("ssh", path, format("{}", why)[..]);
             None
         }
     }

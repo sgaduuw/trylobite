@@ -60,11 +60,11 @@ impl Link {
         self.more.notify_all();
     }
 
-    pub fn remote(self) -> Word { self.window.with(fn(inout w) w.remote) }
+    fn remote(self) -> Word { self.window.with(fn(inout w) w.remote) }
 
     // The peer gave `n` more of window, which never gets past 2^32 - 1
     // (RFC 4254, 5.2), whatever it says.
-    pub fn adjust(self, n: Word) {
+    fn adjust(self, n: Word) {
         self.window.with(fn(inout w) { w.space = (w.space + n).min(SIZE - 1); });
         self.more.notify_all();
     }

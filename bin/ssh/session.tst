@@ -10,6 +10,7 @@ use trystd::io;
 use trystd::io::STDERR;
 use trystd::io::STDIN;
 use trystd::io::STDOUT;
+use trystd::keys::CR;
 use trystd::process;
 use trystd::thread;
 use tryssh::channel;
@@ -30,8 +31,6 @@ use tryssh::transport::Receiver;
 use tryssh::wire;
 use tryssh::wire::Message;
 use tryssh::wire::Reader;
-
-const RETURN: Tryte = 13;
 
 // Words of the typing thread's stack.
 const STACK: Word = 2187;
@@ -179,7 +178,7 @@ fn print_out(fd: Word, data: [Tryte], terminal: bool) -> Result[(), Word] {
     }
     let mut out: Vec[Tryte] = Vec::new();
     for i in data.indices() {
-        if data[i] != RETURN || i + 1 == data.len() || data[i + 1] != '\n' {
+        if data[i] != CR || i + 1 == data.len() || data[i + 1] != '\n' {
             out.push(data[i]);
         }
     }
@@ -219,7 +218,7 @@ impl Line {
     fn keys(inout self, typed: [Tryte]) -> Vec[Tryte] {
         let mut send: Vec[Tryte] = Vec::new();
         for key in typed {
-            let key = if key == '\n' { RETURN } else { key };
+            let key = if key == '\n' { CR } else { key };
             if self.tilde {
                 self.tilde = false;
                 if key == '.' {
@@ -236,7 +235,7 @@ impl Line {
                 continue;
             }
             send.push(key);
-            self.fresh = key == RETURN;
+            self.fresh = key == CR;
         }
         send
     }

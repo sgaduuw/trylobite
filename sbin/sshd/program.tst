@@ -9,6 +9,8 @@ use trystd::io;
 use trystd::io::STDERR;
 use trystd::io::STDIN;
 use trystd::io::STDOUT;
+use trystd::keys::CR;
+use trystd::keys::CTRL_C;
 use trystd::os;
 use trystd::process;
 use trystd::process::End;
@@ -24,9 +26,6 @@ use tryssh::channel::Link;
 use tryssh::msg::CHANNEL_CLOSE;
 use tryssh::msg::CHANNEL_EOF;
 use tryssh::wire::Message;
-
-const CTRL_C: Tryte = 3;
-const RETURN: Tryte = 13;
 
 // Words of the output thread's stack.
 const STACK: Word = 2187;
@@ -126,7 +125,7 @@ impl Program {
         let mut keys: Vec[Tryte] = Vec::new();
         let mut last: Tryte = 0;
         for key in data {
-            if (key != '\n' || last != RETURN) && (key != CTRL_C || !self.interrupt()) {
+            if (key != '\n' || last != CR) && (key != CTRL_C || !self.interrupt()) {
                 keys.push(key);
             }
             last = key;
@@ -202,7 +201,7 @@ fn with_returns(s: [Tryte]) -> Vec[Tryte] {
     let mut out: Vec[Tryte] = Vec::new();
     for t in s {
         if t == '\n' {
-            out.push(RETURN);
+            out.push(CR);
         }
         out.push(t);
     }

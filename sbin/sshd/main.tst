@@ -210,10 +210,8 @@ fn connection(given: Word, host_key: [Tryte], authorized: [Tryte]) -> Word {
 }
 
 fn serve(fd: Word, key: Key, authorized: [Tryte]) -> Result[(), Fault] {
-    let session = match kex::server(fd, key) {
-        Ok(session) => session,
-        Err(why) => return Err(Fault::Protocol(format("key exchange: {}", why))),
-    };
+    let session = kex::server(fd, key)
+        .map_err(fn(why) Fault::Protocol(format("key exchange: {}", why)))?;
     let id = session.id;
     let mut tx = session.tx;
     let mut rx = session.rx;

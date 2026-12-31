@@ -42,9 +42,9 @@ host's OpenSSH):
 
 | | Rust | Tryst |
 | --- | ---: | ---: |
-| `ssh`, trytes | 141,840 | 134,604 |
-| `sshd`, trytes | 155,248 | 151,347 |
-| `ssh-keygen`, trytes | 70,370 | 57,003 |
+| `ssh`, trytes | 141,840 | 134,766 |
+| `sshd`, trytes | 155,248 | 151,791 |
+| `ssh-keygen`, trytes | 70,370 | 57,444 |
 | A key made | 9,927,117 | 9,952,006 |
 | One command | 121,038,619 | 135,759,022 |
 | Two commands | 221,836,107 | 250,444,195 |

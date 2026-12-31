@@ -9,7 +9,7 @@
 //!   and the one-time authenticator.
 //! - `x25519_dalek`: Diffie-Hellman key agreement on Curve25519.
 //! - `ed25519_dalek`: Ed25519 signatures.
-//! - `hmac`, `pbkdf2`: HMAC, and PBKDF2 over it, for password hashes;
+//! - `pbkdf2`: PBKDF2 over HMAC, for password hashes;
 //!   `password` writes and checks /etc/shadow's with them.
 //! - `subtle`: comparisons in constant time, for authenticators.
 //! - `base64ct`: Base64 in constant time, for key files.
@@ -24,7 +24,6 @@ pub use base64ct;
 pub use chacha20;
 pub use curve25519_dalek;
 pub use ed25519_dalek;
-pub use hmac;
 pub use pbkdf2;
 pub use poly1305;
 pub use sha2;

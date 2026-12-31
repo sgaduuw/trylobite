@@ -1,6 +1,7 @@
-// Where a user's keys are, and saving a new pair.
+// Where a user's keys are, reading a private one and saving a new pair.
 
 use crypto;
+use fault::Fault;
 use keys;
 use keys::Key;
 use layout::E_EXIST;
@@ -54,6 +55,15 @@ pub fn is_there(path: [Tryte]) -> Result[bool, Word] {
         Ok(_) => Ok(true),
         Err(e) => if e == E_NOENT { Ok(false) } else { Err(e) },
     }
+}
+
+// The private key in the file `path`, and its comment. The text read is
+// wiped.
+pub fn read_key(path: [Tryte]) -> Result[(Key, Vec[Tryte]), Fault] {
+    let mut text = fs::read(path).map_err(fn(e) Fault::Call(e))?;
+    let key = private::read(text[..]);
+    crypto::wipe(inout text[..]);
+    key
 }
 
 // Save a new key pair: the private key at `path`, readable by its owner

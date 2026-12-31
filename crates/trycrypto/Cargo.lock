@@ -278,7 +278,6 @@ dependencies = [
  "chacha20",
  "curve25519-dalek",
  "ed25519-dalek",
- "hmac",
  "pbkdf2",
  "poly1305",
  "sha2",

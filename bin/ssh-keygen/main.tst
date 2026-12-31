@@ -21,7 +21,6 @@ use tryssh::fault::Fault;
 use tryssh::files;
 use tryssh::keys;
 use tryssh::keys::Key;
-use tryssh::private;
 
 enum Mode { New, Fingerprint, Public }
 
@@ -90,43 +89,35 @@ fn make(file: [Tryte], comment: [Tryte]) -> Word {
 }
 
 fn show(file: [Tryte], fingerprint: bool) -> Word {
-    let text = match fs::read(file) {
-        Ok(text) => text,
-        Err(e) => {
-            error::complain("ssh-keygen", file, e);
-            return 1;
-        }
-    };
-    let line = match public_of(text[..], fingerprint) {
+    let line = match line_of(file, fingerprint) {
         Ok(line) => line,
         Err(why) => {
             error::because("ssh-keygen", file, format("{}", why)[..]);
             return 1;
         }
     };
-    if io::write_all(STDOUT, line[..]).is_err() { 1 } else { 0 }
+    if io::write_all(STDOUT, format("{}\n", line)[..]).is_err() { 1 } else { 0 }
 }
 
-// What to print of the key in a file's `text`: its fingerprint, for which it
-// may be a public key's, or its public line.
-fn public_of(text: [Tryte], fingerprint: bool) -> Result[String, Fault] {
-    let (public, comment) = match private::read(text) {
+// What to print of the key in `file`: its fingerprint, for which it may be a
+// public key's, or its public line.
+fn line_of(file: [Tryte], fingerprint: bool) -> Result[String, Fault] {
+    let (public, comment) = match files::read_key(file) {
         Ok((key, comment)) => (key.public(), comment),
         Err(why) => {
             if !fingerprint {
                 return Err(why);
             }
+            let text = fs::read(file).map_err(fn(e) Fault::Call(e))?;
             let mut at = 0;
-            let line = keys::next_line(text, inout at)
+            let line = keys::next_line(text[..], inout at)
                 .ok_or(Fault::because("not an ssh-ed25519 key"))?;
-            (line.public, Vec::of(line.comment.of(text)))
+            (line.public, Vec::of(line.comment.of(text[..])))
         }
     };
-    let mut line = if fingerprint {
+    Ok(if fingerprint {
         format("256 {} {} (ED25519)", keys::fingerprint(public), comment[..])
     } else {
         keys::public_line(public, comment[..])
-    };
-    line.append("\n");
-    Ok(line)
+    })
 }

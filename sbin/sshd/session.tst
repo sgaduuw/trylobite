@@ -96,12 +96,8 @@ fn serve(link: Link, inout rx: Receiver, known: Table, user: Row) -> Result[(), 
                     terminal = true;
                     true
                 } else if asked.same("shell") || asked.same("exec") {
-                    let got = if asked.same("exec") {
-                        program::start(known, user, Some(r.string()?), m, terminal)
-                    } else {
-                        program::start(known, user, None, m, terminal)
-                    };
-                    match got {
+                    let command = if asked.same("exec") { Some(r.string()?) } else { None };
+                    match program::start(known, user, command, m, terminal) {
                         Ok((p, pipe)) => {
                             started = Some(p);
                             program = Some(p);
