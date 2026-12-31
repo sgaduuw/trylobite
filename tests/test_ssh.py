@@ -21,7 +21,12 @@ ADA_HOME = "mkdir /home\nmkdir /home/ada\nchown ada /home/ada\n"
 
 
 def session(
-    shell, typed: str, etc_init: str | None = None, blocks: int = 150, **users
+    shell,
+    typed: str,
+    etc_init: str | None = None,
+    blocks: int = 150,
+    clock: int | None = None,
+    **users,
 ) -> str:
     """What the shell said to typed, the kernel's messages left out. The
     disk has the repository's /etc/passwd, with sshd's users.
@@ -42,6 +47,7 @@ def session(
         link="loop",
         ram_pages=2187,  # three big programs beside the shell's
         max_steps=3_000_000_000,
+        clock=clock,
     )
     assert result.exit_code == 0, result.console
     print(result.console)
@@ -127,6 +133,39 @@ def test_ssh_and_sshd_on_another_port(shell):
     assert out.count(usage) == 3
     assert "\nfar\n$ " in out
     assert "$ cat /.ssh/known_hosts\n[10.0.0.2]:2222 ssh-ed25519 AAAA" in out
+
+
+def test_a_client_that_does_not_sign_in_gives_its_place_back(shell):
+    # Four that say nothing hold every connection the port may have
+    # (LISTEN_DEFAULT), until SIGN_IN_LIMIT (sbin/sshd/main.tst) is over.
+    # The session after them lasts longer than that itself: the limit is
+    # for signing in alone. With a clock, real time is a microsecond a tick.
+    out = session(
+        shell,
+        "ssh-keygen -C test\n"
+        "cp /.ssh/id_ed25519.pub /.ssh/authorized_keys\nsleep 2000000\n"
+        "touch e\n"
+        + "sleep 900000000 | nc 10.0.0.2 22 > said &\n"
+        * 4
+        + "sleep 100000000\n"
+        "ssh 10.0.0.2 echo too soon < e\n"
+        "sleep 600000000\n"
+        "ssh 10.0.0.2 'sleep 700000000; echo still here' < e\n",
+        sshd(5),
+        clock=0,
+    )
+    assert out.count("sshd: a client did not sign in in time\n") == 4
+    assert "$ ssh 10.0.0.2 echo too soon < e\nssh: 10.0.0.2: timed out\n" in out
+    assert "\nstill here\n" in out
+
+
+def test_idle_ticks_do_not_use_up_the_time_to_sign_in(shell):
+    # With no clock given real time is the host's, and idle ticks take none
+    # of it: 700,000,000 go by at once, and the client that has said nothing
+    # is still connected when nc closes, which sshd says.
+    out = session(shell, "sleep 700000000 | nc 10.0.0.2 22 > said\ncat said\n", sshd(1))
+    assert "SSH-2.0-" in out
+    assert "sshd: key exchange: connection closed\n" in out
 
 
 def test_sshd_refuses_a_key_it_does_not_know(shell):

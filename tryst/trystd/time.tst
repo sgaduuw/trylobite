@@ -71,6 +71,20 @@ pub fn sleep_until(until: DWord) {
     unsafe { tst_sys(SYS_SLEEP, low, high, 0, 0, 0) };
 }
 
+// Wait `nanos` nanoseconds of real time, by the monotonic clock.
+pub fn sleep_nanos(nanos: DWord) {
+    let until = uptime_nanos() + nanos;
+    loop {
+        let left = until - uptime_nanos();
+        if left <= 0 {
+            return;
+        }
+        // A tick is about a microsecond: an hour of them at most before
+        // the clock is read again, so that what they are off by stays small.
+        sleep_until(ticks() + (left / 1000).max(1).min(3600000000));
+    }
+}
+
 // A moment in UTC, in the proleptic Gregorian calendar, as Unix time
 // counts it: every day 86,400 seconds.
 #[derive(Copy, Clone)]
