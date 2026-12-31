@@ -2658,33 +2658,51 @@ c_end:  mv    a1, a0
     ], result.console
 
 
-@pytest.mark.parametrize(
-    "fails",
-    [0, pytest.param(2, marks=pytest.mark.skipif(not CHECKED, reason="a check"))],
-)
-def test_a_call_queued_on_a_closed_handle_from_below_the_server(fails):
-    # init, below the server in the table, reads while its thread closes. The
-    # server tries for init's lock there, and with ptry_fails finds it held at
-    # its first receive and at the notice: it then takes both in order.
+@pytest.mark.parametrize("fails", [0, 1, 2, 3] if CHECKED else [0])
+def test_every_call_queued_on_a_closed_handle_fails(fails):
+    # init, below the server in the table, and its threads 2 and 3, above it,
+    # read one descriptor, and its thread 4 closes it. The server tries for
+    # init's lock at its first receive, at the notice and at init's last call;
+    # as many tries as ptry_fails says find it held, and take both in order.
     init = f"""
         .gp   USER_GP
         {spawn(1, "s1")}
         {call("s1", 0)}
-        {thread("i_close")}
+        {thread("i_read")}
+        mv    s2, a0
+        {thread("i_read", stack="V_USER - 4000")}
+        mv    s3, a0
+        {thread("i_close", stack="V_USER - 5000")}
         li    a0, SYS_READ
         li    a1, 0
         li    a2, 0
         li    a3, 0
         sys
         call  putn
+        {join("s2")}
+        mv    a0, a1
+        call  putn
+        {join("s3")}
+        mv    a0, a1
+        call  putn
         {call("s1", 0)}
         call  putn
         li    a1, 0
         {EXIT}
+i_read: li    a0, SYS_READ
+        li    a1, 0
+        li    a2, 0
+        li    a3, 0
+        sys
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
 i_close:
         li    s1, 1
         li    s2, 0
-        {calling("s2")}
+        li    s3, 2
+        li    s4, 3
+        {calling("s2", "s3", "s4")}
         li    a0, SYS_CLOSE
         li    a1, 0
         sys
@@ -2720,7 +2738,7 @@ i_close:
     kernel = kernel_with("data.s", "ptry_fails: .word 0", f"ptry_fails: .word {fails}")
     image = build(init, server, kernel=str(kernel))
     result = run_image(image, max_steps=5_000_000)
-    assert said(result) == [E_BADF, 42], result.console
+    assert said(result) == [*3 * [E_BADF], 42], result.console
     if CHECKED:
         (left,) = result.words([image.labels["ptry_fails"] + image.symbols["KOFF"]])
         assert left == 0

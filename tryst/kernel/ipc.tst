@@ -204,14 +204,14 @@ fn sleep_in_receive(p: Proc) -> bool {
 // sleep until rouse wakes it. Whether it sleeps.
 pub fn receive(p: Proc) -> bool {
     // What it chooses from is its own, and call's test is under its lock, which
-    // it gives only to wait for a caller it chose, or in take_notice's walk of
-    // the held callers (interrupted_caller).
+    // it gives only to wait for a caller it chose, or in take_notice's walks of
+    // the callers (interrupted_caller, fail_closed).
     p.lock();
     loop {
         p.set(PCB_SERVES, 1);
         if p.get(PCB_PENDING) != 0 {
-            // Cleared first, as take_notice may give p's lock (interrupted_caller),
-            // and a notice made then sets it again. Its rouse finds p running and
+            // Cleared first, as take_notice may give p's lock (its walks), and a
+            // notice made then sets it again. Its rouse finds p running and
             // wakes nobody, so p looks again rather than sleep on it.
             p.set(PCB_PENDING, 0);
             if take_notice(p) {
@@ -389,10 +389,9 @@ fn take_kind(p: Proc, k: Word) -> bool {
 // Handle `h` of server `p` has closed, and `p` is about to hear of it, after
 // which it may give the number to something else: a call still queued on it, from
 // before the close (another thread of its process made it), would reach that
-// (#476). It fails with E_BADF, as one made after the close does. No more can
-// come: io finds no descriptor to make one by. The caller holds p's lock, which
-// may be given and taken again. If a thread of the server gives `h` out meanwhile,
-// it is in use, and its calls stay.
+// (#476). It fails with E_BADF. No more can come: io finds no descriptor to make
+// one by. The caller holds p's lock, which may be given and taken again. If a
+// thread of the server gives `h` out meanwhile, it is in use, and its calls stay.
 fn fail_closed(p: Proc, h: Word) {
     if p.get(PCB_CALLERS) == 0 {
         return;

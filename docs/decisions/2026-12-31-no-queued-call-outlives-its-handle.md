@@ -6,10 +6,12 @@ as `receive` gives notices first, and may give the handle out again before then:
 the call then reached the new holder's connection, file or pipe (#476).
 
 **`receive` fails such calls as it gives the notice.** Before `NOTE_CLOSED` is
-given, every call still queued on that handle by a descriptor gets `E_BADF`, as
-one made after the close does. That is early enough, as a server gives a handle
-out again only once told, and late enough, as no descriptor is left to make
-another. It holds for every server, with nothing for any to do.
+given, every call still queued on that handle by a descriptor gets `E_BADF`.
+That is early enough, as a server gives the number to something else only once
+told, and late enough, as no descriptor is left to make another. It holds for
+every server, with nothing for any to do. The one exception is a server whose
+first thread itself closes the last descriptor of its own handle: it gets no
+notice, so a call of another of its threads on it stays. No server does that.
 
 **Not at the close itself.** `close` holds the process's descriptor lock and the
 server's lock there, and would need each caller's too, some of them below the

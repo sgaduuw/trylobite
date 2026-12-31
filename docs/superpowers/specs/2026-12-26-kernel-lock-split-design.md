@@ -584,7 +584,7 @@ REASONED. Hot paths first.
 | Path | Locks, in order |
 |---|---|
 | `call(p, q)` (and `io`'s `call`) | `D[p's process]` for `io` only, then `P[p]`, `P[q]` lowest first; `SCHED` if `q` was in `ST_RECEIVE` |
-| `receive(p)` | `P[p]`; then `P[c]` by try or restart; `SCHED` never (the caller stays blocked in `ST_REPLY`) |
+| `receive(p)` | `P[p]`; then `P[c]` by try or restart; `SCHED` only to fail the calls queued on a closed handle, each under its `P[c]` (#476): the caller taken stays blocked in `ST_REPLY` |
 | `reply(p, c)` | `D[c's process]` if `c` has reservations, `P[p]`, `P[c]`, `SCHED` |
 | `pass(p, c, to)` | `D[c's process]` if reservations, `P` of the three lowest first, `SCHED` if `to` was receiving |
 | copies | `P[p]`, `P[c]`, `PAGES` if a stack grows (either or both); none during the bytes; `P[c]` to unpin |
