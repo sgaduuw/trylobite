@@ -368,9 +368,9 @@ $(TRYST_HTTPD_TESTS): $(wildcard sbin/httpd/*.tst) $(wildcard tryst/trystd/*.tst
 	detrytus tryst --test sbin/httpd/tests.tst --crate layout=$(TRYST_LAYOUT) --crate trystd=tryst/trystd/lib.tst --crate octets=tryst/octets/lib.tst -o $@
 
 # The secure shell server's (sbin/sshd/tests.tst), in the same way.
-# 515,984 steps, 2026-12-31.
+# 619,468 steps, 2026-12-31.
 TRYST_SSHD_TESTS := sbin/sshd/tests.dti
-TRYST_SSHD_STEPS := 620000
+TRYST_SSHD_STEPS := 750000
 
 $(TRYST_SSHD_TESTS): $(wildcard sbin/sshd/*.tst) $(wildcard tryst/tryssh/*.tst) $(wildcard tryst/trystd/*.tst) $(wildcard tryst/octets/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test sbin/sshd/tests.tst --crate layout=$(TRYST_LAYOUT) --crate trystd=tryst/trystd/lib.tst --crate tryssh=tryst/tryssh/lib.tst --crate octets=tryst/octets/lib.tst -o $@
