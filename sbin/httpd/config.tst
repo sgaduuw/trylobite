@@ -156,7 +156,8 @@ fn absolute(key: [Tryte], root: [Tryte]) -> Result[Vec[Tryte], String] {
 }
 
 fn number(key: [Tryte], value: [Tryte], min: Word, max: Word) -> Result[Word, String] {
-    parse_word(value).filter(fn(n) n >= min && n <= max).ok_or_else(fn() {
+    // No sign, not even that of `-0`.
+    parse_word(value).filter(fn(n) n >= min && n <= max && value[0] != '-').ok_or_else(fn() {
         format("{}: not a whole number from {} to {}", key, min, max)
     })
 }

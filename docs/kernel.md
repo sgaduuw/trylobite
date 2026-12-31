@@ -2586,7 +2586,7 @@ listener's, such as one `nc -l` (the default 4); a listen past them is
 refused with `E_NOSPC`, "no space left", until a listener stops. A listen ipd cannot fit makes httpd say `httpd: no space left`
 and exit 1, so it shows in `svctl ls stopped`, as a refused config does.
 
-httpd's program is 43,740 trytes (3 image pages), down from 61,605 (4) in
+httpd's program is 43,800 trytes (3 image pages), down from 61,605 (4) in
 Rust ([Programs in Tryst: `httpd`](decisions/2026-12-31-programs-in-tryst-httpd.md),
 measured 2026-12-31). Its earlier figures and what they cost are in
 [httpd serves static sites](decisions/2026-12-03-httpd-serves-static-sites.md)

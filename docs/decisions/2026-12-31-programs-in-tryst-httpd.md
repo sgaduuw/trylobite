@@ -28,7 +28,11 @@ runs of `tests/test_httpd.py`, a worker used 702 at most and the logger 50.
 288 trytes larger for it, and still the same pages.
 
 **Differences from the Rust:** a log line that finds no memory is dropped and
-counted, as one that finds the queue full. `tests/test_httpd.py` is as it was.
+counted, as one that finds the queue full. A request
+whose `Host` is only a port or a dot gets the default site, where the Rust
+could match a vhost of such a name. A stray carriage return in an
+`If-Modified-Since` does not part its words. `tests/test_httpd.py` has three
+tests more, and is else as it was.
 
 **Measured** (one connection, requests pipelined; the user ticks of httpd's
 ten threads in `ps`; the pages are the fewest past `P_PROG0` with which it
@@ -36,7 +40,7 @@ served a 408,000-byte file, to `nc` and `wc` on the same machine):
 
 | | Rust | Tryst |
 | --- | ---: | ---: |
-| Trytes | 61,605 | 43,740 |
+| Trytes | 61,605 | 43,800 |
 | Pages past its own | 3 | 2 |
 | Its start | 44,936 | 62,041 |
 | 50 of a small page, kept | 1,460,841 | 1,476,588 |

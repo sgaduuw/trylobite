@@ -263,7 +263,7 @@ def test_httpd_not_modified(shell):
 # the logger's, 6,561 trytes each from its heap; and a file of 408,000
 # bytes, more than all the memory free on it before httpd starts. ipd's
 # send ring takes 4, its two windows, its sender's stack and its record.
-# 152 was the smallest that worked, and 150 failed (measured 2026-12-31).
+# 151 was the smallest that worked, and 150 failed (measured 2026-12-31).
 SMALL_RAM_PAGES = L["P_PROG0"] + 154
 BIG = "".join(f"line {i:06d}\n" for i in range(34_000))
 

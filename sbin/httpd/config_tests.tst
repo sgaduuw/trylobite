@@ -56,6 +56,7 @@ fn numbers_are_held_to_their_ranges() {
     assert(refused("timeout=0", "timeout: not a whole number from 1 to 600"));
     assert(refused("timeout=601", "timeout: not a whole number from 1 to 600"));
     assert(refused("keepalive=601", "keepalive: not a whole number from 0 to 600"));
+    assert(refused("keepalive=-0", "keepalive: not a whole number from 0 to 600"));
     assert(refused("keepalive=", "keepalive: not a whole number from 0 to 600"));
     assert(refused("cache=65537", "cache: not a whole number from 0 to 65536"));
     assert(refused("cache_file=65537", "cache_file: not a whole number from 0 to 65536"));
