@@ -555,6 +555,10 @@ def after_boot(console: str) -> str:
     return rest
 
 
+# What a continue in `detrytus debug` runs at most: its DEFAULT_LIMIT.
+DEBUG_LIMIT = 10_000_000
+
+
 @dataclass
 class Run:
     console: str
@@ -576,16 +580,29 @@ class Run:
         assert at is not None
         return at - k["DMAP"]
 
-    def words(self, addresses: list[int]) -> list[int | None]:
+    def words(
+        self, addresses: list[int], disk: tuple[Path, int] | None = None
+    ) -> list[int | None]:
         """Words of physical memory once the program has stopped, each
         centred on an address; None where nothing is mapped. The debugger
         runs the image to the same end and reads them with xp. It closes
         the console first, as run does, so getc ends at the end of the
-        input rather than waiting for more."""
-        # Running again would write the disk again: not the same run.
-        assert not self.disk_options, "words() cannot rerun a run with a disk"
+        input rather than waiting for more. A run with a disk needs `disk`,
+        a copy of it made before the run: the rerun writes it again."""
+        # Running again on the disk the run wrote would not be the same run.
+        assert disk or not self.disk_options, (
+            "words() reruns a run with a disk on a copy"
+        )
+        assert self.steps is not None, "words() reruns only a run that ended"
+        # The debugger's continue stops after DEBUG_LIMIT steps (detrytus's
+        # cli/src/debug/engine.rs, DEFAULT_LIMIT): enough of them to reach
+        # the end, as a round of harts is no more steps than the run's own
+        # count. One past the end only says it has powered off.
         script = _WORK / f"read{next(_names)}.txt"
-        script.write_text("eof\ncontinue\n" + "".join(f"xp {a} 1\n" for a in addresses))
+        continues = "continue\n" * (self.steps // DEBUG_LIMIT + 2)
+        script.write_text(
+            "eof\n" + continues + "".join(f"xp {a} 1\n" for a in addresses)
+        )
         done = detrytus(
             "debug",
             str(self.image.path),
@@ -595,11 +612,22 @@ class Run:
             str(self.harts),
             *self.hotplug,
             *self.input_options,
+            *disk_options(disk),
             "-x",
             str(script),
             "--batch",
         )
         assert done.returncode == 0, done.stderr
+        # The same run, or the words are another moment's: the same end, and
+        # the same console once the stops at each limit are taken out (each
+        # prints its line and where it stopped, mid-line as may be).
+        assert f"powered off with exit code {self.exit_code}\n" in done.stdout, (
+            done.stdout[-500:]
+        )
+        printed = re.sub(
+            r"stopped: still running after \d+ steps\n=> [^\n]*\n", "", done.stdout
+        )
+        assert self.console in printed, "words(): the rerun printed otherwise"
         found = re.findall(
             r"^ *(-?\d+)  +(?:(-?\d+)  0t[-0+]{27}|<unmapped>)$", done.stdout, re.M
         )

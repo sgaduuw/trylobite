@@ -9,11 +9,14 @@ import re
 import pytest
 
 from tests.kernel import (
+    CHECKED_STEPS,
     GETC,
     ROOT,
     assemble_file,
     bin_disk,
+    build,
     faults,
+    kernel_with,
     run_image,
     wait_for,
 )
@@ -1167,3 +1170,84 @@ def test_a_frame_that_runs_out_of_the_process_memory_is_refused():
         "li a0, SYS_SIGRETURN\n        li a1, V_USER + 9840 - 30\n        sys"
     )
     assert out == [L["E_FAULT"]]
+
+
+# The clock posts an alarm's SIGALRM under PROC, which comes before the
+# record's lock it found the alarm under, so it gives that lock first
+# (sched.tst, wake_sleepers): meanwhile the process can end and its slot
+# take a new tenant, which must not get the signal. Three harts: A, in slot
+# 1, sets a SIGALRM alarm and sleeps, so that the clock finds it on a hart
+# not running A (a hart's own timer trap calls due before it requeues A, and
+# A could not end until that hart's hold did). Once it rings the clock is
+# held before PROC (alarm_hold), and init, which slept through the ring,
+# kills A, waits for it and spawns Bs until one lands in slot 1. That B
+# spins past the window's end and exits 7, so a stale SIGALRM would end it,
+# and init exits with how its B ended. Timing, MEASURED 2026-12-31 plain:
+# B reached slot 1 at 4.9M ticks, so the window (khold_ticks) lasts 15M,
+# scaled for a checked kernel; the precondition below, stale_alarms, says
+# whether the reuse still lands in it.
+ALARM_AT = 400_000 * CHECKED_STEPS
+KILL_AT = ALARM_AT + 60_000 * CHECKED_STEPS
+ALARM_HELD = 15_000_000 * CHECKED_STEPS  # ticks
+B_UNTIL = ALARM_AT + ALARM_HELD + 2_000_000 * CHECKED_STEPS
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_an_alarm_never_signals_its_slots_next_tenant():
+    a = f"""
+        li    a1, {ALARM_AT}
+        li    a2, 0                    # the time's high word
+        li    a3, ALARM_SIGNAL
+        li    a0, SYS_ALARM
+        sys
+        li    a1, 0
+        li    a2, 1                    # asleep long after: only the kill ends it
+        li    a0, SYS_SLEEP
+        sys
+        j     ."""
+    b = f"""
+        li    a0, SYS_GETPID
+        sys
+        li    t0, 1
+        bne   a0, t0, 9f
+1:      csrr  t0, time
+        li    t1, {B_UNTIL}
+        blt   t0, t1, 1b
+        li    a1, 7
+        li    a0, SYS_EXIT
+        sys
+9:      li    a1, 0
+        li    a0, SYS_EXIT
+        sys"""
+    init = f"""
+        .gp   USER_GP
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        li    a1, {KILL_AT}
+        li    a2, 0
+        li    a0, SYS_SLEEP
+        sys
+        {kill("SIGKILL")}
+        {wait_for("s1")}
+1:      li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        mv    s2, a0
+        {wait_for("s2")}
+        li    t0, 1
+        bne   s2, t0, 1b
+        li    t0, 1000
+        mul   a0, a0, t0
+        add   a1, a0, a1
+        li    a0, SYS_EXIT
+        sys"""
+    kernel = kernel_with(
+        "data.s", "alarm_hold: .word 0", f"alarm_hold: .word {ALARM_HELD}"
+    )
+    image = build(init, a, b, kernel=str(kernel))
+    result = run_image(image, harts=3, max_steps=2_000_000_000)
+    (stale,) = result.words([image.labels["stale_alarms"] + image.symbols["KOFF"]])
+    assert result.code_of(0) == 1000 * L["WAIT_EXITED"] + 7, (stale, result.console)
+    assert stale == 1, stale  # precondition: it came by the window, once

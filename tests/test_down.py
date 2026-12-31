@@ -3,10 +3,11 @@ docs/kernel.md, When init dies). init here is made to die as it reaps its
 first child: a sleep that /etc/init names, so that says when."""
 
 import re
+import shutil
 
 import pytest
 
-from tests.kernel import ROOT, _assemble, bin_disk, run_image
+from tests.kernel import ROOT, _assemble, bin_disk, kernel_with, run_image
 from tests.kernel import run as run_kernel
 from tests.test_spawnw import program
 from tools.fs import Filesystem, L, program_file
@@ -24,9 +25,10 @@ def replaced(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
-def dying(how: str, pipe: str | None = None):
+def dying(how: str, pipe: str | None = None, kernel: str | None = None):
     """shell.s with an init that does `how` when it waits for a child that
-    has ended, and `pipe`, if given, as its pipe server."""
+    has ended, and `pipe`, if given, as its pipe server; `kernel`, if given,
+    the kernel to include (kernel_with)."""
     init = replaced(
         (ROOT / "servers/init/init.s").read_text(),
         "init_sys:\n",
@@ -38,6 +40,8 @@ def dying(how: str, pipe: str | None = None):
         '        .include "servers/init/init.s"\n',
         init,
     )
+    if kernel is not None:
+        source = replaced(source, '.include "include/kernel.s"', f'.include "{kernel}"')
     if pipe is not None:
         source = replaced(source, ".equ  INIT_PIPED, 7", ".equ  INIT_PIPED, 10")
         source = replaced(source, ".equ  NPROG, 10", ".equ  NPROG, 11")
@@ -334,3 +338,36 @@ def test_the_file_server_may_be_gone_too(panics):
     # init dies as it reaps the file server.
     console, _ = run(panics, "kill 3\n", after=60_000_000)
     assert console.endswith(OFF)
+
+
+# The clock looks at a stage's time without PROC (sched.tst, wake_sleepers),
+# and every hart's clock comes due at it at once: two that both find it up
+# must step once, or the second skips the next stage's wait, here powering
+# off at the last as if a server were still busy. Three harts, each
+# held between the look and down::due (down_hold) for longer than a slice,
+# so that another's clock finds the time up too. Timing, MEASURED
+# 2026-12-31 plain: harts 1 and 0 came to the hold at 752,936 and 753,020,
+# the stage's time. The precondition below, down_early, says whether two
+# still do.
+DOWN_HELD = 30_000  # ticks (khold_ticks)
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_two_harts_that_find_a_stages_time_up_step_it_once():
+    kernel = kernel_with(
+        "data.s", "down_hold: .word 0", f"down_hold: .word {DOWN_HELD}"
+    )
+    image = dying(PANIC, kernel=str(kernel))
+    disk = bin_disk(
+        etc_init="pipe\n/bin/respawn\n/bin/sleep 2000000\n",
+        programs=(LOGC, RESPAWN),
+    )
+    again = (disk[0].with_suffix(".again"), disk[1])  # for words' rerun
+    shutil.copyfile(disk[0], again[0])
+    result = run_image(image, input="", disk=disk, harts=3, max_steps=300_000_000)
+    assert result.exit_code == L["HALT_INIT"], result.console
+    console = result.after_boot.partition(DOWN)[2]
+    (early,) = result.words([image.labels["down_early"] + image.symbols["KOFF"]], again)
+    assert console.endswith(OFF), (early, console[-300:])  # not BUSY
+    assert "respawn: not allowed\n" in console, console  # respawn ran into it
+    assert early >= 1, early  # precondition: a second hart found it up

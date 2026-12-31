@@ -4,8 +4,8 @@
 
         .compress
 # hart_leave: this hart was asked to go (pick found its leaving entry
-# set). Whatever it ran is back in the table, so hand that to a waiting
-# hart, let the lock go and stop. Does not return.
+# set, or idle did). Whatever it ran is back in the table, so hand that to
+# a waiting hart and stop, holding no lock. Does not return.
 hart_leave:
         addi  a0, tp, HART_MAX         # its entry: no longer leaving, nor
         call  k$hart_leaves            # awake, and an idle hart rung (harts.tst)
@@ -16,7 +16,6 @@ hart_leave:
         la    a0, msg_left
         call  kputs
         call  kflush
-        call  klock_give
         li    t0, -1
         li    t1, V_HART
         fence w, o                     # its last counters before the stop

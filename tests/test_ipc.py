@@ -3133,8 +3133,9 @@ pinfo:  .words PROCINFO / 3
     assert result.exit_code == 0, result.console  # no panic, no deadlock
     # Init prints the moment it acts, the sibling the moment it does; the
     # server, alive, its copy's result and the clock either side; init, how
-    # the client ended and then the server. The client's end and the server's
-    # three come in either order: the copy's result, 0, is the server's first.
+    # the client ended and then the server. The client's end may come anywhere
+    # among the server's three, each a call of its own (without K, init's wait
+    # runs beside them): the copy's result, 0, is the server's first.
     out = said(result)
     actors = bool(acts) + (client_fate in ("exits", "grows"))  # init prints once
     nows, middle, server_end = out[:actors], out[actors:-1], out[-1]
@@ -3151,8 +3152,9 @@ pinfo:  .words PROCINFO / 3
         assert middle == [client_end], out
     else:
         assert server_end == 0, out
-        copy = middle[:3] if middle[0] == 0 else middle[1:]
-        assert sorted(middle) == sorted([client_end, *copy]), out
+        assert client_end in middle and len(middle) == 4, out
+        copy = list(middle)
+        copy.remove(client_end)  # the server's three, in their order
         copied, before, after = copy
         assert copied == 0, out
         # Every act came while the bytes went, inside the window.

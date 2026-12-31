@@ -78,6 +78,26 @@ pub fn gap_seen() -> Word {
     unsafe { builtin::addr(globals::gap_seen) as Word }
 }
 
+pub fn alarm_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::alarm_hold) as Word }
+}
+
+pub fn down_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::down_hold) as Word }
+}
+
+pub fn stale_alarms() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::stale_alarms) as Word }
+}
+
+pub fn down_early() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::down_early) as Word }
+}
+
 pub fn names_lk() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::names_lk) as Word }

@@ -2,7 +2,7 @@
 # saved the process's registers and given back just before returning to a
 # process, so only one hart at a time runs the kernel code that takes it.
 # The calls in free_calls (kernel/data.s) run without it, and take it only
-# after (phase C1, syscall.s). The finer locks were
+# when killed (phase C1, trap.s). The finer locks were
 # added under it, one subsystem at a time, each taken at every writer of
 # what it guards as if K were gone (docs/superpowers/specs/2026-12-26-
 # kernel-lock-split-design.md, phase B): PROC, NAMES, DEV, SCHED and the
@@ -312,8 +312,9 @@ floor_raise:
 # trapped, resume into the one it runs, idle and a starting hart
 # (ksecondary) into none.
 # ponytail: a call that blocks leaves what it waited after ktrap's fold to
-# the next thread this hart resumes. Under K the finer locks never wait,
-# so nothing is misplaced yet; once phase C drops K, fold where it blocks.
+# the next fold on this hart: the next thread it resumes, or none if it
+# idles first. The finer locks wait since C1b, so a few ticks can land on
+# the wrong thread's PI_LOCK; fold where it blocks if that must be exact.
 # A build with checks panics on a fold into a thread whose PCB_HART is not
 # this hart: proc validates the thread's words against that hart's count
 # (design section 5.5), so a fold elsewhere would pass it torn. Not met
@@ -383,8 +384,9 @@ kpgive:
         j     pgive
 
 # krelock(thread): K taken, and what it waited folded into the thread's
-# PCB_TLOCK, or with 0 into none: a starting hart (ksecondary), a call
-# that ran without it (syscall.s, ktrap).
+# PCB_TLOCK: a call that ran without it (trap.s, retry); or with 0 into
+# none, the hart's alone: a starting hart (ksecondary), hart 0's device
+# work (idle), ktrap's and resume's kill exits, on_signal (trap.s).
 krelock:
         mv    a1, ra
         call  klock_take
@@ -405,6 +407,21 @@ khold:
 1:      blez  t0, 2f
         addi  t0, t0, -1
         j     1b
+2:      ret
+
+# khold_ticks(at): wait as many ticks as the word at a0 says, 0 but in
+# tests (pick_hold, alarm_hold, down_hold): a window that has to outlast
+# work on other harts or a slice, which steps do not measure (MEASURED
+# 2026-12-31: a step of khold's cost under 3 ticks with one other hart
+# busy, some 16 with two). The clock's low word: tests run far below its
+# wrap.
+khold_ticks:
+        lw    t0, 0(a0)
+        blez  t0, 2f
+        csrr  t1, time
+        add   t0, t0, t1
+1:      csrr  t1, time
+        blt   t1, t0, 1b
 2:      ret
 
 # kcount(at): add 1 to the word at a0, a count for tests (gap_seen,
