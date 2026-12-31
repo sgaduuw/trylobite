@@ -859,7 +859,8 @@ so each speedup and each new concurrency is measured and tested alone:
   call; `pick`, `requeue` and `idle` hold `SCHED` alone, and `resume` takes
   `K` only for its kill and signal exits (`krelock(0)`: the thread's
   `PCB_HART` may be another hart's yet). Hart 0 takes `K` around
-  `device_irqs` alone (C3's), a call that ends takes it for `release`,
+  `device_irqs` alone (C3's), a call that ends holds it for `release`
+  (only EXIT and TEXIT end one, and both keep it),
   and `kentry` and `ksecondary` give it before their first `pick`. Checked
   builds assert `K` held (`device_irqs`, `release`, `fault`, `on_kill`,
   `take_signal`) or not held (`pick`, `requeue`, `wake_one`). Four windows

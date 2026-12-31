@@ -12,7 +12,8 @@
 # retry); every other holds it, and gives it after, as resume, pick and
 # schedule run without it (design 7, C2). release is still K's, and only
 # calls that keep K end (EXIT, TEXIT): a free one that did would reach it
-# without, and a checked kernel panics at its klock_give.
+# without, and panic in k$release's has_k in a checked kernel, or at its
+# klock_give in any, once release had run unlocked.
 
         .compress
 on_syscall:

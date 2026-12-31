@@ -2,7 +2,7 @@
 # saved the process's registers and given back just before returning to a
 # process, so only one hart at a time runs the kernel code that takes it.
 # The calls in free_calls (kernel/data.s) run without it, and take it only
-# after (phase C1, syscall.s). The finer locks were
+# when killed (phase C1, trap.s). The finer locks were
 # added under it, one subsystem at a time, each taken at every writer of
 # what it guards as if K were gone (docs/superpowers/specs/2026-12-26-
 # kernel-lock-split-design.md, phase B): PROC, NAMES, DEV, SCHED and the
@@ -384,7 +384,7 @@ kpgive:
         j     pgive
 
 # krelock(thread): K taken, and what it waited folded into the thread's
-# PCB_TLOCK: a call that ran without it (syscall.s, retry); or with 0 into
+# PCB_TLOCK: a call that ran without it (trap.s, retry); or with 0 into
 # none, the hart's alone: a starting hart (ksecondary), hart 0's device
 # work (idle), ktrap's and resume's kill exits, on_signal (trap.s).
 krelock:
