@@ -1774,6 +1774,216 @@ def test_zero_window_with_scaling_probes_and_resumes():
     assert peer.probes[0].seq == 1 + (9000 << 3)
 
 
+def until_reset(peer: tcp_peer.Peer) -> tuple[int, int]:
+    """Answer every segment with data, taking an octet of it if the peer's
+    window is open, until ipd resets the connection: how many were
+    answered, and how far past what the peer expects the reset is. A peer
+    the host holds up for 60 ms, as the guest spins, answers nothing for
+    all of ipd's TRIES and is reset for that: then few were answered."""
+    answered = 0
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        seg = peer.next(1.0)
+        if seg is None:
+            continue
+        if seg.flags & tcp_peer.F_RST:
+            return answered, seg.seq - peer.rcv
+        if seg.data:
+            if peer.window and seg.seq == peer.rcv:
+                peer.rcv += 1
+            time.sleep(0.002)  # 50,000 octets one by one take longer than CLOSING
+            peer.send(tcp_peer.F_ACK, peer.nxt)
+            answered += 1
+    raise AssertionError(f"not reset after {answered} answers")
+
+
+@pytest.mark.parametrize("window", [0, 1], ids=["closed", "one-octet"])
+def test_a_closed_connection_is_given_up_on_whatever_its_peer_answers(window):
+    # The program has closed, with octets left to send, and the peer
+    # answers all that comes, taking none of it, or an octet at a time:
+    # ipd resets the connection once CLOSING (tryst/ipd/tcb.tst) has
+    # passed. With --clock real time is a microsecond a tick, and the
+    # program spins, so that the five minutes take seconds of the host's.
+    # Some 62 probes, or 400 octets, go in that time; a run with fewer
+    # answers is made again (until_reset).
+    enough = 100 if window else 50
+    grow, start, _ = heap_end(50_000)
+    image = build(
+        f"""
+        .gp   USER_GP
+        {grow}
+        {ip_call("IP_LISTEN", 9000, 0)}
+        {ip_call("IP_ACCEPT")}
+        mv    s1, a0
+        {io("SYS_WRITE", "s1", start, 50_000)}
+        {close("s1")}
+        li    t0, 200000000            # two steps each: 400,000,000 ticks
+1:      addi  t0, t0, -1
+        bnez  t0, 1b
+        {exit_with("zero")}
+""",
+        ip=True,
+    )
+    answered = 0
+    reset = None  # how far past what the peer expects the reset is
+
+    def talk(wire):
+        nonlocal answered, reset
+        peer = tcp_peer.Peer(wire, 9000, ws=None, window=window)
+        peer.open()
+        answered, reset = until_reset(peer)
+
+    for _ in range(5):
+        tcp_peer.run_with_peer(
+            image, build_ram_pages(image, False), talk, options=("--clock", "0")
+        )
+        if answered >= enough:
+            break
+    assert answered >= enough
+    # In its window, or it drops the reset (RFC 9293, 3.10.7.4).
+    assert 0 <= reset <= window
+
+
+def test_a_write_held_as_its_connection_closes_does_not_reach_the_next(monkeypatch):
+    # One thread waits in a write, the peer's window being closed, as
+    # another closes the connection. The write is answered then, with how
+    # much went in (what a connection holds): held on, it would put its
+    # octets in the next connection to get the entry, to which the
+    # program writes nothing.
+    grow, start, _ = heap_end(150_000)
+    image = build(
+        f"""
+        .gp   USER_GP
+        {grow}
+        {ip_call("IP_LISTEN", 9000, 0)}
+        {ip_call("IP_ACCEPT")}
+        mv    s1, a0
+        li    a0, SYS_THREAD
+        la    a1, writer
+        li    a2, V_USER - 3000
+        mv    a3, s1
+        li    a4, 0
+        sys
+        mv    s2, a0
+        li    t0, 3000000              # until it waits
+1:      addi  t0, t0, -1
+        bnez  t0, 1b
+        {close("s1")}
+        li    t0, 200000000            # past CLOSING
+2:      addi  t0, t0, -1
+        bnez  t0, 2b
+        {ip_call("IP_ACCEPT")}
+        li    t0, 50000000             # time for what would come
+3:      addi  t0, t0, -1
+        bnez  t0, 3b
+        li    a0, SYS_JOIN
+        mv    a1, s2
+        li    a2, JOIN_WAIT
+        sys
+        mv    s3, a1
+        {exit_with("s3")}
+writer: .gp   USER_GP
+        mv    s1, a0
+        {io("SYS_WRITE", "s1", start, 150_000)}
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
+""",
+        ip=True,
+    )
+    answered = 0
+    got = None
+
+    def talk(wire):
+        nonlocal answered, got
+        monkeypatch.setattr(tcp_peer, "PORT", 1000)
+        first = tcp_peer.Peer(wire, 9000, ws=None, window=0)
+        first.open()
+        answered, _ = until_reset(first)
+        monkeypatch.setattr(tcp_peer, "PORT", 1001)
+        second = tcp_peer.Peer(wire, 9000, ws=None, window=9000)
+        second.open()
+        got = second.take()
+
+    for _ in range(5):
+        result = tcp_peer.run_with_peer(
+            image, build_ram_pages(image, False), talk, options=("--clock", "0")
+        )
+        if answered >= 50:  # else reset for its TRIES, which answers the write
+            break
+    assert answered >= 50
+    assert got == b""
+    assert result.code_of(0) == TBUF, result.console
+
+
+@pytest.mark.parametrize("wait", [200, 1000, 5000])
+def test_a_read_taken_after_the_close_is_answered(wait):
+    # ipd is busy sending what a write put in, as one thread calls read on
+    # another connection and a second closes it. receive gives ipd the
+    # notice of the close before the call that came earlier.
+    grow, start, _ = heap_end(78_000)
+    result = run(
+        f"""
+        .gp   USER_GP
+        {grow}
+        {ip_call("IP_LISTEN", 9000, 0)}
+        {ip_call("IP_CONNECT", OURS, 9000)}
+        mv    s1, a0
+        {ip_call("IP_ACCEPT")}
+        mv    s2, a0
+        {ip_call("IP_CONNECT", OURS, 9000)}
+        mv    s3, a0
+        {ip_call("IP_ACCEPT")}
+        mv    s4, a0
+        li    a0, SYS_THREAD
+        la    a1, reader
+        li    a2, V_USER - 3000
+        mv    a3, s1
+        li    a4, 0
+        sys
+        mv    s5, a0
+        li    t0, 200000
+1:      addi  t0, t0, -1
+        bnez  t0, 1b
+        {io("SYS_WRITE", "s3", start, 78_000)}
+        li    t0, 1
+        la    t1, go
+        sw    t0, 0(t1)
+2:      la    t1, going
+        lw    t0, 0(t1)
+        beqz  t0, 2b
+        li    t0, {wait}
+3:      addi  t0, t0, -1
+        bnez  t0, 3b
+        {close("s1")}
+        li    a0, SYS_JOIN
+        mv    a1, s5
+        li    a2, JOIN_WAIT
+        sys
+        mv    s6, a1
+        {exit_with("s6")}
+reader: .gp   USER_GP
+        mv    s1, a0
+4:      la    t1, go
+        lw    t0, 0(t1)
+        beqz  t0, 4b
+        li    t0, 1
+        la    t1, going
+        sw    t0, 0(t1)
+        {io("SYS_READ", "s1", "rbuf", 100)}
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
+        .align 1
+go:     .word 0
+going:  .word 0
+rbuf:   .zero 200
+""",
+        max_steps=100_000_000,
+    )
+    assert result.code_of(0) == L["E_BADF"], result.console
+
+
 def ipd_pages() -> str:
     """a0 = the pages the IP server, process 2, holds (heap included)."""
     return """

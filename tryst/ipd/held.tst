@@ -29,6 +29,7 @@ pub mod calls;
 use frame::Piece;
 use frame::TBUF;
 use held::calls::Held;
+use layout::E_BADF;
 use layout::E_FAULT;
 use tcp::tcb::State;
 use Server;
@@ -73,6 +74,34 @@ pub fn expire(inout srv: Server, now: Time) {
         if let Some(call) = slot {
             if let Some(r) = call.expiry(now) {
                 answer(inout srv, p, r);
+            }
+        }
+        i = srv.tcp.calls.after(i, p);
+    }
+}
+
+// Connection `k`'s last descriptor has closed, by another thread than
+// those that wait in a read or write on it: answer them, a write with how
+// much went in, or E_BADF. The entry is freed with nobody else told, and a
+// call still held would go on with the next connection to get it.
+pub fn closed(inout srv: Server, k: Word) {
+    let mut i = 0;
+    while i < srv.tcp.calls.held {
+        let p = srv.tcp.calls.pids[i];
+        let slot = srv.tcp.calls.table[p];
+        if let Some(call) = slot {
+            match call {
+                Held::Read { tcb, .. } => {
+                    if tcb == k {
+                        answer(inout srv, p, E_BADF);
+                    }
+                }
+                Held::Write { tcb, done, .. } => {
+                    if tcb == k {
+                        answer(inout srv, p, if done != 0 { done } else { E_BADF });
+                    }
+                }
+                Held::Accept => {}
             }
         }
         i = srv.tcp.calls.after(i, p);

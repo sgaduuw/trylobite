@@ -49,7 +49,9 @@
 // measured round trips, as RFC 6298 has it: one segment at a time is
 // timed, never one sent again (Karn's rule). Sequence numbers are
 // modulo 2^32. There is no TIME-WAIT: a connection is forgotten once
-// both FINs are acknowledged and its descriptor has closed.
+// both FINs are acknowledged and its descriptor has closed. One whose
+// descriptor has closed and whose other end keeps that from happening is
+// reset (`tcb::outstayed`).
 //
 // Calls wait as held calls, one per calling thread (held.tst, by the
 // thread's number): a read, a write or an accept; a listener and its
@@ -120,6 +122,7 @@ use tcp::tcb::back_off;
 use tcp::tcb::die;
 use tcp::tcb::echo;
 use tcp::tcb::next_segment;
+use tcp::tcb::outstayed;
 use tcp::tcb::rewind;
 use tcp::tcb::ttime;
 use udp::ECHO;
@@ -376,6 +379,12 @@ pub fn io(inout srv: Server, pid: Word, op: Word, a: [Word; 3]) -> Option[Word] 
     if h < 0 || h >= NTCP || srv.tcp.tcbs[h].state == State::Free {
         return Some(E_BADF);
     }
+    if srv.tcp.tcbs[h].shut {
+        // Another thread closed it with this call on its way: the kernel
+        // gives a notice before the calls that wait, so `closed` did not
+        // find it held.
+        return Some(E_BADF);
+    }
     let k = h;
     // A constant cannot be a pattern, so the operations are compared in
     // turn, in the Rust's order.
@@ -429,6 +438,7 @@ pub fn closed(inout srv: Server, h: Word) {
     srv.tcp.tcbs[h].shut = true;
     srv.tcp.tcbs[h].wdone = true;
     srv.tcp.tcbs[h].rlen = 0;
+    held::closed(inout srv, h);
 }
 
 // NOTE_ENDED: process or thread `pid` has ended: forget its listening
@@ -590,6 +600,11 @@ fn step(inout srv: Server, k: Word) {
     } else if state == State::Est {
         if srv.tcp.tcbs[k].echo {
             echo(inout srv.tcp.tcbs[k]);
+        }
+        if outstayed(inout srv.tcp.tcbs[k], sys::uptime) {
+            rst(inout srv, k);
+            srv.tcp.tcbs[k].state = State::Free;
+            return;
         }
         push(inout srv, k); // send what the window takes
         linger(inout srv.tcp.tcbs[k]);
@@ -1029,10 +1044,17 @@ pub fn ack(inout srv: Server, k: Word) {
     send(inout srv, h, F_ACK, seq, no_data());
 }
 
-// Reset connection `k`.
+// Reset connection `k`: once open, from no further on than its window
+// reaches, as the other end drops a reset outside it (RFC 9293, 3.10.7.4),
+// as a probe of a closed window is.
 fn rst(inout srv: Server, k: Word) {
     let h = srv.tcp.tcbs[k].head(false);
-    let seq = srv.tcp.tcbs[k].nxt;
+    let una = srv.tcp.tcbs[k].una;
+    let mut out = srv.tcp.tcbs[k].nxt.wrapping_sub(una).word();
+    if srv.tcp.tcbs[k].state == State::Est {
+        out = builtin::min(out, srv.tcp.tcbs[k].wnd);
+    }
+    let seq = una.wrapping_add(field(out));
     send(inout srv, h, F_RST + F_ACK, seq, no_data());
 }
 
