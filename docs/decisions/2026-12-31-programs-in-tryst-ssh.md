@@ -47,7 +47,8 @@ which the Rust refused; no signature is one of such a key's.
 
 **Left as in the Rust:** a client that says nothing holds its connection, so
 four of them keep others out; the options of an `authorized_keys` line are
-not looked at.
+not looked at; nor are `known_hosts` lines with a marker (`@revoked`) or with
+hashed names, so a host they name is a new one.
 
 **Measured** (steps of the whole machine, one hart, with the start and
 `ssh-keygen`; pages of RAM as `ps` shows them during one session with the
