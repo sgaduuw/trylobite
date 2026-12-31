@@ -298,17 +298,24 @@ def with_options(*lines: str) -> tuple[str, dict[str, str]]:
 def test_a_keys_command_runs_in_place_of_what_is_asked(shell):
     # The type's name in the quotes is not where the key is.
     typed, files = with_options(
-        'command="echo asked: $SSH_ORIGINAL_COMMAND; echo \\"ssh-ed25519  x\\"" KEY'
+        'command="echo asked: $SSH_ORIGINAL_COMMAND; echo \\"ssh-ed25519  x\\"" KEY',
+        'command="" KEY',
     )
     out = session(
         shell,
         typed + "cp keys0 /.ssh/authorized_keys\nsleep 2000000\n"
-        "ssh 10.0.0.2 'echo in; whoami' < e\nssh -T 10.0.0.2 < e\n",
-        sshd(2),
+        "ssh 10.0.0.2 'echo in; whoami' < e\nssh -T 10.0.0.2 < e\n"
+        # One that is nothing is still a command.
+        "cp keys1 /.ssh/authorized_keys\nssh 10.0.0.2 echo in < e\n"
+        "echo whoami > w\nssh -T 10.0.0.2 < w\necho end\n"
+        # And with a terminal, which takes what is typed ahead.
+        "cp keys0 /.ssh/authorized_keys\nssh 10.0.0.2\n",
+        sshd(5),
         **files,
     )
     assert "\nasked: echo in; whoami\nssh-ed25519  x\n$ " in out, out
-    assert "\nasked:\nssh-ed25519  x\n$ " in out, out
+    assert len(re.findall(r"\nasked: *\r?\nssh-ed25519  x\r?\n", out)) == 2, out
+    assert "\nend\n" in out, out
     assert "\nin\n" not in out and "\nroot\n" not in out, out
 
 
@@ -335,7 +342,7 @@ def test_a_line_that_is_not_understood_or_over_lets_nobody_in(shell):
     lines = {
         'expiry-time="20200101" KEY': "expired",
         "cert-authority KEY": "certificates are not supported",
-        "no-such-option KEY": "option no-such-option is not known",
+        "no-such-option\x1b[2J KEY": "option no-such-option?[2j is not known",
         "ssh-rsa AAAAB3NzaC1yc2E KEY": None,  # in the comment of another's
     }
     typed, files = with_options(*lines)

@@ -44,8 +44,8 @@ pub struct Program {
 }
 
 // Start the shell of `user`, a line of `known`, or `SHELL -c` with the part
-// `command` of `m`, or with `forced` whatever was asked: it, and the pipe to its standard input. Nothing reads
-// its output yet.
+// `command` of `m`, or with `forced` whatever was asked: it, and the pipe to
+// its standard input. Nothing reads its output yet.
 pub fn start(
     known: Table,
     user: Row,

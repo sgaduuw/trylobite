@@ -101,6 +101,23 @@ fn a_network_that_is_none_uses_the_key_for_nobody() {
 }
 
 #[test]
+fn an_empty_entry_in_from_uses_the_key_for_nobody() {
+    assert(!lets_in("from=\"10.1.2.3,\""));
+    assert(!lets_in("from=\"10.1.2.3,,10.0.0.0/8\""));
+    assert(!lets_in("from=\"*,!\""));
+}
+
+#[test]
+fn a_network_is_the_bits_of_its_prefix() {
+    let peer = Address::parse("203.0.113.9");
+    assert(Allowed::by("from=\"203.0.113.8/31\"", peer, NOW).is_ok());
+    assert(Allowed::by("from=\"203.0.113.10/31\"", peer, NOW).is_err());
+    assert(Allowed::by("from=\"128.0.0.0/1\"", peer, NOW).is_ok());
+    assert(Allowed::by("from=\"0.0.0.0/1\"", peer, NOW).is_err());
+    assert(Allowed::by("from=\"0.0.0.0/0,!203.0.113.8/29\"", peer, NOW).is_err());
+}
+
+#[test]
 fn a_client_at_an_address_not_known_is_from_nowhere() {
     assert(Allowed::by("from=\"*\"", None, NOW).is_err());
     assert(Allowed::by("no-pty", None, NOW).is_ok());

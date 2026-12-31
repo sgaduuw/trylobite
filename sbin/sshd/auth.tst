@@ -165,9 +165,9 @@ fn by_key(
     Ok(if keys::verify(key, m.octets[..], signature) { Answer::Yes(user, allowed) } else { Answer::No })
 }
 
-// What `key` allows a client at `peer`, if it is in the authorized keys file of `user`, one that they or
-// root own and no one else may write to: what the first line with it says
-// whose options let them in.
+// What `key` allows a client at `peer`, if it is in the authorized keys file
+// of `user`, one that they or root own and no one else may write to: what the
+// first line with it says whose options let them in.
 fn allowed_by(
     key: [Tryte; 32],
     known: Table,
@@ -194,7 +194,17 @@ fn allowed_by(
         if line.public == Some(key) {
             match Allowed::by(line.before.of(text[..]), peer, time::now()) {
                 Ok(allowed) => return Some(allowed),
-                Err(why) => error::because("sshd", path[..], format("key not used: {}", why)[..]),
+                Err(why) => {
+                    // It may have some of the line, which is the user's and
+                    // is not to tell root's terminal anything.
+                    let mut why = Vec::of(format("key not used: {}", why)[..]);
+                    for inout t in why[..] {
+                        if t < ' ' || t > '~' {
+                            t = '?';
+                        }
+                    }
+                    error::because("sshd", path[..], why[..]);
+                }
             }
         }
     }
