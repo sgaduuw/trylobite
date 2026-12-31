@@ -118,12 +118,14 @@ def test_a_timer_traps_kill_ending_is_not_counted_as_a_free_calls(harts):
     assert came == 0, came
 
 
-# A sleep that runs without K (C3) can be killed between its test and its
-# sleep, by a kill on another hart: end marks it killed but readies only
-# one asleep, and interrupt_sleeper readies it as it goes to sleep (its
-# killed_sleeps count says the kill came this way). The child is held in
-# the window (futex_hold or recv_hold, in ticks) while init, on the other
-# hart, kills it; without the look it would sleep on, killed, forever.
+# A sleep that runs without K (C3) can be killed after ktrap's look at
+# PCB_KILLED and before it sleeps, by a kill on another hart: end marks it
+# killed but readies only one asleep, and interrupt_sleeper readies it as
+# it goes to sleep (its killed_sleeps count says the kill came this way).
+# The child is held in that window while init, on the other hart, kills
+# it: futex between its test and its sleep (futex_hold), recv before its
+# lock (recv_hold), as its test and sleep are one hold of it. Without the
+# look it would sleep on, killed, forever.
 SLEEPERS = {
     "futex": (
         "futex_hold",

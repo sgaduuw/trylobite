@@ -893,9 +893,10 @@ so each speedup and each new concurrency is measured and tested alone:
   and the wake share `F`, `send`, `recv` and `notify` test and sleep
   under the receiver's `P` and test `reachable` under it, and a pid
   names a slot, so a send racing the slot's reuse is a send to the
-  reused pid. A thread killed between a sleep's test and the sleep is
-  readied by `interrupt_sleeper` under its own lock: a test each for
-  futex and `recv` holds it there (`futex_hold`, `recv_hold`) and counts
+  reused pid. A thread killed after `ktrap`'s look and before it sleeps
+  is readied by `interrupt_sleeper` under its own lock: a test each for
+  futex (between its test and its sleep, `futex_hold`) and `recv` (before
+  its lock, `recv_hold`) holds it there and counts
   that the kill came that way (`killed_sleeps`). The devices: `release`
   takes `PROC` then `DEV` with no `P`, and `interrupts` takes `DEV`, the
   driver's `P` and `SCHED`, never `PROC`, and `ended` clears the driver

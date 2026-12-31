@@ -3348,14 +3348,16 @@ def test_send_ping_pong_runs_to_its_count_with_no_wake_up_lost():
     # send and recv test and sleep under the receiver's P (design 5.1), with
     # no K (C3): two pairs, each side sending PINGS times, so at 3 and 6
     # harts a send lands while its receiver goes to sleep on another hart,
-    # and a lost wake-up stalls the pair until max_steps.
+    # and a lost wake-up stalls the pair until max_steps. The side that
+    # waits first is told first: a starter told first could send its first
+    # ping before init's two words reached its partner.
     tells = "".join(
-        f"""{send(a, b)}
-        {send(b, a)}
-        li    s6, 1
-        {send(a, "s6")}
+        f"""{send(b, a)}
         li    s6, 0
-        {send(b, "s6")}"""
+        {send(b, "s6")}
+        {send(a, b)}
+        li    s6, 1
+        {send(a, "s6")}"""
         for a, b in (("s1", "s2"), ("s3", "s4"))
     )
     init = f"""

@@ -11,6 +11,7 @@ from tests.kernel import (
     build,
     exit_with,
     join,
+    kernel_with,
     run,
     run_image,
     thread,
@@ -377,6 +378,64 @@ worker: {turns(1, 0)}
 """
     result = run(init, max_steps=60_000_000)
     assert result.code_of(0) == 7, result.console[-300:]
+
+
+# A wake held off by the waiter's F: the waiter is held between its test
+# and its sleep (futex_hold) while the other thread changes the word and
+# wakes. The wake must wait for F and then find the waiter asleep; a wait
+# that tested or slept outside F would sleep on, unwoken (a deadlock).
+# Ping-pong alone does not catch that: its window is a few instructions.
+FUTEX_HELD = 1_500_000  # ticks: the worker is in its window by 400,000
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_futex_wake_during_the_waiters_window_wakes_it(harts):
+    kernel = kernel_with(
+        "data.s", "futex_hold: .word 0", f"futex_hold: .word {FUTEX_HELD}"
+    )
+    init = f"""
+        li    t0, {SHARED}
+        sw    zero, 0(t0)
+        {thread("worker")}
+        mv    s1, a0
+1:      csrr  t0, time
+        li    t1, 400000
+        blt   t0, t1, 1b
+        li    t0, {SHARED}
+        li    t1, 1
+        sw    t1, 0(t0)
+        csrr  s4, time
+        li    a0, SYS_FUTEX
+        li    a1, {SHARED}
+        li    a2, FUTEX_WAKE
+        li    a3, 1
+        sys
+        mv    s2, a0                   # how many it woke
+        csrr  s3, time
+        sub   s3, s3, s4               # how long the wake took
+        {join("s1")}
+        li    t0, 1
+        bne   s2, t0, 2f
+        addi  a1, a1, 10               # it woke one
+2:      li    t0, 500000
+        blt   s3, t0, 3f
+        addi  a1, a1, 100              # and waited for F to do it
+3:      {exit_with("a1")}
+worker: li    a0, SYS_FUTEX
+        li    a1, {SHARED}
+        li    a2, FUTEX_WAIT_WORD
+        li    a3, 0
+        sys
+        mv    a1, a0
+        addi  a1, a1, 5
+        li    a0, SYS_TEXIT
+        sys
+"""
+    image = build(init, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=40_000_000)
+    # 5: woken with 0; 10: the wake woke one; 100: the precondition, it
+    # waited for F, so the waiter was in its window.
+    assert result.code_of(0) == 115, (result.code_of(0), result.console[-300:])
 
 
 def test_threads_asleep_on_a_futex_with_nobody_left_is_a_deadlock():
