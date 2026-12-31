@@ -1,6 +1,6 @@
 # Round-robin scheduling, under SCHED (sched.tst) and without K (design 7,
-# C2): every way here gives K first, and hart 0 takes it in idle only for
-# the devices, which are still K's.
+# C2): every way here gives K first, and hart 0's devices in idle are DEV's
+# (C3).
 
 # schedule: s0, preempted or yielding, can run again after those ready
 # (sched.tst), and this hart picks. Who comes here says so: one that slept
@@ -144,10 +144,7 @@ idle:
         bgez  t1, 1b                   # arrive now, with the entry cleared
         bnez  tp, 3f
         call  k$hotplug_events
-        li    a0, 0                    # the devices are still K's (C3), its
-        call  krelock                  # wait the hart's
-        call  k$device_irqs
-        call  klock_give
+        call  k$device_irqs            # DEV's, not K's (C3)
 3:      call  timer_on
         j     pick
 6:      la    a0, late_leaves          # counted, for tests

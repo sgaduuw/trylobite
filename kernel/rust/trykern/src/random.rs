@@ -36,8 +36,8 @@
 //! runs) still has event timings mixed in, and in a run with both
 //! `--seed` and `--clock` every draw repeats exactly.
 //!
-//! Everything here runs under the kernel lock, so one pool serves every
-//! hart.
+//! Everything here runs under the devices' lock (DEV, tryst/kernel/devices.tst),
+//! so one pool serves every hart.
 
 use chacha20::ChaCha20;
 use chacha20::cipher::{KeyIvInit, StreamCipher};
@@ -82,7 +82,7 @@ struct Pool {
 /// Bytes `rk_random_u32` draws at a time: one ChaCha20 block, less the next key.
 const BATCH: usize = 32;
 
-/// The one pool, guarded by the kernel lock.
+/// The one pool, guarded by DEV.
 static mut POOL: Pool = Pool {
     key: [0; 32],
     input: [0; 32],

@@ -15,6 +15,7 @@ from tests.kernel import (
     bin_disk,
     build,
     exit_with,
+    kernel_with,
     run,
     run_image,
     wait_for,
@@ -115,6 +116,64 @@ def test_a_timer_traps_kill_ending_is_not_counted_as_a_free_calls(harts):
     assert result.code_of(0) == 1000 * WAIT_KILLED + SIGKILL
     (came,) = result.words([image.labels["free_kills"] + image.symbols["KOFF"]])
     assert came == 0, came
+
+
+# A sleep that runs without K (C3) can be killed after ktrap's look at
+# PCB_KILLED and before it sleeps, by a kill on another hart: end marks it
+# killed but readies only one asleep, and interrupt_sleeper readies it as
+# it goes to sleep (its killed_sleeps count says the kill came this way).
+# The child is held in that window while init, on the other hart, kills
+# it: futex between its test and its sleep (futex_hold), recv before its
+# lock (recv_hold), as its test and sleep are one hold of it. Without the
+# look it would sleep on, killed, forever.
+SLEEPERS = {
+    "futex": (
+        "futex_hold",
+        """
+        .gp   USER_GP
+        li    a0, SYS_FUTEX
+        la    a1, word
+        li    a2, FUTEX_WAIT_WORD
+        li    a3, 0
+        sys
+        li    a1, 3
+        {EXIT}
+        .align 1
+word:   .word 0
+""",
+    ),
+    "recv": (
+        "recv_hold",
+        """
+        li    a0, SYS_RECV
+        sys
+        li    a1, 3
+        {EXIT}
+""",
+    ),
+}
+HELD = 1_500_000  # ticks: the child is in its window by 400,000
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+@pytest.mark.parametrize("call", sorted(SLEEPERS))
+def test_a_kill_between_a_sleeps_test_and_its_sleep_ends_it(call, harts):
+    hold, child = SLEEPERS[call]
+    kernel = kernel_with("data.s", f"{hold}: .word 0", f"{hold}: .word {HELD}")
+    until = """
+1:      csrr  t0, time
+        li    t1, 400000
+        blt   t0, t1, 1b"""
+    image = build(
+        spawn_and_wait(before_wait=until + "\n        " + kill("s1")),
+        child.format(EXIT=EXIT),
+        kernel=str(kernel),
+    )
+    result = run_image(image, harts=harts, max_steps=40_000_000)
+    assert result.exit_code == 0, result.console[-300:]
+    assert result.code_of(0) == 1000 * WAIT_KILLED + SIGKILL, result.console[-300:]
+    (came,) = result.words([image.labels["killed_sleeps"] + image.symbols["KOFF"]])
+    assert came == 1, came  # precondition: the kill landed in the window
 
 
 def test_kill_refuses_a_process_that_is_not_a_child():

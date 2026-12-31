@@ -1,7 +1,7 @@
 //! The Rust part of the trylobite kernel (docs/kernel.md, "Rust in the
 //! kernel"): the entropy pool, over vetted cryptography. The rest of the
 //! kernel is Tryst (tryst/kernel) and assembly. Tryst calls the functions
-//! named `rk_*`, under the kernel lock.
+//! named `rk_*`, under the devices' lock (DEV).
 
 #![no_std]
 

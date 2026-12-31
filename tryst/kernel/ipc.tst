@@ -128,6 +128,7 @@ fn deliver(q: Proc, value: Word) -> Word {
 // a1 = the value, or a0 = E_INTR if a caught signal cut the wait short. Whether
 // it sleeps.
 pub fn recv(p: Proc) -> bool {
+    lock::hold_ticks(kdata::recv_hold()); // a kill's window, in tests
     p.lock(); // send's test and this one's are the same lock's
     let sleeps = p.get(PCB_FULL) == 0;
     if sleeps {

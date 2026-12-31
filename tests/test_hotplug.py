@@ -365,11 +365,16 @@ after:  .words HARTINFO / 3
 
 
 # Hart 0 holds K for a long while just after it starts a plugged-in hart,
-# so the new hart waits at ksecondary for K, before it has any process.
-DELAY = """        call  k$hotplug_events
+# so the new hart waits at ksecondary for K, before it has any process. The
+# events take no K since C3, so K is taken here before them, as the trap
+# took it before (its wait hart 0's).
+DELAY = """        li    a0, 0
+        call  krelock
+        call  k$hotplug_events
         li    t0, 30000
 7:      addi  t0, t0, -1
         bnez  t0, 7b
+        call  klock_give
 """
 
 

@@ -122,13 +122,20 @@ const YIELD: Word = 3; // it can run again, after those ready
 const MICROS: Word = 1000000;
 
 // The calls whose handlers here take the locks of what they touch and run
-// without K (design 7, C1). Written here, by the handlers, and not read from
-// free_calls (kernel/data.s), the table ktrap goes by: run's assert holds each
-// to the other, which a check reading the table could not. As a range, as the
-// assert runs on every call of a checked kernel, and eight compares there were
-// enough to move test_syscalls's clock test (MEASURED 2026-12-30).
+// without K (design 7, C1 and C3). Written here, by the handlers, and not read
+// from free_calls (kernel/data.s), the table ktrap goes by: run's assert holds
+// each to the other, which a check reading the table could not. A range and
+// few compares, as the assert runs on every call of a checked kernel, and eight
+// compares there were enough to move test_syscalls's clock test (MEASURED
+// 2026-12-30).
 fn runs_free(n: Word) -> bool {
-    n >= SYS_IOCALL && n <= SYS_COPYOUT && n != SYS_FDFLAGS
+    if n < SYS_IOCALL {
+        n == SYS_SEND || n == SYS_RECV
+    } else if n <= SYS_COPYOUT {
+        n != SYS_FDFLAGS
+    } else {
+        n == SYS_NOTIFY || n == SYS_FUTEX
+    }
 }
 
 // on_syscall (lib.tst): the number is in `p`'s saved a0, the arguments in a1 to

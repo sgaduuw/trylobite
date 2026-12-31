@@ -36,22 +36,27 @@ info_hold: .word 0                     # procinfo.tst, so_far: 0 but in tests
 pick_hold: .word 0                     # sched.s, pick: ticks, 0 but in tests
 alarm_hold: .word 0                    # sched.tst, wake_sleepers: ticks, 0 but in tests
 down_hold: .word 0                     # sched.tst, wake_sleepers: ticks, 0 but in tests
+futex_hold: .word 0                    # thread.tst, futex: ticks, 0 but in tests
+recv_hold: .word 0                     # ipc.tst, recv: ticks, 0 but in tests
 free_calls:                            # 1 for a call that runs without K, by
-        .word 1                        # its number less SYS_IOCALL (syscall.s,
-        .word 1                        # kfree_call; syscall.tst checks it):
-        .word 1                        # design 7, C1. Each takes the locks of
-        .word 0                        # what it touches, and K only if killed. One
-        .word 1                        # word a call, as every trap looks: a
-        .word 1                        # walk of the calls cost one that keeps K
-        .word 1                        # 57 steps in 361 (MEASURED 2026-12-30).
-        .word 1                        # IOCALL READ WRITE FDFLAGS CALL RECEIVE
-        .word 1                        # REPLY COPYIN COPYOUT, 19 to 27
+        .word 0, 1, 1, 0, 0, 0, 0, 0, 0 # its number, 0 to SYS_FUTEX (syscall.s,
+        .word 0, 0, 0, 0, 0, 0, 0, 0, 0 # kfree_call; syscall.tst checks it):
+        .word 0, 1, 1, 1, 0, 1, 1, 1, 1 # design 7, C1 and C3. Each takes the
+        .word 1, 0, 0, 0, 0, 0, 0, 0, 0 # locks of what it touches, and K only
+        .word 0, 0, 0, 1, 0, 0, 0, 0, 0 # if killed. One word a call, as every
+        .word 0, 0, 1                  # trap looks: a walk of the calls cost
+                                       # one that keeps K 57 steps in 361
+                                       # (MEASURED 2026-12-30). SEND RECV 1 2,
+                                       # IOCALL READ WRITE CALL RECEIVE REPLY
+                                       # COPYIN COPYOUT 19 to 27 but FDFLAGS
+                                       # 22, NOTIFY 39, FUTEX 47
 ptry_fails: .word 0                    # kernel/lock.s, ptry: 0 but in tests
 free_kills: .word 0                    # trap.s, ktrap's 8: free calls' endings, for tests
 gap_seen:   .word 0                    # ipc.tst, receive: notices it looked again for, for tests
 late_leaves: .word 0                   # sched.s, idle: harts asked to go after pick looked, for tests
 stale_alarms: .word 0                  # sched.tst, wake_sleepers: SIGALRMs whose slot had a new tenant, for tests
 down_early: .word 0                    # down.tst, due: steps that found the stage's time not up, for tests
+killed_sleeps: .word 0                 # signal.tst, interrupt_sleeper: sleeps found killed, for tests
 klock:  .word 0                        # the kernel lock, K: 0 while free, else the
                                        # hart holding it, from 1 (kernel/lock.s)
 sched_lk:   .word 0                    # SCHED: the run queue, the sleepers' list,

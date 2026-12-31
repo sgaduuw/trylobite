@@ -34,11 +34,13 @@ ktrap:
         add   t2, t2, t5               # lock (tests/test_proc_times.py)
         sw    t0, 0(t2)
         li    s1, 1                    # s1: 1 for a trap that runs without K,
-        csrr  t0, stcause              # the timer's (C2) and a call in
-        li    t1, CAUSE_TIMER          # free_calls (kernel/data.s); 0 for
-        beq   t0, t1, 7f               # every other, which takes K here and
-        li    s1, 0                    # gives it before resume, pick or
-        li    t1, CAUSE_SYSCALL        # schedule, which run without it
+        csrr  t0, stcause              # the timer's (C2), the devices' (C3)
+        li    t1, CAUSE_TIMER          # and a call in free_calls
+        beq   t0, t1, 7f               # (kernel/data.s); 0 for every other,
+        li    t1, CAUSE_EXTERNAL       # which takes K here and gives it
+        beq   t0, t1, 7f               # before resume, pick or schedule,
+        li    s1, 0                    # which run without it
+        li    t1, CAUSE_SYSCALL
         bne   t0, t1, 6f
         lw    a0, PCB_A0(s0)
         call  kfree_call
@@ -242,11 +244,11 @@ on_timer:
 
 # Devices and hot-plug events, on hart 0; the interrupted process carries
 # on. A reader that console input woke waits for a hart like any other.
-# The devices are still K's (design 7, C3).
+# Without K (design 7, C3): the devices are DEV's, each driver's mark its
+# own lock's.
 on_external:
         call  k$hotplug_events
         call  k$device_irqs
-        call  klock_give
         j     resume
 
 # A process faulted: if a load or store faulted on a page it has (a walk

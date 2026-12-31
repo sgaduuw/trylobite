@@ -38,9 +38,9 @@ use proc::lock_proc;
 use proc::unlock_proc;
 
 // With checks, whether this hart holds K, at the entries that run without it
-// (pick, requeue, wake_one: design 7, C2) and those still K's (the rest
-// below), so a give or take missed on one of kernel/*.s's paths panics rather
-// than racing.
+// (pick, requeue, wake_one: design 7, C2; device_irqs: C3) and those still
+// K's (the rest below), so a give or take missed on one of kernel/*.s's paths
+// panics rather than racing.
 fn no_k() {
     debug_assert(!lock::held(kdata::klock()));
 }
@@ -121,9 +121,10 @@ pub fn wake_one() {
     harts::wake_one()
 }
 
-// Devices want attention (kernel/trap.s and sched.s, on hart 0).
+// Devices want attention (kernel/trap.s and sched.s, on hart 0), without K
+// (design 7, C3).
 pub fn device_irqs() {
-    has_k();
+    no_k();
     devices::interrupts()
 }
 

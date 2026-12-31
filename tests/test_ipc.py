@@ -3297,6 +3297,90 @@ def test_ping_pong_runs_to_its_count_with_no_wake_up_lost():
     assert result.code_of(0) == 4 * each, result.console[-300:]
 
 
+def send(to: str, value: str) -> str:
+    """send(to, value), again while the mailbox is full (E_FULL)."""
+    return f"""
+9:      li    a0, SYS_SEND
+        mv    a1, {to}
+        mv    a2, {value}
+        sys
+        bnez  a0, 9b"""
+
+
+# A side of send ping-pong: told its partner and whether it starts (init's
+# two sends), it sends PINGS down to 1 and takes as many, the starter
+# sending first, and ends with the sum of what it took. Each send waits for
+# the one before it to be taken, so the mailbox is never full but at start.
+# The same spread of 0 to 40 rounds before each as PING.
+PONG = f"""
+        .gp   USER_GP
+        li    a0, SYS_RECV
+        sys
+        mv    s1, a1                   # its partner
+        li    a0, SYS_RECV
+        sys
+        mv    s2, a1                   # 1 if it starts
+        li    s3, {PINGS}
+        li    s4, 0
+        li    s5, 0
+1:      mv    t0, s5
+2:      addi  t0, t0, -1
+        bgez  t0, 2b
+        addi  s5, s5, 1
+        li    t0, 40
+        blt   s5, t0, 3f
+        li    s5, 0
+3:      beqz  s2, 4f
+        {send("s1", "s3")}
+4:      li    a0, SYS_RECV
+        sys
+        add   s4, s4, a1
+        bnez  s2, 5f
+        {send("s1", "s3")}
+5:      addi  s3, s3, -1
+        bnez  s3, 1b
+        {exit_with("s4")}
+"""
+
+
+@pytest.mark.parametrize("harts", [1, 3, 6], indirect=True)
+def test_send_ping_pong_runs_to_its_count_with_no_wake_up_lost():
+    # send and recv test and sleep under the receiver's P (design 5.1), with
+    # no K (C3): two pairs, each side sending PINGS times, so at 3 and 6
+    # harts a send lands while its receiver goes to sleep on another hart,
+    # and a lost wake-up stalls the pair until max_steps. The side that
+    # waits first is told first: a starter told first could send its first
+    # ping before init's two words reached its partner.
+    tells = "".join(
+        f"""{send(b, a)}
+        li    s6, 0
+        {send(b, "s6")}
+        {send(a, b)}
+        li    s6, 1
+        {send(a, "s6")}"""
+        for a, b in (("s1", "s2"), ("s3", "s4"))
+    )
+    init = f"""
+        .gp   USER_GP
+        {spawns(1, "s1", "s2", "s3", "s4")}
+        {tells}
+        li    s8, 0
+        {wait_for("s1")}
+        add   s8, s8, a1
+        {wait_for("s2")}
+        add   s8, s8, a1
+        {wait_for("s3")}
+        add   s8, s8, a1
+        {wait_for("s4")}
+        add   s8, s8, a1
+        mv    a1, s8
+        {EXIT}
+"""
+    result = run(init, PONG, max_steps=60_000_000)
+    each = sum(range(1, PINGS + 1))
+    assert result.code_of(0) == 4 * each, result.console[-300:]
+
+
 @pytest.mark.parametrize("harts", [2], indirect=True)
 @pytest.mark.parametrize("victim", ["caller", "server"])
 def test_a_kill_racing_a_call_held_in_its_window(victim):
