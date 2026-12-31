@@ -2557,20 +2557,22 @@ th_close:
 
 @pytest.mark.parametrize("stopped", [False, True])
 def test_a_call_queued_on_a_closed_handle_never_reaches_the_server(stopped):
-    # 1's threads 2, 3 and 4 wait for init: 2 reads a descriptor of handle 5,
-    # 3 one of handle 6, and 4's plain call has the words of the read but
-    # for the operation. 1 then closes handle 5's only descriptor and calls.
-    # init hears of the close first and may give 5 out again from then on, so
-    # 2's read may not follow it (#476): it is E_BADF, 1's exit code. The
-    # rest are taken as ever. Stopped, 2 could be passed over for any time.
+    # 1's threads 3 to 6 wait for init: 3 reads a descriptor of handle 2, 4
+    # one of handle 6, 5's plain call has a 2 where the read has its handle,
+    # and so has 6's, which process 2 passed on. 1 then closes handle 2's only
+    # descriptor and calls. init hears of the close first and may give 2 out
+    # again from then on, so 3's read may not follow it (#476): it is E_BADF,
+    # 1's exit code. The rest are taken as ever. Stopped, 3 could be passed
+    # over for any time.
     client = f"""
         .gp   USER_GP
         li    s1, 0
         {call("s1", 0)}
-        {thread("c_five")}
+        {thread("c_closed")}
         mv    s2, a0
-        {thread("c_six", stack="V_USER - 4000")}
+        {thread("c_open", stack="V_USER - 4000")}
         {thread("c_plain", stack="V_USER - 5000")}
+        {thread("c_passed", stack="V_USER - 6000")}
         li    a0, SYS_RECV
         sys
         li    a0, SYS_CLOSE
@@ -2579,9 +2581,10 @@ def test_a_call_queued_on_a_closed_handle_never_reaches_the_server(stopped):
         {call("s1", 2, 9)}
         {join("s2")}
         {EXIT}
-c_five: li    a1, 0
+c_closed:
+        li    a1, 0
         j     c_read
-c_six:  li    a1, 1
+c_open: li    a1, 1
 c_read: li    a0, SYS_READ
         li    a2, 0
         li    a3, 0
@@ -2589,27 +2592,42 @@ c_read: li    a0, SYS_READ
         j     c_end
 c_plain:
         li    s1, 0
-        {call("s1", 1, 5)}
+        {call("s1", 1, 2)}
+        j     c_end
+c_passed:
+        li    s1, 2
+        {call("s1", 0)}
 c_end:  mv    a1, a0
         li    a0, SYS_TEXIT
         sys
+"""
+    passer = """
+1:      li    a0, SYS_RECEIVE
+        sys
+        mv    a1, a0
+        li    a0, SYS_PASS
+        li    a2, 0                    # to init, which gets this one's number
+        sys
+        j     1b
 """
     give = "li a0, SYS_GIVE\n        mv a1, s1\n        li a2, {}\n        sys"
     init = f"""
         .gp   USER_GP
         {spawn(1, "s1")}
+        {spawn(2, "s2")}
         {NEXT_CALLER}
-        {give.format(5)}
+        {give.format(2)}
         {give.format(6)}
         {ANSWER}
-        li    s2, 2
-        li    s3, 3
-        li    s4, 4
-        {calling("s2", "s3", "s4")}
+        li    s2, 3
+        li    s3, 4
+        li    s4, 5
+        li    s5, 6
+        {calling("s2", "s3", "s4", "s5")}
         {go("s1")}
         {calling("s1")}
         {signal("SIGSTOP", "s1") if stopped else ""}
-        li    s2, 4                    # what it receives, endings aside
+        li    s2, 5                    # what it receives, endings aside
 8:      li    a0, SYS_RECEIVE
         sys
         li    t0, NOTE_ENDED
@@ -2629,10 +2647,15 @@ c_end:  mv    a1, a0
         call  putn
 {SERVER_DATA}
 """
-    result = run(init, client)
-    assert said(result) == [1, *(-1, 5), *(3, 6), *(4, 5), *(1, 9), E_BADF], (
-        result.console
-    )
+    result = run(init, client, passer)
+    assert said(result) == [
+        *(1, -1, 2),
+        *(4, 6),
+        *(5, 2),
+        *(6, 2),
+        *(1, 9),
+        E_BADF,
+    ], result.console
 
 
 @pytest.mark.parametrize(
