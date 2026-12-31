@@ -16,6 +16,7 @@ from tests.kernel import (
     build,
     disk_io,
     exit_with,
+    join,
     kernel_with,
     new_disk,
     run,
@@ -28,6 +29,7 @@ from tests.test_spawnw import BIG, disk_blocks, loadw, read_into, spawnw_from_wi
 from tools.fs import program_file
 
 E_NOPROC, E_SELF, E_FAULT, E_INVAL = -2, -3, -12, -10  # include/layout.s
+E_BADF = L["E_BADF"]
 
 
 def spawn(program: int, into: str) -> str:
@@ -2548,6 +2550,157 @@ th_close:
 """,
     )
     assert said(result) == [1, -1000 + L["NOTE_CLOSED"]], result.console
+
+
+# --- a call queued on a handle that closed ---------------------------------------
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_call_queued_on_a_closed_handle_never_reaches_the_server(stopped):
+    # 1's threads 2, 3 and 4 wait for init: 2 reads a descriptor of handle 5,
+    # 3 one of handle 6, and 4's plain call has the words of the read but
+    # for the operation. 1 then closes handle 5's only descriptor and calls.
+    # init hears of the close first and may give 5 out again from then on, so
+    # 2's read may not follow it (#476): it is E_BADF, 1's exit code. The
+    # rest are taken as ever. Stopped, 2 could be passed over for any time.
+    client = f"""
+        .gp   USER_GP
+        li    s1, 0
+        {call("s1", 0)}
+        {thread("c_five")}
+        mv    s2, a0
+        {thread("c_six", stack="V_USER - 4000")}
+        {thread("c_plain", stack="V_USER - 5000")}
+        li    a0, SYS_RECV
+        sys
+        li    a0, SYS_CLOSE
+        li    a1, 0
+        sys
+        {call("s1", 2, 9)}
+        {join("s2")}
+        {EXIT}
+c_five: li    a1, 0
+        j     c_read
+c_six:  li    a1, 1
+c_read: li    a0, SYS_READ
+        li    a2, 0
+        li    a3, 0
+        sys
+        j     c_end
+c_plain:
+        li    s1, 0
+        {call("s1", 1, 5)}
+c_end:  mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
+"""
+    give = "li a0, SYS_GIVE\n        mv a1, s1\n        li a2, {}\n        sys"
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {NEXT_CALLER}
+        {give.format(5)}
+        {give.format(6)}
+        {ANSWER}
+        li    s2, 2
+        li    s3, 3
+        li    s4, 4
+        {calling("s2", "s3", "s4")}
+        {go("s1")}
+        {calling("s1")}
+        {signal("SIGSTOP", "s1") if stopped else ""}
+        li    s2, 4                    # what it receives, endings aside
+8:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, NOTE_ENDED
+        bne   a1, t0, 9f
+        bltz  a0, 8b
+9:      mv    s6, a0
+        mv    s7, a2
+        call  putn
+        mv    a0, s7
+        call  putn
+        {ANSWER}
+        {signal("SIGCONT", "s1")}
+        addi  s2, s2, -1
+        bnez  s2, 8b
+        {wait_for("s1")}
+        mv    a0, a1
+        call  putn
+{SERVER_DATA}
+"""
+    result = run(init, client)
+    assert said(result) == [1, *(-1, 5), *(3, 6), *(4, 5), *(1, 9), E_BADF], (
+        result.console
+    )
+
+
+@pytest.mark.parametrize(
+    "fails",
+    [0, pytest.param(2, marks=pytest.mark.skipif(not CHECKED, reason="a check"))],
+)
+def test_a_call_queued_on_a_closed_handle_from_below_the_server(fails):
+    # init, below the server in the table, reads while its thread closes. The
+    # server tries for init's lock there, and with ptry_fails finds it held at
+    # its first receive and at the notice: it then takes both in order.
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {call("s1", 0)}
+        {thread("i_close")}
+        li    a0, SYS_READ
+        li    a1, 0
+        li    a2, 0
+        li    a3, 0
+        sys
+        call  putn
+        {call("s1", 0)}
+        call  putn
+        li    a1, 0
+        {EXIT}
+i_close:
+        li    s1, 1
+        li    s2, 0
+        {calling("s2")}
+        li    a0, SYS_CLOSE
+        li    a1, 0
+        sys
+        {go("s1")}
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+{SERVER_DATA}
+"""
+    server = """
+        .gp   USER_GP
+        li    a0, SYS_RECEIVE
+        sys
+        mv    s1, a0
+        li    a0, SYS_GIVE
+        mv    a1, s1
+        li    a2, 5
+        sys
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        li    a2, 0
+        sys
+        li    a0, SYS_RECV
+        sys
+1:      li    a0, SYS_RECEIVE
+        sys
+        mv    a1, a0
+        li    a0, SYS_REPLY            # a notice's is nobody's
+        li    a2, 42
+        sys
+        j     1b
+"""
+    kernel = kernel_with("data.s", "ptry_fails: .word 0", f"ptry_fails: .word {fails}")
+    image = build(init, server, kernel=str(kernel))
+    result = run_image(image, max_steps=5_000_000)
+    assert said(result) == [E_BADF, 42], result.console
+    if CHECKED:
+        (left,) = result.words([image.labels["ptry_fails"] + image.symbols["KOFF"]])
+        assert left == 0
 
 
 def test_the_number_after_the_last_is_nobodys_once_slots_were_used():

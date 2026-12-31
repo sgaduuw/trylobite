@@ -764,7 +764,10 @@ open file, and its position, as after Unix's `dup`. When the last
 descriptor naming a handle goes (closed, overwritten by `dup2`, or its
 process ending), the kernel tells the server with a `NOTE_CLOSED`
 notice, so a server never has to know who holds its handles; a server
-that ends takes its handles with it. The shell opens the console as 0
+that ends takes its handles with it. A call another thread had made on
+the handle before it closed, and the server has not yet taken, fails
+with −8 (`E_BADF`) as the notice is given: from then on the server may
+give the number to something else, and no call from before reaches that. The shell opens the console as 0
 and copies it to 1 and 2 (`STDIN`, `STDOUT`, `STDERR`), and every
 program it runs reads and prints through them: `bin/hello` is a single
 `write(STDOUT, ...)`. A console `read` gives what has been typed, at

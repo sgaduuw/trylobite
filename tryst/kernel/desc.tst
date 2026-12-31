@@ -528,6 +528,13 @@ fn refs_at(s: Proc, handle: Word) -> Word {
     s.addr() + PCB_REFS + 3 * handle
 }
 
+// Whether any descriptor names `handle` of server `s`, whose lock the caller
+// holds: the count leaves and reaches 0 only under it.
+pub fn is_named(s: Proc, handle: Word) -> bool {
+    debug_assert(s.held());
+    load(refs_at(s, handle)) != 0
+}
+
 // Add `by` to the descriptors naming `handle` of server `server` - 1; how many
 // are left. Each add is one step, as two processes' Ds can move one count at
 // once; the old value tells unref whether its was the last.
