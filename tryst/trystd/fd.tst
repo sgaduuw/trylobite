@@ -36,6 +36,11 @@ pub fn keep(fd: Word) -> Result[(), Word] {
     call(SYS_FDFLAGS, fd, FD_NOINHERIT)
 }
 
+// Let them have it again.
+pub fn lend(fd: Word) -> Result[(), Word] {
+    call(SYS_FDFLAGS, fd, 0)
+}
+
 // Copy descriptor `fd` to the highest that holds nothing, kept from children:
 // which one. For what a standard one holds, while it lends its number.
 pub fn park(fd: Word) -> Result[Word, Word] {

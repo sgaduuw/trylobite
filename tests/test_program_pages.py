@@ -57,7 +57,6 @@ PAGES = {
     "tests/rcclone.rs": 1,
     "tests/rclock.rs": 0,
     "tests/rclone.rs": 1,
-    "tests/rcrypto.rs": 4,
     "tests/redges.rs": 4,
     "tests/renv.rs": 1,
     "tests/rexit.rs": 0,
@@ -68,13 +67,14 @@ PAGES = {
     "tests/rstd.rs": 4,
     "tests/rtime.rs": 1,
     "tests/rtrynum.rs": 1,
-    "tests/sshunimp.rs": 5,
+    "tests/sshunimp.tst": 4,
     "tests/substgrab.rs": 1,
     "tests/tcpfill.rs": 1,
     "tests/tcplimit.rs": 1,
     "tests/tcpmany.rs": 1,
     "tests/tcpthreads.rs": 1,
     "tests/tcptimeout.rs": 1,
+    "tests/tstcrypto.tst": 5,
     "tests/tstthreads.tst": 1,
 }
 

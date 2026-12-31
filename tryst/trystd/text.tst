@@ -47,3 +47,29 @@ pub fn next_word(text: [Tryte], inout at: Word) -> Option[Span] {
     }
     Some(Span { start: start, end: at })
 }
+
+// How many values a tryte has.
+const TRYTES: Word = 19683;
+
+// The bytes of `s` in UTF-8, which is what a password is hashed as
+// wherever it comes from: tools/fs.py encodes it so, and ssh sends it so.
+// Each tryte is a character, as the console gives one: past 9,841 it is
+// below 0, and past 19,682 the console has made it another.
+pub fn utf8(s: [Tryte]) -> Vec[Tryte] {
+    let mut out: Vec[Tryte] = Vec::new();
+    for t in s {
+        let c = if t < 0 { t as Word + TRYTES } else { t as Word };
+        if c < 128 {
+            out.push(c as Tryte);
+            continue;
+        }
+        if c < 2048 {
+            out.push((192 + c / 64) as Tryte);
+        } else {
+            out.push((224 + c / 4096) as Tryte);
+            out.push((128 + c / 64 % 64) as Tryte);
+        }
+        out.push((128 + c % 64) as Tryte);
+    }
+    out
+}

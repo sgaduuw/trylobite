@@ -715,11 +715,9 @@ def own_sources() -> list[Path]:
 
 
 def heaviest_first(sources: list[Path]) -> list[Path]:
-    """Sources in the order to build them on a pool: those that use the
-    crypto libraries, which take the longest, first."""
-    return sorted(
-        sources, key=lambda s: not fs.CRYPTO.intersection(fs.libraries_used(s))
-    )
+    """Sources in the order to build them on a pool: those with SSH's
+    cryptography (tryst/tryssh), which take the longest, first."""
+    return sorted(sources, key=lambda s: b"tryssh::" not in s.read_bytes())
 
 
 # At most this many build processes, however many workers: each keeps a

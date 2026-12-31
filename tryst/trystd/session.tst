@@ -1,4 +1,4 @@
-// Becoming a user and running their shell, as login and su do.
+// Becoming a user and running their shell, as login, su and sshd do.
 
 use env::Environ;
 use fs;
@@ -28,14 +28,16 @@ pub fn shell(me: [Tryte], known: Table, user: Row, args: [Tryte], home: bool) ->
         let _ = fs::change_dir("/");
     }
     let shell = or(known.field(user, users::SHELL), "/bin/sh");
-    match start(name, dir[..], shell[..], args) {
+    match start(name, dir[..], shell[..], args).and_then(fn(pid) process::wait(pid, false)) {
         Ok(End::Exited(code)) => code,
         Ok(_) => 1,
         Err(_) => cannot(me, "start", shell[..]),
     }
 }
 
-fn start(name: [Tryte], home: [Tryte], shell: [Tryte], args: [Tryte]) -> Result[End, Word] {
+// Start `shell` with `args` (each ended by a 0) after its name and the
+// environment of user `name` at `home`: its process number.
+pub fn start(name: [Tryte], home: [Tryte], shell: [Tryte], args: [Tryte]) -> Result[Word, Word] {
     let mut environ = Environ::new();
     environ.set("USER", name)?;
     environ.set("LOGNAME", name)?;
@@ -44,13 +46,13 @@ fn start(name: [Tryte], home: [Tryte], shell: [Tryte], args: [Tryte]) -> Result[
     let mut block = Vec::of(shell);
     block.push(0);
     block.append(args);
-    process::wait(process::start(block[..])?, false)
+    process::start(block[..])
 }
 
-// All three of the user's ids and of the group's, as a child gets the saved
+// Become that user for good. All three of the user's ids and of the group's, as a child gets the saved
 // ones too, and the groups that list the user. The user id last, as it is
 // root that may do this.
-fn become(known: Table, user: Row) -> Result[(), Word] {
+pub fn become(known: Table, user: Row) -> Result[(), Word] {
     let uid = known.number(user, users::ID);
     let gid = known.number(user, users::USER_GID);
     users::set_groups(users::groups().groups_of(known.field(user, users::NAME), gid)[..])?;
@@ -64,7 +66,8 @@ fn call(got: Word) -> Result[(), Word] {
     if got < 0 { Err(got) } else { Ok(()) }
 }
 
-fn or(s: [Tryte], other: [Tryte]) -> Vec[Tryte] {
+// `s`, or `other` where a line of the user's has nothing.
+pub fn or(s: [Tryte], other: [Tryte]) -> Vec[Tryte] {
     Vec::of(if s.len() == 0 { other } else { s })
 }
 

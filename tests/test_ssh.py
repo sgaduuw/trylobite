@@ -1,4 +1,4 @@
-"""bin/ssh, sbin/sshd and bin/ssh-keygen (crates/tryssh): a key made,
+"""bin/ssh, sbin/sshd and bin/ssh-keygen (tryst/tryssh): a key made,
 authorized, and used to reach a shell and run commands, both ends on one
 machine over a loop link, sshd started by /etc/init; users of
 /etc/passwd signing in by key or password and running as themselves."""
@@ -40,7 +40,7 @@ def session(
         input=typed,
         disk=bin_disk(blocks, etc_init=etc_init, **users),
         link="loop",
-        ram_pages=2187,  # three Rust programs with big stacks beside the shell's
+        ram_pages=2187,  # three big programs beside the shell's
         max_steps=3_000_000_000,
     )
     assert result.exit_code == 0, result.console
@@ -79,7 +79,7 @@ def test_ssh_runs_a_command_with_an_authorized_key(shell):
 
 
 def test_a_channel_carries_more_than_its_window(shell):
-    # 1,100,000 octets, past the 1 MiB window tryssh gives (channel.rs,
+    # 1,100,000 octets, past the 1 MiB window tryssh gives (channel.tst,
     # WINDOW): ssh goes on sending only as sshd's window adjusts come
     # back. The file takes 56 blocks, so the disk has 250.
     out = session(
@@ -183,7 +183,7 @@ def test_a_user_with_no_password_cannot_sign_in_with_one(shell):
     assert "$ id\nuid=0(root)" in out
 
 
-SSHUNIMP = ROOT / "tests" / "sshunimp.rs"
+SSHUNIMP = ROOT / "tests" / "sshunimp.tst"
 
 
 def test_sshd_answers_an_unknown_message_with_its_sequence_number(shell):

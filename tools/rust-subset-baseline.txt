@@ -11,8 +11,6 @@
 #
 # PATH<TAB>RULE<TAB>COUNT
 bin/rthreads/main.rs	alloc-other	2
-bin/ssh/main.rs	alloc-other	4
-crates/tryssh/src/transport.rs	alloc-other	6
 crates/trystd/src/fs.rs	int-binary	11
 crates/trystd/src/io.rs	int-binary	15
 crates/trystd/src/lib.rs	int-binary	2
@@ -28,6 +26,5 @@ crates/trystd/src/thread.rs	int-binary	2
 crates/trystd/src/time.rs	int-binary	27
 kernel/rust/trykern/src/random.rs	unsafe-no-safety	1
 kernel/rust/trykern/src/word.rs	int-binary	5
-sbin/sshd/main.rs	alloc-other	6
 tests/rclone.rs	alloc-other	2
 tests/rstd.rs	alloc-other	3
