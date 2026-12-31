@@ -226,6 +226,7 @@ pub fn sleep(p: Proc) -> bool {
     if Time::now() >= p.until() {
         return false; // that time has come
     }
+    lock::hold_ticks(kdata::sleep_hold()); // a kill's window, in tests
     p.lock();
     p.enter(ST_SLEEP); // its saved a1 and a2 keep the time
     sched::sleeps_until(p, p.until()); // SCHED, after P (design 6)

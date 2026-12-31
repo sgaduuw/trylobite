@@ -124,7 +124,8 @@ def test_a_timer_traps_kill_ending_is_not_counted_as_a_free_calls(harts):
 # it goes to sleep (its killed_sleeps count says the kill came this way).
 # The child is held in that window while init, on the other hart, kills
 # it: futex between its test and its sleep (futex_hold), recv before its
-# lock (recv_hold), as its test and sleep are one hold of it. Without the
+# lock (recv_hold), as its test and sleep are one hold of it, and sleep
+# (C4a) between its look at the clock and its lock (sleep_hold). Without the
 # look it would sleep on, killed, forever.
 SLEEPERS = {
     "futex": (
@@ -146,6 +147,17 @@ word:   .word 0
         "recv_hold",
         """
         li    a0, SYS_RECV
+        sys
+        li    a1, 3
+        {EXIT}
+""",
+    ),
+    "sleep": (
+        "sleep_hold",
+        """
+        li    a0, SYS_SLEEP
+        li    a1, 100000000
+        li    a2, 0
         sys
         li    a1, 3
         {EXIT}

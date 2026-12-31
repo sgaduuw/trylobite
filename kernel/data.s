@@ -39,6 +39,7 @@ down_hold: .word 0                     # sched.tst, wake_sleepers: ticks, 0 but 
 futex_hold: .word 0                    # thread.tst, futex: ticks, 0 but in tests
 recv_hold: .word 0                     # ipc.tst, recv: ticks, 0 but in tests
 proc_hold: .word 0                     # procinfo.tst, info: ticks, 0 but in tests
+sleep_hold: .word 0                    # procinfo.tst, sleep: ticks, 0 but in tests
 free_calls:                            # 1 for a call that runs without K, by
         .word 1, 1, 1, 1, 0, 1, 0, 0, 1 # its number, 0 to SYS_CONOUT (syscall.s,
         .word 0, 0, 0, 0, 0, 0, 0, 0, 0 # kfree_call; syscall.tst checks it):

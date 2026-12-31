@@ -57,6 +57,7 @@ pub extern static down_hold: Word;
 pub extern static futex_hold: Word;
 pub extern static recv_hold: Word;
 pub extern static proc_hold: Word;
+pub extern static sleep_hold: Word;
 pub extern static stale_alarms: Word;
 pub extern static down_early: Word;
 pub extern static killed_sleeps: Word;
