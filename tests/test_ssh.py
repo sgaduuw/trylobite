@@ -163,9 +163,7 @@ def test_idle_ticks_do_not_use_up_the_time_to_sign_in(shell):
     # With no clock given real time is the host's, and idle ticks take none
     # of it: 700,000,000 go by at once, and the client that has said nothing
     # is still connected when nc closes, which sshd says.
-    out = session(
-        shell, "sleep 700000000 | nc 10.0.0.2 22 > said\ncat said\n", sshd(1)
-    )
+    out = session(shell, "sleep 700000000 | nc 10.0.0.2 22 > said\ncat said\n", sshd(1))
     assert "SSH-2.0-" in out
     assert "sshd: key exchange: connection closed\n" in out
 
