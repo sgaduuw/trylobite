@@ -1,14 +1,13 @@
 // A mode's bits, by arithmetic. A mode is a binary set (docs/
 // filesystem.md: the permission bits, sticky, setgid and setuid, as Unix
-// numbers them), which the Rust reads as trynum's B32 and takes apart
-// with binary operators (the Rust server's lib.rs: bits, any, without).
+// numbers them), which the Rust server took apart with binary operators.
 // Tryst has no binary in the language, so bit k of a mode is the digit
 // mode / 2^k % 2, and a set's union, intersection and difference are
 // sums of such digits.
 //
 // A word no mode can be, negative or past 32 bits (only damage leaves
-// one on the disk), has no bits set, as the Rust's
-// `B32::from_word(mode).unwrap_or_default()` reads it.
+// one on the disk), has no bits set, as the Rust server
+// read it.
 
 use tryfs::layout::MODE_SETGID;
 use tryfs::layout::MODE_SETUID;

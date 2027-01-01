@@ -70,8 +70,8 @@ No `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128` or
 The types are the `trynum` crate, `crates/trynum`, and have what its two
 users need: `crates/tryfs` and the host's disk tool (`tools/rust/tryfs`).
 Both run on the host, so the crate is plain Rust that gives what the
-machine's instructions give, edges included; `tests/model.rs` holds it to
-a model of the trits. What programs on detrytus used went when they moved
+machine's instructions give, edges included; `tests/model.rs` holds `Word`
+to a model of the trits. What programs on detrytus used went when they moved
 to Tryst ([trynum is for the host](decisions/2027-01-01-trynum-is-for-the-host.md)).
 
 To use them:
@@ -186,7 +186,8 @@ Nothing counts these; they are the subset:
 
 Code that has to write a number does so without `core::fmt`, to an
 `FnMut(&[u8])` or into a buffer: `Word::write_decimal` in
-`crates/trynum`, and the rounds of a password hash in `crates/trycrypto/src/password.rs`.
+`crates/trynum`, and the rounds of a password hash in
+`crates/trycrypto/src/password.rs`.
 
 ## `derive-debug`
 

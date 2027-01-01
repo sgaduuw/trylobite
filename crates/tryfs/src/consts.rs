@@ -19,9 +19,8 @@ pub fn index(w: Word) -> usize {
     w.to_i64() as usize
 }
 
-/// The word of a position, a length or a count. Any `usize` on detrytus
-/// fits a word, so the 0 is never taken there (the build drops the
-/// branch); a host `usize` past a word is a bug, and a debug build aborts.
+/// The word of a position, a length or a count. A `usize` past a word is
+/// a bug, and a debug build aborts on it.
 #[inline(always)]
 pub fn word(i: usize) -> Word {
     debug_assert!(Word::from_usize(i).is_some(), "tryfs: an index past a word");

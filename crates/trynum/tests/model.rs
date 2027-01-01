@@ -2,8 +2,9 @@
 //!
 //! The model works on trit digit lists, as docs/isa.md defines the
 //! operations (wrap = keep the low trits, comparison lexicographic on
-//! trits, right shift = drop the low trits), and never calls trynum's own arithmetic. Inputs are the edges plus some
-//! thousands of pseudo-random values. Runs in debug and release.
+//! trits, right shift = drop the low trits), and never calls trynum's own
+//! arithmetic. Inputs are the edges plus some thousands of pseudo-random
+//! values. Runs in debug and release.
 
 use std::panic::{self, AssertUnwindSafe};
 
@@ -145,7 +146,7 @@ fn wi(x: Word) -> i128 {
     x.to_i64() as i128
 }
 
-// Cases per type. The review ran 200,000 (about 16 s in a debug build);
+// How many cases. The review ran 200,000 (about 16 s in a debug build);
 // 25,000 keeps `cargo test` near 2 s, and the edge-biased picks still
 // land on every boundary many times over.
 const N: usize = 25_000;

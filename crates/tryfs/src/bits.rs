@@ -35,9 +35,7 @@ pub struct Bits {
 }
 
 /// Call `f` with `base` plus the place of each bit set in `m`, in order.
-/// It shifts, a byte at a time where a byte is clear, since the file
-/// server's build cannot count trailing zeros (detrytus does not
-/// translate LLVM's cttz).
+/// It shifts, a byte at a time where a byte is clear.
 #[inline]
 fn each_bit(mut m: B32, base: usize, mut f: impl FnMut(usize)) {
     let mut i = base;

@@ -8,8 +8,8 @@ among them the spellings in balanced ternary and base 27. The compiler said
 which those are: with each method marked deprecated, it names every use.
 
 **What stays** is `Tryte`, `Word` and `B32`, with the operations `tryfs` needs.
-They give what the machine's give, and `tests/model.rs` still holds them to a
-model that works trit by trit, in a debug and a release build.
+`Word`'s give what the machine's give, and `tests/model.rs` still holds them to
+a model that works trit by trit, in a debug and a release build.
 
 **A type or a method comes back from the history** with the first user it has.
 New programs are Tryst, which has these numbers itself.

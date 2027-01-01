@@ -51,8 +51,6 @@ fn checked_in_debug(fits: bool) {
 }
 
 impl Word {
-    /// The smallest word, −3,812,798,742,493.
-    pub const MIN: Word = Word(-WORD_MAX);
     /// The largest word, 3,812,798,742,493.
     pub const MAX: Word = Word(WORD_MAX);
     pub const ZERO: Word = Word(0);
@@ -201,8 +199,8 @@ impl Mul for Word {
     }
 }
 
-/// The range is symmetric, so a quotient never overflows: `MIN / −1` is
-/// `MAX`.
+/// The range is symmetric, so a quotient never overflows, not even
+/// the smallest word's by −1.
 impl Div for Word {
     type Output = Word;
     #[inline]
@@ -288,6 +286,7 @@ mod tests {
         assert_eq!(Word::new(4_294_967_296).to_usize(), None);
         assert_eq!(Word::new(-1).to_usize(), None);
         assert_eq!(Word::from_usize(1 << 40), Some(Word::new(1 << 40)));
+        assert_eq!(Word::from_usize(3_812_798_742_494), None);
         assert_eq!(Word::from_usize(usize::MAX), None);
     }
 
