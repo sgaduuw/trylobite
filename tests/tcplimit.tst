@@ -339,7 +339,7 @@ fn orphan() {
     let t = start(MOVE, A, 6, 0);
     wait_for(READY, TRIES, "A was not listened on");
     net::listen(B, 1).unwrap();
-    let clients = connects(A, 6);
+    let _clients = connects(A, 6);
     wait_for(ACCEPTED, TRIES, "A's connections were not accepted");
     let _b = connect(B).unwrap(); // B's one, not accepted
     let aside = connect_aside(B);
@@ -355,7 +355,6 @@ fn orphan() {
     set(BACK);
     join(aside);
     join(t);
-    drop(clients);
 }
 
 pub fn run(argc: Word, argv: Word) -> Word {

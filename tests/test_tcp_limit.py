@@ -32,8 +32,8 @@ def test_tcp_limit(case):
         disk=disk,
         link="loop",
         # 3^6 pages: shell.s's 243, ipd's own 6 and its heap for the most
-        # entries a case holds at once (15: orphan's six pairs, B's pair
-        # and a connecting end) at 8 pages each (120), rounded up to a
+        # entries a case holds at once (16: orphan's six pairs and B's
+        # two) at 8 pages each (128), rounded up to a
         # power of 3, as tests/test_tcp_threads.py's tcpmany.
         ram_pages=729,
         # The longest case (orphan) takes about 2,500,000 steps on 1 or 3
