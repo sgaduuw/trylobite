@@ -186,7 +186,9 @@ TRACED unless marked. Each needs a new owner, given in section 5.
    `syscall::blocks` reads `PCB_SIGNOTE` and may call
    `interrupt_sleeper` after the call has gone to sleep.
 3. **An address space outlives every copy into it**: copies and frees
-   both run under `K`.
+   both run under `K`. Since C4b the space's own calls (`brk`, `window`,
+   page faults) run without it, and the space outlives them because their
+   thread counts in `PCB_THREADS` until it is released (5.7).
 4. **A thread in `ST_REPLY` leaves only by** its server's `reply` or
    `pass`, its server's end (`ipc::ended`), or its own process's end
    (`thread::end` readies every thread with `state < 0`).
@@ -993,6 +995,40 @@ so each speedup and each new concurrency is measured and tested alone:
   traced further); at 3 and 6 harts throughput did not move beyond the
   spread. With `K` this rarely held, what 3 and 6 harts queue on is
   `SCHED` (REASONED from the hold probe; not measured as throughput).
+
+  C4b landed (2027-01-01). `window`, `drive`, `phys`, `brk` and
+  `thread` run without `K`, and so does a load's or store's page fault
+  (`space::page_fault`, the one predicate `ktrap`'s test and `fault`'s
+  assert both follow); a fault that ends takes `K` in `on_fault` before
+  release. Their space's page tables were already under `PAGES` (B2), and
+  the space outlives them (3.4, invariant 3). What a fault decides from
+  outside them, `PCB_STACK`, it no longer trusts: another thread may map
+  its page and raise the stack past it after its look at the entry, so
+  a page within the stack's `PCB_STACK` pages walks again (`grow_stack`'s
+  true), since `raise` comes after the maps (found by the review, and
+  reproduced by patching the compiled kernel). `start` copies the name under the
+  process's P, since a rename may now run beside it. `start` now refuses an
+  ending process (`E_NOSLOT`, `start_refused`): without `K` an end may
+  come after `ktrap`'s look at `PCB_KILLED`, and a thread started then
+  would run on unkilled and the process never end. The B2 races, made
+  until now by patching the compiled kernel, are run as well: two threads
+  grow the same pages by `window`, `brk` and the stack (`grow_hold`), one
+  gives its page back (`pages_back`), and none is lost (`SI_FREE` before
+  and after).
+
+  MEASURED 2027-01-01 on coruscant, main 80e7bd8b against the branch,
+  detrytus 3583368a. The hold probe (two runs a row): `brk`, the only one
+  of the five this load calls with `K`, is gone from its holders, which
+  are `exit`, `close`, `lookup`, `waitpid`, `setpgrp`, `spawnas`,
+  `reserve`, `fill` and `conout`; `K`, `SCHED` and `DEV` did not move
+  beyond the runs' spread (`K` 0.74 to 0.76% of the window at 1 hart on
+  small, 1.06 to 1.12% at 3, 1.35 to 1.40% at 6). httpbench (7 rounds,
+  seed 340, `--threads --device-latency none`, main before and after):
+  small 266.9 and 266.0 against 266.0 req/s at 1 hart, 995 and 969
+  against 995 at 3, 1012 and 998 against 1014 at 6; big4 12.2 and 12.2
+  against 12.4, 21.5 and 21.3 against 21.5, 20.2 and 19.9 against 20.1.
+  The control fell 270 to 264 over the run, so coruscant was about 2%
+  slower by its end; nothing here is a change in throughput.
 
 A path without `K` runs beside paths that still take it; that is safe
 because every shared word is guarded by its owning lock in both

@@ -137,7 +137,9 @@ pub fn release(p: Word) {
 // Thread `p` faulted at `a`: 1 if it goes on, 0 if it is to end (kernel/trap.s,
 // on_fault).
 pub fn fault(p: Word, cause: Word, a: Word) -> Word {
-    has_k();
+    // A page fault comes without K (kernel/trap.s, ktrap: C4b), and every
+    // other with it: on_fault takes it before a fault that ends.
+    debug_assert(lock::held(kdata::klock()) != space::page_fault(cause));
     if space::fault(Proc::at(p), cause, a) { 1 } else { 0 }
 }
 
