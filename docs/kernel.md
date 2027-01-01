@@ -1588,8 +1588,8 @@ is the one it was, 10.0.0.3 at boot, where detrytus's `--net user`
 plays one. trystd's `names::lookup` is the resolver, a stub as on Unix: it
 binds a free UDP port, sends one query for the name's A records with
 recursion desired, and waits 200,000 ticks for the answer, three times
-before `E_TIMEDOUT`; it gives all the addresses there are, or a `Failure` that
-says why there is none. `names::address` takes a.b.c.d as it stands and resolves anything else, which is how
+at most; it gives all the addresses there are, or a `Failure` that says
+why there is none (`NoAnswer` when the server is silent). `names::address` takes a.b.c.d as it stands and resolves anything else, which is how
 the tools take names.
 
 A datagram sent to 255.255.255.255 goes to every host on the wire
