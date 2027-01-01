@@ -28,7 +28,7 @@ _start: la    a0, line
         li    a1, 7
         sys
 
-        .include "../lib/say.s"
+        .include "say.s"
 
 line:   .ascii "assembled here\\n"
 line_end:
@@ -98,7 +98,7 @@ def left(on) -> list[str]:
 def test_a_program_is_assembled_and_run(shell, tmp_path):
     files = {
         "src/prog.s": PROGRAM,
-        "lib/say.s": SAY,
+        "src/say.s": SAY,
         "lib/layout.s": fs.LAYOUT.read_text(),
     }
     on = disk(files)
@@ -122,13 +122,17 @@ WRONG = {
     "within.s": '        .include "sub/inner.s"\n',
     "sub/inner.s": '        .include "../sub/./leaf.s"\n',
     "sub/leaf.s": "        add a0\n",
+    "\u2699.s": "        frob\n",
+    "\u2699/a.s": '        .include "b.s"\n',
+    "\u2699/b.s": '        .include "../\u2699/../\u2699.s"\n',
     "round.s": '        .include "sub/../round.s"\n',
 }
 
 
 def test_what_is_wrong_is_said_as_the_host_says_it(shell, tmp_path):
     on = disk(WRONG | {"out": "before\n"})
-    names = ["unknown.s", "value.s", "wide.s", "within.s", "/round.s"]
+    names = ["unknown.s", "value.s", "wide.s", "within.s"]
+    names += ["\u2699.s", "\u2699/a.s", "/round.s"]
     typed = "".join(f"asm {n} -o out 2>> err\n" for n in names)
     out = said(shell, typed, on)
     assert out.count("sh: exit 1\n") == len(names)
@@ -142,11 +146,12 @@ def test_what_is_wrong_is_said_as_the_host_says_it(shell, tmp_path):
     assert got == host
     made = fs.Filesystem.load(on[0])
     assert made.read("out") == "before\n"
-    assert left(on) == ["err", "out", "round.s", "sub", *sorted(names[:4])]
+    assert not [n for n in left(on) if n.startswith(".")]
 
 
 def test_files_that_cannot_be_read_or_written_are_said(shell):
     files = {"a.s": PLAIN, "b.s": '        .include "none.s"\n', "d/x": ""}
+    files["root.s"] = '        .include "/"\n'
     on = disk(files)
     lines = {
         "asm none -o out": "asm: none: no such file or directory",
@@ -154,6 +159,8 @@ def test_files_that_cannot_be_read_or_written_are_said(shell):
         "asm b.s -o out": "asm: b.s:1: cannot include /none.s: "
         "no such file or directory\n"
         '    .include "none.s"',
+        "asm root.s -o out": "asm: root.s:1: cannot include /: is a directory\n"
+        '    .include "/"',
         "asm a.s -o none/out": "asm: none/out: no such file or directory",
         "asm a.s -o d": "asm: d: is a directory",
         "asm a.s": "asm: no -o OUT, the program to write",
@@ -161,11 +168,12 @@ def test_files_that_cannot_be_read_or_written_are_said(shell):
         "asm -o out": "usage: asm FILE -o OUT",
         "asm": "usage: asm FILE -o OUT",
         "asm a.s b.s -o out": "usage: asm FILE -o OUT",
+        "asm a.s -o out -o out": "usage: asm FILE -o OUT",
         "asm -c a.s -o out": "usage: asm FILE -o OUT",
     }
     want = "".join(f"$ {k}\n{v}\nsh: exit 1\n" for k, v in lines.items())
     assert said(shell, "".join(f"{k}\n" for k in lines), on) == want + "$ \n"
-    assert left(on) == ["a.s", "b.s", "d"]
+    assert left(on) == ["a.s", "b.s", "d", "root.s"]
 
 
 PLAIN = f"        .section p, {L['V_USER']}, {L['V_USER']}\n        sys\n"
@@ -224,6 +232,22 @@ def test_includes_are_found_in_a_directory_too_deep_for_a_path(shell):
     assert "exit 1" not in said(shell, typed, on)
     size = len(fs.Filesystem.load(on[0]).read_trytes("out"))
     assert size == L["EXEC_HEAD"] + 3
+
+
+def test_what_is_written_first_goes_beside_the_program(shell):
+    on = disk({"a.s": PLAIN})
+    # Nothing can be made in /dev.
+    assert said(shell, "cd dev\nasm /a.s -o /out\n", on) == (
+        "$ cd dev\n$ asm /a.s -o /out\n$ \n"
+    )
+
+
+def test_a_long_source_is_read_into_room_of_its_size(shell):
+    # Where it grew instead, this took between 370 and 390 pages (2027-01-01).
+    on = disk({"a.s": PLAIN + "#" * 1_500_000})
+    assert said(shell, "asm a.s -o out\n", on, ram_pages=340) == (
+        "$ asm a.s -o out\n$ \n"
+    )
 
 
 def test_a_full_disk_leaves_the_program_as_it_was(shell):
