@@ -10,13 +10,6 @@ use std::panic::{self, AssertUnwindSafe};
 
 use trynum::Word;
 
-// trynum's types have Debug only in its own unit tests, so compare
-// without printing the values; the message names the case.
-macro_rules! chk {
-    ($l:expr, $r:expr $(,)?) => { assert!(($l) == ($r)) };
-    ($l:expr, $r:expr, $($m:tt)+) => { assert!(($l) == ($r), $($m)+) };
-}
-
 const WORD_TRITS: usize = 27;
 
 fn pow3(n: usize) -> i128 {
@@ -165,29 +158,29 @@ fn word_matches_the_trit_model() {
         let diff = low(a - b, WORD_TRITS);
         let p = a * b;
         let plo = low(p, WORD_TRITS);
-        chk!(wi(x.wrapping_add(y)), sum, "wrapping_add {}", ctx());
+        assert_eq!(wi(x.wrapping_add(y)), sum, "wrapping_add {}", ctx());
 
         let fits = |v: i128| (-max..=max).contains(&v);
-        chk!(
+        assert_eq!(
             x.checked_add(y).map(wi),
             fits(a + b).then_some(a + b),
             "checked_add {}",
             ctx()
         );
-        chk!(
+        assert_eq!(
             x.checked_sub(y).map(wi),
             fits(a - b).then_some(a - b),
             "checked_sub {}",
             ctx()
         );
         let (q, r) = trunc_div(a, b);
-        chk!(
+        assert_eq!(
             quiet(|| x / y).map(wi),
             (b != 0).then_some(q),
             "/ {}",
             ctx()
         );
-        chk!(
+        assert_eq!(
             quiet(|| x % y).map(wi),
             (b != 0).then_some(r),
             "% {}",
@@ -201,36 +194,36 @@ fn word_matches_the_trit_model() {
             } else {
                 Some(wrapped)
             };
-            chk!(got.map(wi), want, "{name} {}", ctx());
+            assert_eq!(got.map(wi), want, "{name} {}", ctx());
         };
         op(a + b, sum, quiet(|| x + y), "+");
         op(a - b, diff, quiet(|| x - y), "-");
         op(p, plo, quiet(|| x * y), "*");
-        chk!(wi(-x), -a, "neg {}", ctx());
+        assert_eq!(wi(-x), -a, "neg {}", ctx());
 
-        chk!(x.cmp(&y), cmp_trits(a, b), "cmp {}", ctx());
-        chk!(x < y, cmp_trits(a, b).is_lt(), "lt {}", ctx());
+        assert_eq!(x.cmp(&y), cmp_trits(a, b), "cmp {}", ctx());
+        assert_eq!(x < y, cmp_trits(a, b).is_lt(), "lt {}", ctx());
         let n = (rng.next() % 32) as u32;
         let shl = if n as usize >= WORD_TRITS {
             0
         } else {
             low(a * pow3(n as usize), WORD_TRITS)
         };
-        chk!(wi(x.shl_trits(n)), shl, "shl_trits {n} {}", ctx());
-        chk!(
+        assert_eq!(wi(x.shl_trits(n)), shl, "shl_trits {n} {}", ctx());
+        assert_eq!(
             wi(x.shr_trits(n)),
             drop_low(a, n as usize),
             "shr_trits {n} {}",
             ctx()
         );
 
-        chk!(
+        assert_eq!(
             x.to_u32().map(|v| v as i128),
             u32::try_from(a).ok().map(|v| v as i128),
             "to_u32 {}",
             ctx()
         );
-        chk!(
+        assert_eq!(
             x.to_usize().map(|v| v as i128),
             u32::try_from(a).ok().map(|v| v as i128),
             "to_usize {}",
@@ -239,7 +232,7 @@ fn word_matches_the_trit_model() {
 
         // From anywhere in an i64.
         let raw = rng.next() as u64 as i64;
-        chk!(
+        assert_eq!(
             Word::from_i64(raw).map(wi),
             fits(raw as i128).then_some(raw as i128),
             "from_i64 {raw}"
@@ -268,8 +261,8 @@ fn shifts_by_every_count_at_the_edges() {
             } else {
                 low(a * pow3(n as usize), WORD_TRITS)
             };
-            chk!(wi(w(a).shl_trits(n)), shl, "shl {a} by {n}");
-            chk!(
+            assert_eq!(wi(w(a).shl_trits(n)), shl, "shl {a} by {n}");
+            assert_eq!(
                 wi(w(a).shr_trits(n)),
                 drop_low(a, n as usize),
                 "shr {a} by {n}"

@@ -253,6 +253,9 @@ and `derive-debug` is held at its baseline like the others.
 
   So an empty `int-binary` baseline for a crate will not prove it has no
   binary integers: these signatures have to be read.
+- **`trynum`,** the ternary types' own implementation, is exempt from
+  `int-binary` (the integer rule) and, as nothing built for detrytus uses
+  it, from `derive-debug`.
 - **The cryptography files.** Three files call crates.io cryptography
   crates directly and convert at their interface, so they are exempt
   from `int-binary` (`EXEMPT` in `tools/subset.py`):
