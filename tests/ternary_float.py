@@ -367,9 +367,8 @@ def shortest(a: int) -> str:
         k -= 1
 
 
-# The cases trynum's host tests (crates/trynum/tests/floats.rs) and the
-# machine (tests/rfloat.rs, tests/test_float.py) are both held to: one a
-# line, the operation, its operands and this model's answer, all words.
+# The cases trynum's host tests (crates/trynum/tests/floats.rs) are held
+# to: one a line, the operation, its operands and this model's answer, all words.
 FIXTURE = "crates/trynum/tests/floats.txt"
 
 UNARY = {

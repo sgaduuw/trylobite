@@ -1,6 +1,6 @@
 """The devices of /dev (#297): nulld, zerod and randomd, each a program
 of sbin/ that /etc/init starts with its name's grant (`device NAME
-PATH`), reached by an open through the file server, from the shell, Rust,
+PATH`), reached by an open through the file server, from the shell, Tryst,
 Trice and assembly."""
 
 import re
@@ -13,9 +13,7 @@ from tools.fs import Filesystem, L
 DEVICES = (
     "device null /sbin/nulld\ndevice zero /sbin/zerod\ndevice random /sbin/randomd\n"
 )
-PROGRAMS = tuple(
-    ROOT / "tests" / n for n in ("rdev.rs", "tdev.tc", "adev.s", "tstdev.tst")
-)
+PROGRAMS = tuple(ROOT / "tests" / n for n in ("tdev.tc", "adev.s", "tstdev.tst"))
 
 
 @pytest.fixture(scope="module")
@@ -40,7 +38,7 @@ def test_init_starts_the_devices_and_they_answer(shell):
         shell,
         DEVICES,
         "hello > /dev/null\nls /dev\nls -l /dev/null\nstat /dev/zero\n"
-        "rdev\ntdev\nadev\nexit\n",
+        "tdev\nadev\ntstdev drawn /dev/random\nexit\n",
     )
     lines = console.splitlines()
     for d in ("nulld", "zerod", "randomd"):
@@ -54,11 +52,11 @@ def test_init_starts_the_devices_and_they_answer(shell):
     assert lines[i + 1].startswith("crw-rw-rw- "), console
     assert lines[i + 1].endswith(" /dev/null"), console
     assert "character special file" in console, console
-    assert "zero 100 100" in lines and "random 1 1" in lines, console
-    assert "null 500 0" in lines, console
     assert "00000" in lines and "4" in lines, console  # tdev
     i = lines.index("$ adev")
     assert lines[i + 1 : i + 3] == ["3", "0"], console
+    # 64 drawn, and no four of them, what one call of the kernel gives, alike.
+    assert answers(console, "tstdev drawn /dev/random") == [64, 0], console
     assert made.listdir("dev") == []  # nothing of them on the disk
 
 

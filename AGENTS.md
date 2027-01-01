@@ -256,8 +256,7 @@ pipe.
   Each program is a directory of its own, named as the program is on
   the disk, with its main file in it and its modules beside that
   (`bin/sh/`); a guest test program is `tests/NAME.rs`, with its modules
-  in `tests/NAME/`;
-  `tests/rstd.rs` tests the library from inside. A program for
+  in `tests/NAME/`. A program for
   everyone goes in `bin/`; a daemon (a service, shipped off in `usr/share/svc`
   and enabled on the disk by the Makefile's `ENABLED` or `svctl enable`
   into `/etc/svc.d`, which `sbin/svcd` starts as its own user, or a
@@ -327,8 +326,9 @@ pipe.
   the clock, `memcpy` and the rest; system calls go through
   `crates/trysys`, over `lib/rust-sys.s`). trystd's parts that make
   no system call (the I/O traits, `copy`, `BufReader`) have host tests,
-  `cargo test` in `crates/trystd`; the rest is tested from inside, by
-  `tests/rstd.rs`. `bin_disk` in `tests/kernel.py` makes room for every
+  `cargo test` in `crates/trystd`; the rest has no tests of its own, as
+  only the tests' programs still use it
+  (`docs/decisions/2027-01-01-the-rust-library-tests-go.md`). `bin_disk` in `tests/kernel.py` makes room for every
   program; a test that writes much asks for more blocks.
 - **Servers are found by name** (`tryst/kernel/names.tst`): a server calls
   `register` once it is ready, and a client calls `lookup`, with

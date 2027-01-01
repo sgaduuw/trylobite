@@ -3,7 +3,7 @@ which the kernel maps as the process asks and takes back when it ends.
 These programs take one page, so their heaps start at the first tryte
 of the next (HEAP_START here), and may reach the leaf table's last
 entry, LEAF_HALF pages on.
-trystd's heap (crates/trystd) builds Rust's allocator on it (tests/test_heap.py)."""
+Tryst's heap is built on it (tests/test_tryst_programs.py)."""
 
 from tests.kernel import exit_with, join, run, thread, wait_for
 from tools import fs

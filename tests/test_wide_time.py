@@ -12,16 +12,13 @@ emulator's idle skip makes cheap: in two sleeps, so that the second
 wakes close to its time (the first pick after a long idle catches up
 the load averages)."""
 
-import re
-
-from tests.kernel import CHECKED, ROOT, assemble_file, bin_disk, run, run_image
+from tests.kernel import CHECKED, run
 from tests.test_files import L, report, said
 from tests.test_ip import OURS, RBUF, ip_call, ping
 from tests.test_ip import run as ip_run
 
 H27 = (3**27 - 1) // 2
 QUANTUM = L["QUANTUM"]
-RTIME = ROOT / "tests" / "rtime.rs"
 
 
 EXIT_0 = """
@@ -328,31 +325,6 @@ a_high: .word 0
     assert crossed == 1
     assert calm >= 0 and late >= 0, (calm, late)
     assert abs(late - calm) < QUANTUM // 4, (calm, late)
-
-
-def test_trystd_keeps_time_past_h27():
-    # The shell runs tests/rtime.rs, which crosses +H27 through trystd:
-    # its i64 times reach the kernel as two words, and come back as one.
-    result = run_image(
-        assemble_file(ROOT / "shell.s"),
-        input="rtime\nexit\n",
-        disk=bin_disk(programs=(RTIME,), etc_init=""),
-        max_steps=10_000_000,
-    )
-    assert result.exit_code == 0, result.console[-500:]
-    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
-    assert out.startswith(
-        "$ rtime\n"
-        "short true\n"
-        "slept true true past true\n"
-        "alarm across true true\n"
-        "nap true\n"
-        "alarm true\n"
-        "cancelled true\n"
-        "info true hart true\n"
-        "slept_w true true\n"
-        "alarm_w true true true\n"
-    ), out
 
 
 def test_the_ip_servers_time_limits_hold_past_h27():

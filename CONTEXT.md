@@ -76,7 +76,7 @@ domain term or changes what one means updates this list.
   isa.md 7.11) in one word: 6 trits of exponent, 21 of significand,
   about 9.5 digits, rounding to nearest with ties toward zero, no
   negative zero. Each operation is one instruction on detrytus and an
-  exact model on the host (`crates/trynum/src/float_host.rs`), both
+  exact model on the host (`crates/trynum/src/float_host.rs`), which is
   held to `tests/ternary_float.py` through
   `crates/trynum/tests/floats.txt`. trylobite's Rust uses no `f32` or
   `f64`.

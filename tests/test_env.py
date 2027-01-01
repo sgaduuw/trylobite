@@ -1,7 +1,7 @@
 """The environment: NAME=value strings that every spawn copies from the
 parent (the block its environ call named, or the one it started with)
-to V_ENV in the child (include/layout.s), trystd::env over it, and the
-shell's variables: NAME=value, export, unset, env, set, $NAME, ${NAME},
+to V_ENV in the child (include/layout.s), and
+the shell's variables: NAME=value, export, unset, env, set, $NAME, ${NAME},
 $? and $$, PATH and HOME."""
 
 import re
@@ -9,8 +9,6 @@ import re
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
-
-RENV = ROOT / "tests" / "renv.rs"
 
 
 @pytest.fixture(scope="module")
@@ -25,27 +23,6 @@ def said(shell, typed: str, disk=None) -> str:
     )
     assert result.exit_code == 0, result.console
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
-
-
-def test_a_program_reads_changes_and_passes_on_its_environment(shell):
-    out = said(shell, "export GREETING=hi\nrenv\n", bin_disk(programs=(RENV,)))
-    assert out == (
-        "$ export GREETING=hi\n"
-        "$ renv\n"
-        'start Ok("hi")\n'
-        'vars [("PATH", "/bin:/sbin"), ("HOME", "/"), ("A", "uno"), ("B", "two")]\n'
-        "missing Err(NotPresent)\n"
-        'child "PATH=/bin:/sbin\\nHOME=/\\nA=uno\\nC=three\\n"\n'
-        "after Err(NotPresent)\n"
-        'name "" invalid argument\n'
-        'name "x=y" invalid argument\n'
-        "big environment too large\n"
-        'kept Ok("uno")\n'
-        "fault true\n"
-        "unended true\n"
-        'still "PATH=/bin:/sbin\\nHOME=/\\nA=uno\\nB=two\\n"\n'
-        "$ \n"
-    )
 
 
 def test_the_shell_starts_with_path_and_home(shell):
@@ -118,11 +95,10 @@ def test_status_and_process_number(shell):
 
 
 def test_path_is_searched_in_order(shell):
-    disk = bin_disk(programs=(RENV,))
     typed = (
         "PATH=/nowhere\nhello\nPATH=/tmp:/bin\nhello\n/bin/hello\nunset PATH\nhello\n"
     )
-    out = said(shell, typed, disk)
+    out = said(shell, typed)
     assert out == (
         "$ PATH=/nowhere\n$ hello\nsh: no such program: hello\n"
         "$ PATH=/tmp:/bin\n$ hello\nhello from a balanced-ternary machine\n"

@@ -1,6 +1,5 @@
-"""trystd, the system library for Rust programs (crates/trystd): its
-files, processes and sockets as tests/rstd.rs finds them from inside a
-program, and httpd and fetch, which are Tryst, in the shell."""
+"""Programs the shell runs together: tee and xargs, and httpd with fetch
+reading the URL it says."""
 
 import re
 
@@ -9,7 +8,6 @@ import pytest
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tools.fs import Filesystem, L
 
-RSTD = ROOT / "tests" / "rstd.rs"
 NOTES = "hello notes\n"
 
 
@@ -20,103 +18,12 @@ def shell():
 
 def session(shell, typed: str, disk=None, link=None, max_steps=60_000_000, clock=None):
     """What the shell said to typed, the kernel's messages left out."""
-    disk = disk or bin_disk(programs=(RSTD,), notes=NOTES)
+    disk = disk or bin_disk(notes=NOTES)
     result = run_image(
         shell, input=typed, disk=disk, link=link, max_steps=max_steps, clock=clock
     )
     assert result.exit_code == 0, result.console
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
-
-
-def test_files_directories_and_processes_from_rust(shell):
-    out = session(shell, "rstd one\n")
-    assert out == (
-        "$ rstd one\n"
-        'args ["rstd", "one"]\n'
-        'read "one\\ntwo\\nthree 3\\n"\n'
-        "len 16\n"
-        'lines ["one", "two", "three 3"]\n'
-        'seek "two" at 7\n'
-        "missing NotFound: no such file or directory\n"
-        "create_new AlreadyExists\n"
-        "write-only read: bad descriptor\n"
-        f"copy {len(NOTES)}\n"
-        "copied 19683 in 3 writes, same true\n"
-        "renamed false hello notes\n"
-        "removed false\n"
-        "cwd /d\n"
-        "relative bee\n"
-        'entries ["a/", "b"]\n'
-        "remove_dir: directory not empty\n"
-        "gone false\n"
-        'output "from a child\\n" exit 0\n'
-        "fail exit 3 Some(3) false\n"
-        'wc "2 3 14\\n"\n'
-        'redirected "into a file\\n"\n'
-        "nosuch: no such file or directory\n"
-        "still here, process true\n"
-        "uid=0 gid=0 euid=7 groups=0\n"
-        "as 7 exit 0\n"
-        "uid=8 gid=6 euid=7 egid=5 groups=6\n"
-        "as 7 5 8 6 exit 0\n"
-        "uid=4294967296 gid=0 euid=4294967295 groups=0\n"
-        "as 2^32 - 1 exit 0\n"
-        "os me rstd run\n"
-        'os init Some(("init", None))\n'
-        "os info true true 0.1.0\n"
-        "os moved true 0.1.0\n"
-        "os log true\n"
-        "os hart true\n"
-        "instant true true true true\n"
-        "done\n"
-        "$ \n"
-    )
-
-
-def test_sockets_from_rust(shell):
-    out = session(shell, "rstd net\n", link="loop")
-    assert out.split("instant true true true true\n")[1] == (
-        "address 10.0.0.2\n"
-        'config 10.0.0.2/24 Some("10.0.0.1")\n'
-        "ping true\n"
-        'udp "ping over udp" from port 7\n'
-        'tcp "ping over tcp" from 10.0.0.2:7\n'
-        "port 9000: connection refused\n"
-        "parse true 192.0.2.200\n"
-        "done\n"
-        "$ \n"
-    )
-
-
-def test_modes_and_umask_from_rust(shell):
-    out = session(shell, "rstd modes\n")
-    assert out == (
-        "$ rstd modes\n"
-        'args ["rstd", "modes"]\n'
-        "umask 22 27\n"
-        "modes 640 750 750 640\n"
-        "refused InvalidInput InvalidInput\n"
-        "kept 27\n"
-        "done\n"
-        "$ \n"
-    )
-
-
-def test_threads_and_locks_from_rust(shell):
-    out = session(shell, "rstd threads\n")
-    assert out == (
-        "$ rstd threads\n"
-        'args ["rstd", "threads"]\n'
-        "joined 42\n"
-        "counted 600\n"
-        "woken true\n"
-        "numbers: own true process same true\n"
-        'relative Ok("in thr\\n")\n'
-        "forty threads\n"
-        "printed by a thread\n"
-        "done\n"
-        "$ \n"
-    )
 
 
 def test_tee_copies_to_files_too(shell):

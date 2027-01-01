@@ -462,6 +462,18 @@ def test_the_longest_environment(at, more, code):
     assert run(init).code_of(0) == code
 
 
+@pytest.mark.parametrize("at", ["-1", "0", "V_USER + 9842"])
+def test_an_environment_that_is_not_the_callers_is_refused(at):
+    # The last is the page after a one-page program's own.
+    init = f"""
+        li    a0, SYS_ENVIRON
+        li    a1, {at}
+        sys
+        {exit_with("a0")}
+"""
+    assert run(init).code_of(0) == fs.L["E_FAULT"]
+
+
 def test_the_windows_go_back_when_the_process_ends():
     # Program 1 takes all it may have, and ends: as many pages are free.
     free = """

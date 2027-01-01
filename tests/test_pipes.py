@@ -5,13 +5,12 @@ is in and fails with E_PIPE once no read end is left.
 FD_NOINHERIT (tryst/kernel/desc.tst) keeps a descriptor out of children, as a
 shell keeps a pipe's other end."""
 
-import re
 import shutil
 import tempfile
 from pathlib import Path
 
 from tests import kernel
-from tests.kernel import EXIT, ROOT, assemble_file, bin_disk, run_image, wait_for
+from tests.kernel import EXIT, ROOT, wait_for
 from tests.test_files import report, said
 from tools import fs, server
 
@@ -1081,14 +1080,3 @@ def test_failed_pipes_take_no_pipe_however_many_with_one_free():
         "        mv    a0, s2",
     )
     assert said(run(program)) == [0, last, L["NHANDLE"] // 2 + 1, 0, last - 1, last]
-
-
-def test_trystd_pipe_with_every_descriptor_in_use_fails_and_keeps_stdin():
-    # rpipe fills its table, asks for a pipe, then closes two and asks again.
-    shell = assemble_file(ROOT / "shell.s")
-    disk = bin_disk(programs=(ROOT / "tests" / "rpipe.rs",))
-    result = run_image(shell, input="rpipe\n", disk=disk, max_steps=100_000_000)
-    assert result.exit_code == 0, result.console
-    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
-    last = L["NDESC"] - 1
-    assert f"full true stdin true then {last - 1} {last}\n" in out, out

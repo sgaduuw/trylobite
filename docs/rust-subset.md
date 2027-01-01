@@ -71,10 +71,9 @@ limbs, so the translator joins each one; a word result goes back in one
 register (detrytus #123); trynum's methods are `#[inline]`, so a chain
 of operations in one function fuses: `(a + b) * c - a` is the three
 instructions back to back after the joins of its arguments, with no
-split (22 instructions in all, `tests/test_trynum.py`). Checked operations add comparisons. On
+split (22 instructions in all). Checked operations add comparisons. On
 the host the methods are plain Rust giving the same answers, edges
-included.
-`tests/test_trynum.py` holds the two to the same values. Nothing uses
+included. Nothing uses
 the types yet, so `int-binary` is held at its baseline: new code may not
 add to it, and the migration PRs move each crate to the types and lower
 it crate by crate.
@@ -110,12 +109,10 @@ To use them:
   `tools/subset.py` fails a `Cargo.toml` that enables `debug` under
   `[dependencies]`.
 
-- **Printing** a value needs no `print!`: `tests/rtrynum.rs` writes its
-  numbers digit by digit through `Word` and has no counts.
 - **Floats** are `Float`, the machine's own (detrytus isa.md 7.11), one
   word each: its operations are the float instructions on detrytus and
-  an exact model of them on the host (`tests/test_float.py` holds the
-  two to the same answers).
+  an exact model of them on the host, held to
+  `tests/ternary_float.py` (`crates/trynum/tests/floats.rs`).
 
 The checker counts binary integer names, not misuse of `usize`: whether
 an `as usize` came from a word is a question of types, which a parse
@@ -405,14 +402,14 @@ as `tests/test_rust_subset.py::test_the_tree_is_within_its_baseline`.
 and the baseline's:
 
 ```
-tests/rclone.rs: fmt-macro: 23, baseline 22: outside the Rust subset (docs/rust-subset.md)
+tests/asuser.rs: fmt-macro: 23, baseline 22: outside the Rust subset (docs/rust-subset.md)
 ```
 
 means the change added a `format!`, `write!` or `eprintln!` to
-`tests/rclone.rs`. Run the checker on the file to find the line:
+`tests/asuser.rs`. Run the checker on the file to find the line:
 
 ```sh
-cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- tests/rclone.rs
+cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- tests/asuser.rs
 ```
 
 It prints `FILE<TAB>LINE<TAB>RULE` for every violation. Write the code
@@ -420,14 +417,14 @@ the "Instead" column gives. A new file or rule that is not in the
 baseline at all reads the same way, with `baseline 0`.
 
 ```
-tests/rclone.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools/subset.py --update)
+tests/asuser.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools/subset.py --update)
 ```
 
 means the change removed one: good, and the baseline has to say so, or
 the next change could add one back unnoticed. Run `--update` and commit
 the lowered baseline with the change. `--update` only lowers counts and
 drops entries that reach zero, printing each as
-`tests/rclone.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
+`tests/asuser.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
 the baseline.
 
 A count in the baseline is raised by hand only with the reason stated in
@@ -445,9 +442,7 @@ baseline after #223, and why (the plans,
   share a value need its reference count; written by hand it would be
   more `unsafe`, which the subset never asks for. `Arc` is allowed
   where threads share ownership, and nowhere else (ruling 7, agreed by
-  the owner 2026-12-08); a new use is a decision for the owner. The
-  test programs whose threads share a value keep theirs for the same
-  reason (#223, decision 6): `rclone` (2) and `rstd` (3).
+  the owner 2026-12-08); a new use is a decision for the owner.
 - **`trystd`'s own binary values** (`int-binary`, 103 in 11 files).
   Every binary form that had a word twin went in #223, the word forms
   took std's names, and the library's calls went through trysys (PR 8b).

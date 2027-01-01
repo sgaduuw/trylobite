@@ -42,7 +42,7 @@ def reference(blocks: int, programs: tuple[Path, ...], texts: dict[str, str]):
     [
         (150, (), {}),
         (300, (), {"notes": "hello\n", "log": "a\nb\n"}),
-        (150, (kernel.ROOT / "tests" / "renv.rs",), {"notes": "x\n"}),
+        (150, (kernel.ROOT / "tests" / "tstargs.tst",), {"notes": "x\n"}),
     ],
     ids=["default", "bigger with texts", "with a test program"],
 )
@@ -60,10 +60,10 @@ def test_a_disk_is_not_changed_by_the_one_before_it():
     kernel.bin_disk(150, (), notes="the first\n")
     path, _ = kernel.bin_disk(150)
     assert "/notes" not in tree(Filesystem.load(path))
-    other, _ = kernel.bin_disk(150, (kernel.ROOT / "tests" / "renv.rs",))
+    other, _ = kernel.bin_disk(150, (kernel.ROOT / "tests" / "tstargs.tst",))
     plain, _ = kernel.bin_disk(150)
-    assert "/bin/renv" in tree(Filesystem.load(other))
-    assert "/bin/renv" not in tree(Filesystem.load(plain))
+    assert "/bin/tstargs" in tree(Filesystem.load(other))
+    assert "/bin/tstargs" not in tree(Filesystem.load(plain))
 
 
 def test_a_test_disks_passwords_are_hashed_with_few_rounds():
