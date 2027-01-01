@@ -136,6 +136,11 @@ pub fn give_hold() -> Word {
     unsafe { builtin::addr(globals::give_hold) as Word }
 }
 
+pub fn env_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::env_hold) as Word }
+}
+
 pub fn pass_hold() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::pass_hold) as Word }

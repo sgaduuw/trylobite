@@ -10,11 +10,13 @@ from tests.kernel import (
     build,
     exit_with,
     join,
+    kernel_with,
     run,
     run_image,
     thread,
     wait_for,
 )
+from tests.test_files import PUTN, said
 from tools import fs
 
 NPROC = fs.L["NPROC"]
@@ -708,3 +710,106 @@ def test_a_refused_environment_leaves_the_one_there_was():
 """
     child = f"        {exit_with('zero')}"
     assert run(init, child).code_of(0) == 1
+
+
+ENV_HOLD = "env_hold: .word 0"
+ENV_HELD = 4_000_000  # ticks
+
+
+def old_and_new(prefix: str = "") -> str:
+    """The two environments of the test below, each a string and the block's
+    0, labelled apart in each program (build assembles them together)."""
+    return f"""
+{prefix}old: .string "AAAA"
+        .zero 1
+{prefix}new: .string "BBBBBBBB"
+        .zero 1
+"""
+
+
+# Exits with 1 if its environment is the old block, tryte for tryte, 2 if the
+# new one, and 0 if neither: not a scan for the end, which may run on past
+# a block cut short.
+WHICH_ENV = f"""
+        la    a0, c_old
+        li    a1, 6
+        call  same
+        li    s1, 1
+        bnez  a0, 9f
+        la    a0, c_new
+        li    a1, 10
+        call  same
+        li    s1, 2
+        bnez  a0, 9f
+        li    s1, 0
+9:      {exit_with("s1")}
+same:   mv    t0, a2
+1:      lt    t1, 0(a0)
+        lt    t2, 0(t0)
+        bne   t1, t2, 2f
+        addi  a0, a0, 1
+        addi  t0, t0, 1
+        addi  a1, a1, -1
+        bnez  a1, 1b
+        li    a0, 1
+        ret
+2:      li    a0, 0
+        ret
+{old_and_new("c_")}
+"""
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_an_environment_changed_as_a_child_is_spawned_is_the_old_or_the_new(harts):
+    # spawn measures the parent's environment, then copies that many trytes
+    # from it. A thread of the parent makes a longer block its environment
+    # in between (env_hold): the child gets one or the other, whole, not the
+    # old one's length of the new, a block with no end (C4c2). init prints
+    # the clock before the spawn, when the thread began, and which the child
+    # got.
+    init = f"""
+        .gp   USER_GP
+        li    a0, SYS_ENVIRON
+        la    a1, old
+        sys
+        {thread("swapper")}
+        mv    s2, a0
+        csrr  s7, time
+        {spawn(1, "s1")}
+        {wait_for("s1")}
+        mv    s3, a1
+        {join("s2")}
+        mv    a0, s7
+        call  putn
+        la    t0, began
+        lw    a0, 0(t0)
+        call  putn
+        mv    a0, s3
+        call  putn
+        li    a1, 0
+        {EXIT}
+swapper: csrr t0, time
+        li    t1, {ENV_HELD // 4}
+        add   t0, t0, t1
+1:      csrr  t1, time
+        blt   t1, t0, 1b
+        la    t2, began
+        sw    t1, 0(t2)
+        li    a0, SYS_ENVIRON
+        la    a1, new
+        sys
+        li    a1, 0
+        li    a0, SYS_TEXIT
+        sys
+        .align 1
+began:  .word 0
+{old_and_new()}
+{PUTN}
+"""
+    kernel = kernel_with("data.s", ENV_HOLD, f"env_hold: .word {ENV_HELD}")
+    image = build(init, WHICH_ENV, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=400_000_000)
+    assert result.exit_code == 0, result.console[-400:]
+    before, began, seen = said(result)
+    assert before < began < before + ENV_HELD // 2, result.console  # in it
+    assert seen in (1, 2), result.console  # old or new, whole

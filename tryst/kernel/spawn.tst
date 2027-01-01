@@ -65,6 +65,7 @@ use layout::USER_SP;
 use layout::V_BLOCK;
 use layout::V_USER;
 use layout::WAIT_KILLED;
+use lock;
 use mem::page_at;
 use mem::page_left;
 use mem::record;
@@ -195,6 +196,7 @@ fn spawn(par: Option[Proc], image: Word, above: Word, args: Args, first: Word) -
         cred::inherit(s, par);
         jobs::join(s, par); // the group its parent chose for it
         signal::inherit(s, par); // what it ignores and blocks
+        lock::hold_ticks(kdata::env_hold()); // an environ's window, in tests
         ipc::copy_mem(par, par.get(PCB_ENVP), s, env_at, nenv);
         if args.count > 0 {
             ipc::copy_mem(par, args.at, s, str_at, args.len);
