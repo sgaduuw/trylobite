@@ -220,8 +220,12 @@ pub fn fault(p: Proc, cause: Word, a: Word) -> bool {
     if mapped(own, a) {
         return true; // spurious: the access walks again
     }
+    // Not `need > PCB_STACK`: without K (C4b) another thread may have mapped
+    // this page and raised PCB_STACK since the look above, and a page under
+    // it is mapped (raise comes after the maps), so grow_stack's true is a
+    // walk again, not an end.
     let need = stack_pages(a);
-    need > own.get(PCB_STACK) && grow_stack(own, need)
+    need != 0 && grow_stack(own, need)
 }
 
 // Whether a fault of `cause` is a load's or a store's on a page: the faults

@@ -132,7 +132,9 @@ fn starts(p: Proc) -> Word {
     claim(t, own);
     t.set(PCB_PTBR, ptbr(t, own));
     t.set(PCB_PARENT, NO_PARENT); // the process's children are its own
-    copy(t.addr() + PCB_NAME, own.addr() + PCB_NAME, PROC_NAME);
+    own.lock(); // the name is P's (design 3.3), and without K (C4b) a rename
+    copy(t.addr() + PCB_NAME, own.addr() + PCB_NAME, PROC_NAME); // may run
+    own.unlock();
     t.set(PCB_PC, p.get(PCB_A1));
     t.set(PCB_SP, p.get(PCB_A2));
     t.set(PCB_A0, p.get(PCB_A3));

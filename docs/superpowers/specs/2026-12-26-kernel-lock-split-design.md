@@ -1001,7 +1001,13 @@ so each speedup and each new concurrency is measured and tested alone:
   (`space::page_fault`, the one predicate `ktrap`'s test and `fault`'s
   assert both follow); a fault that ends takes `K` in `on_fault` before
   release. Their space's page tables were already under `PAGES` (B2), and
-  the space outlives them (3.4, invariant 3). `start` now refuses an
+  the space outlives them (3.4, invariant 3). What a fault decides from
+  outside them, `PCB_STACK`, it no longer trusts: another thread may map
+  its page and raise the stack past it after its look at the entry, so
+  a stack page at or above `PCB_STACK` walks again (`grow_stack`'s true),
+  since `raise` comes after the maps (found by the review, and made by
+  patching the compiled kernel). `start` copies the name under the
+  process's P, since a rename may now run beside it. `start` now refuses an
   ending process (`E_NOSLOT`, `start_refused`): without `K` an end may
   come after `ktrap`'s look at `PCB_KILLED`, and a thread started then
   would run on unkilled and the process never end. The B2 races, made

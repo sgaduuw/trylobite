@@ -457,7 +457,7 @@ copies; `yield`, `sleep`, `alarm`, `clock`, `monotonic`, `arm`,
 kernel/data.s), and `ktrap` adds the wait once
 it holds the lock, in its hart's window (`lfold`, kernel/lock.s); a
 trap that runs without it waits for it only if the slot was killed
-(`on_kill`), and adds the wait the same way; a wait for
+(`on_kill`) or a page fault ends it (`on_fault`), and adds the wait the same way; a wait for
 any other lock is added as the slot leaves `ST_RUNNING` (`kfold`, from
 `Proc::enter`) or as its hart resumes it, and what a hart waits as it
 picks the next is its own (`HI_LOCK`, no slot's), so a wait under
