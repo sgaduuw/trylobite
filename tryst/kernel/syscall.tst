@@ -122,7 +122,7 @@ const YIELD: Word = 3; // it can run again, after those ready
 const MICROS: Word = 1000000;
 
 // The calls whose handlers here take the locks of what they touch and run
-// without K (design 7, C1, C3, C4a, C4b and C4c1). Written here, by the
+// without K (design 7, C1, C3, C4a to C4c2). Written here, by the
 // handlers, and not read from free_calls (kernel/data.s), the table ktrap goes
 // by: run's assert holds each to the other, which a check reading the table
 // could not. A match on numbers close together is one jump through a table
@@ -139,6 +139,9 @@ fn runs_free(n: Word) -> bool {
         SYS_ORPHANED | SYS_WINDOW | SYS_DRIVE | SYS_PHYS | SYS_BRK | SYS_THREAD => true,
         SYS_CLOSE | SYS_GIVE | SYS_DUP2 | SYS_FDFLAGS | SYS_RESERVE | SYS_FILL => true,
         SYS_REGISTER | SYS_LOOKUP | SYS_PASS => true,
+        SYS_NAME | SYS_STEPCLOCK | SYS_ENVIRON | SYS_SETPGRP | SYS_KILLPG => true,
+        SYS_SIGACTION | SYS_SIGMASK | SYS_SIGRETURN => true,
+        SYS_SETUID | SYS_SETGID | SYS_SETGROUPS => true,
         9 | 11 | 12 | 14 => true, // no call: E_NOCALL, which touches nothing
         _ => false,
     }

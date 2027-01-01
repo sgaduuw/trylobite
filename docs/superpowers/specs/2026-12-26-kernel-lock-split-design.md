@@ -608,7 +608,8 @@ REASONED. Hot paths first.
 | `exit`, kill, faults that end, `release`, `bury` | `PROC`, then as each step needs `NAMES`, `DEV`, `D`, `P`, `PAGES` in section 6's order; readying a thread in `ST_CALL` holds `P[t]` and `P[server]` lowest first, after `D` for `desc::release` |
 | signals (`post`, `sigaction`, `sigmask`, `sigreturn`, `take`, the caught divide-by-zero fault) | `PROC`, each thread's `P`, and its server's `P` for `mark_held` (lowest first); `PAGES` when a frame's stack grows (`record`) |
 | `wait`, `waitpid`, `join`, thread start and exit | `PROC`, `P` of each record changed |
-| jobs, creds, `stepclock` | `PROC`; `CLOCK` for the clock |
+| jobs, creds, `stepclock`, `environ` | `PROC`; `CLOCK` for the clock |
+| `name` | `P[p]`; `PAGES` before it when the string's page is not yet there |
 | `proc`, `hartinfo`, `info` | `P[x]`, then a sequence read of the running hart's `H`; a sequence read of `H[h]`; leaf counters racily or under their leaf locks |
 | console output, `log` | `C` |
 | hot-plug (hart 0) | `SCHED`; the started hart's `H[h]` window |
@@ -1083,6 +1084,34 @@ so each speedup and each new concurrency is measured and tested alone:
   1006 and 1009 against 1016 at 6; big4 11.5 and 12.3 against 11.3, 21.6
   and 21.5 against 21.5, 20.2 and 20.2 against 19.8. `K` held this rarely
   was not what limited throughput (REASONED from the hold probe).
+
+  C4c2 landed (2027-01-01). `name`, `stepclock`, `environ`, `setpgrp`,
+  `killpg`, `sigaction`, `sigmask`, `sigreturn`, `setuid`, `setgid` and
+  `setgroups` run without `K`. The job, signal and credential calls take
+  PROC for their whole body, and every word they touch is written under
+  PROC on every other path (checked builds assert it in `kills`,
+  `post_held` and the credential paths: a mutant without PROC in `killpg`
+  or `set_ids` fails 46 or 72 of 493 tests); `name` writes under the thread's
+  own P, and `stepclock` checks under PROC and steps under CLOCK, which
+  its readers take. One race came with freeing them: `environ` stored
+  `PCB_ENVP` with no lock, and `spawn` reads it twice under PROC, to
+  measure the block and then to copy it. A thread's `environ` between the
+  two gave the child the old block's length of the new one, a block with
+  no end (reproduced with `env_hold`). It now stores the pointer under
+  PROC, so the child gets the old block or the new one, whole. The block's
+  trytes are still the parent's own to change between the two, as under
+  `K`.
+
+  MEASURED 2027-01-01 on coruscant, main f2f963c4 against the branch,
+  detrytus 3583368a. The hold probe (two runs a row): `K` was already held
+  0.010 to 0.014% of the window on small at 1, 3 and 6 harts on main, and
+  is 0.008 to 0.016% on the branch, within the runs' spread; `setpgrp` is
+  gone from its holders, which are `exit`, `waitpid`, `spawnas`, `conout`
+  and `krelock`. httpbench (7 rounds, seed 340, `--threads
+  --device-latency none`, main before and after): small 267.0 and 269.1
+  against 265.1 req/s at 1 hart, 1005 and 1000 against 993 at 3, 1009 and
+  992 against 1011 at 6; big4 11.2 and 12.3 against 12.3, 21.5 and 21.5
+  against 21.6, 20.2 and 20.0 against 20.1. No change in throughput.
 
 A path without `K` runs beside paths that still take it; that is safe
 because every shared word is guarded by its owning lock in both

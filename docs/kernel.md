@@ -452,7 +452,9 @@ copies; `yield`, `sleep`, `alarm`, `clock`, `monotonic`, `arm`,
 `random`, `log`, `info`, `proc`, `hartinfo`, `getpid`,
 `gettid`, `hart`, `getpgrp`, `getcred` and `orphaned`; `brk`, `window`,
 `thread`, `drive` and `phys`; `close`, `dup2`, `fdflags`, `give`,
-`reserve`, `fill`, `pass`, `register` and `lookup`: `free_calls` in
+`reserve`, `fill`, `pass`, `register` and `lookup`; `name`, `stepclock`,
+`environ`, `setpgrp`, `killpg`, `sigaction`, `sigmask`, `sigreturn`,
+`setuid`, `setgid` and `setgroups`: `free_calls` in
 kernel/data.s), and `ktrap` adds the wait once
 it holds the lock, in its hart's window (`lfold`, kernel/lock.s); a
 trap that runs without it waits for it only if the slot was killed
