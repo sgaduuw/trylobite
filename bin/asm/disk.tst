@@ -22,7 +22,7 @@ pub fn read(path: [Tryte]) -> Result[String, Word] {
 }
 
 // What a file holds, or a path, as Tryst's text.
-pub fn text(s: [Tryte]) -> String {
+fn text(s: [Tryte]) -> String {
     let mut at = s.position(fn(t) t < 0).unwrap_or(s.len());
     let mut out = String::of(s[..at]);
     while at < s.len() {

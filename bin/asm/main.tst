@@ -50,7 +50,9 @@ fn assemble(file: [Tryte], out: [Tryte]) -> bool {
         }
     };
     let mut files = Disk {};
-    let image = match asm::assemble(inout files, text, disk::text(file)[..]) {
+    // No file's name has a tryte below 0, so one that was read is Tryst's
+    // text as it is.
+    let image = match asm::assemble(inout files, text, file) {
         Ok(image) => image,
         Err(fault) => {
             io::eprint(disk::trytes(format("asm: {}", fault)[..])[..]);

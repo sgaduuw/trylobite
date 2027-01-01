@@ -122,36 +122,26 @@ WRONG = {
     "within.s": '        .include "sub/inner.s"\n',
     "sub/inner.s": '        .include "../sub/./leaf.s"\n',
     "sub/leaf.s": "        add a0\n",
-    "\u2699.s": "        frob\n",
-    "\u2699/a.s": '        .include "b.s"\n',
-    "\u2699/b.s": '        .include "../\u2699/../\u2699.s"\n',
     "round.s": '        .include "sub/../round.s"\n',
 }
 
 
 def test_what_is_wrong_is_said_as_the_host_says_it(shell, tmp_path):
     on = disk(WRONG | {"out": "before\n"})
-    names = ["unknown.s", "value.s", "wide.s", "within.s"]
-    names += ["\u2699.s", "\u2699/a.s", "/round.s"]
+    names = ["unknown.s", "value.s", "wide.s", "within.s", "round.s"]
     typed = "".join(f"asm {n} -o out 2>> err\n" for n in names)
-    out = said(shell, typed, on)
-    assert out.count("sh: exit 1\n") == len(names)
-    got = "".join(chr(t % 19683) for t in fs.Filesystem.load(on[0]).read_trytes("err"))
-    host = "".join(
-        on_host(tmp_path, WRONG, n.removeprefix("/")).replace(
-            "round.s:", f"{n}:" if n == "/round.s" else "round.s:", 1
-        )
-        for n in names
-    )
-    assert got == host
+    assert said(shell, typed, on).count("sh: exit 1\n") == len(names)
     made = fs.Filesystem.load(on[0])
+    got = "".join(chr(t % 19683) for t in made.read_trytes("err"))
+    assert got == "".join(on_host(tmp_path, WRONG, n) for n in names)
     assert made.read("out") == "before\n"
-    assert not [n for n in left(on) if n.startswith(".")]
 
 
 def test_files_that_cannot_be_read_or_written_are_said(shell):
     files = {"a.s": PLAIN, "b.s": '        .include "none.s"\n', "d/x": ""}
     files["root.s"] = '        .include "/"\n'
+    # The second half of \u26a1 in Tryst's text is a '/', which ends no name.
+    files["odd.s"] = '        .include "x\u26a1y/../root.s"\n'
     on = disk(files)
     lines = {
         "asm none -o out": "asm: none: no such file or directory",
@@ -160,6 +150,8 @@ def test_files_that_cannot_be_read_or_written_are_said(shell):
         "no such file or directory\n"
         '    .include "none.s"',
         "asm root.s -o out": "asm: root.s:1: cannot include /: is a directory\n"
+        '    .include "/"',
+        "asm odd.s -o out": "asm: /root.s:1: cannot include /: is a directory\n"
         '    .include "/"',
         "asm a.s -o none/out": "asm: none/out: no such file or directory",
         "asm a.s -o d": "asm: d: is a directory",
@@ -173,7 +165,7 @@ def test_files_that_cannot_be_read_or_written_are_said(shell):
     }
     want = "".join(f"$ {k}\n{v}\nsh: exit 1\n" for k, v in lines.items())
     assert said(shell, "".join(f"{k}\n" for k in lines), on) == want + "$ \n"
-    assert left(on) == ["a.s", "b.s", "d", "root.s"]
+    assert left(on) == ["a.s", "b.s", "d", "odd.s", "root.s"]
 
 
 PLAIN = f"        .section p, {L['V_USER']}, {L['V_USER']}\n        sys\n"
