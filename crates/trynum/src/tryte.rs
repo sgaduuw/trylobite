@@ -8,8 +8,7 @@ use crate::Word;
 const TRYTE_MAX: i32 = 9_841;
 
 /// A tryte: a value in ±9,841. Sums are worked out in `Word`s.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(any(test, feature = "debug"), derive(Debug))]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Tryte(i32);
 
 #[inline]

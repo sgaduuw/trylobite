@@ -12,11 +12,6 @@ path = "src/lib.rs"
 [dependencies]
 trynum = { path = "../trynum" }
 
-# Debug on trynum's types, for the tests' assert_eq! only: nothing built
-# for detrytus carries it (crates/trynum/src/lib.rs says why).
-[dev-dependencies]
-trynum = { path = "../trynum", features = ["debug"] }
-
 [features]
 # The host's side: a store holding a whole disk image in memory, and the
 # checker: the host's disk tool builds with it.

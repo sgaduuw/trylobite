@@ -84,21 +84,8 @@ To use them:
 - **Conversions:** widening is `From`; narrowing, and `Word` to `usize`,
   `u32` or `Tryte`, is a method returning an `Option`, never a
   truncation.
-- **`Debug`** for a dependent's host tests (`assert_eq!` on trynum
-  values) comes from trynum's `debug` feature, enabled only under
-  `[dev-dependencies]`, never `[dependencies]`, so that nothing built
-  for detrytus carries a `Debug` impl (`derive-debug`, below):
-
-  ```toml
-  [dependencies]
-  trynum = { path = "../trynum" }
-
-  [dev-dependencies]
-  trynum = { path = "../trynum", features = ["debug"] }
-  ```
-
-  `tools/subset.py` fails a `Cargo.toml` that enables `debug` under
-  `[dependencies]`.
+- **`Debug`** is a plain derive on each type, for the host tests'
+  `assert_eq!` (`derive-debug`, below).
 
 The checker counts binary integer names, not misuse of `usize`: whether
 an `as usize` came from a word is a question of types, which a parse
@@ -206,10 +193,10 @@ host test build. Write it as `#[cfg_attr(test, derive(Debug))]` on the
 type where it is defined, so `cargo test` gets it and nothing trylobite
 builds does; a plain `derive(Debug)` is outside the subset, and so is any
 `Debug` in code trylobite builds and runs.
-A crate whose types other crates' host tests compare (`trynum`) may write
-`#[cfg_attr(any(test, feature = "debug"), derive(Debug))]`, with
-dependents enabling `debug` only in `[dev-dependencies]`, so that `Debug`
-still exists in host test builds only.
+`crates/trynum` is exempt (2027-01-01): nothing built for detrytus uses
+it, and another crate's host tests compare its types, which its own
+`cfg(test)` does not reach, so its types derive `Debug` plainly
+([trynum derives Debug](decisions/2027-01-01-trynum-derives-debug.md)).
 
 The checker needs one change for this: it counts a plain
 `#[derive(Debug)]` but does not look inside `cfg_attr` at all, so it
