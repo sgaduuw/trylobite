@@ -10,6 +10,8 @@ use layout::CR_GROUPS;
 use layout::CR_NGROUPS;
 use layout::CR_RGID;
 use layout::CR_RUID;
+use layout::CR_SGID;
+use layout::CR_SUID;
 use layout::FOR_SELF;
 use layout::NGROUPS;
 use layout::SYS_GETCRED;
@@ -36,11 +38,14 @@ pub fn cred(pid: Word) -> Result[Cred, Word] {
 }
 
 impl Cred {
-    // The real user and group, and the effective ones, which count.
+    // The real user and group, the effective ones, which count, and the
+    // saved ones.
     pub fn ruid(self) -> Word { self.words[CR_RUID / 3] }
     pub fn euid(self) -> Word { self.words[CR_EUID / 3] }
     pub fn rgid(self) -> Word { self.words[CR_RGID / 3] }
     pub fn egid(self) -> Word { self.words[CR_EGID / 3] }
+    pub fn suid(self) -> Word { self.words[CR_SUID / 3] }
+    pub fn sgid(self) -> Word { self.words[CR_SGID / 3] }
 
     // The groups it is in besides.
     pub fn groups(self) -> [Word] from self {

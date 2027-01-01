@@ -31,9 +31,9 @@ NEEDED = (
 )
 NEEDED_FILES = ("rust-toolchain.toml", "detrytus.rev")
 
-# Run in a copy of the checkout, printing a digest of what it builds. A
-# program's IR (the mangled names are what move), a server's or the
-# kernel's translation without its comments, which name the build
+# Run in a copy of the checkout, printing a digest of what it builds. The
+# IR of the Rust that programs link (the mangled names are what move), a
+# server's or the kernel's translation without its comments, which name the build
 # directory.
 SCRIPT = """
 import hashlib, sys
@@ -43,7 +43,7 @@ from tools import fs, kernel, server
 what = sys.argv[1]
 digest = hashlib.sha256()
 if what == "program":
-    for ll in fs.rust_ir(Path("tests/asuser.rs").resolve()):
+    for ll in fs.rust_ir(Path("lib/tryst-crypto.rs").resolve()):
         digest.update(ll.read_bytes())
 else:
     out = Path("out.s")

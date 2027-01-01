@@ -125,11 +125,14 @@ def build_waits_for_the_lock(work, start, monkeypatch, module):
     thread.join(10)
 
 
-def test_a_program_build_waits_for_its_directory(tmp_path, monkeypatch):
+# A program in Rust, and the Rust a Tryst program links: each takes the lock
+# in a place of its own (tools/fs.py, assemble and tryst_rust).
+@pytest.mark.parametrize("program", ["rsig.rs", "tstcrypto.tst"])
+def test_a_program_build_waits_for_its_directory(program, tmp_path, monkeypatch):
     monkeypatch.setenv("TRYLOBITE_RUST_DIR", str(tmp_path))
     build_waits_for_the_lock(
         tmp_path,
-        lambda: fs.assemble(fs.ROOT / "tests" / "asuser.rs"),
+        lambda: fs.assemble(fs.ROOT / "tests" / program),
         monkeypatch,
         fs,
     )

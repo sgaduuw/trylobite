@@ -108,7 +108,7 @@ def test_the_short_form_has_a_size_or_a_slash(shell):
 
 
 def test_a_size_wider_than_its_column_pushes_the_rest(shell):
-    on = bin_disk(programs=(ROOT / "tests" / "bighole.rs",))
+    on = bin_disk(programs=(ROOT / "tests" / "bighole.tst",))
     out = said(shell, "mkdir d\nbighole d/f\n/bin/ls -l d\n/bin/ls d\n", on)
     made = fs.Filesystem.load(on[0])
     assert made.stat("d/f").size == 123_456_789
@@ -150,7 +150,7 @@ def test_what_is_no_option_is_refused(shell, args):
 
 
 def test_a_directory_it_may_not_read_is_said(shell):
-    on = bin_disk(programs=(ROOT / "tests" / "asuser.rs",))
+    on = bin_disk(programs=(ROOT / "tests" / "asuser.tst",))
     said(shell, "mkdir d\ntouch d/f\nchmod 711 d\n", on)
     out = said(shell, "asuser 7 7 /bin/ls d .\n", on)
     assert "ls: d: permission denied\n" in out and "sh: exit 1\n" in out
@@ -158,7 +158,7 @@ def test_a_directory_it_may_not_read_is_said(shell):
 
 def test_entries_it_may_not_look_up_are_said_and_the_rest_goes_on(shell):
     # Read but not search: the names are there and nothing of the files.
-    on = bin_disk(programs=(ROOT / "tests" / "asuser.rs",))
+    on = bin_disk(programs=(ROOT / "tests" / "asuser.tst",))
     said(shell, "mkdir d\ntouch d/f\nchmod 744 d\nmkdir e\n", on)
     out = said(shell, "asuser 7 7 /bin/ls -a d e\n", on)
     assert out == (
@@ -195,7 +195,7 @@ def test_it_lists_an_entry_whose_path_just_fits_after_a_slash(shell):
 def test_a_hidden_entry_is_no_complaint_without_a(shell):
     # Read but not search, and only a hidden name. (The Rust ls looked it up
     # before it left it out, and complained.)
-    on = bin_disk(programs=(ROOT / "tests" / "asuser.rs",))
+    on = bin_disk(programs=(ROOT / "tests" / "asuser.tst",))
     said(shell, "mkdir d\ntouch d/.f\nchmod 744 d\n", on)
     line = "asuser 7 7 /bin/ls d"
     assert said(shell, f"{line}\n", on) == f"$ {line}\n$ \n"

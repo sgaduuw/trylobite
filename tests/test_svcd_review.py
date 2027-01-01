@@ -7,9 +7,9 @@ import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 
-SVCKILL = ROOT / "tests" / "svckill.rs"
-SVCPARENT = ROOT / "tests" / "svcparent.rs"
-SVCWHO = ROOT / "tests" / "svcwho.rs"
+SVCKILL = ROOT / "tests" / "svckill.tst"
+SVCPARENT = ROOT / "tests" / "svcparent.tst"
+SVCWHO = ROOT / "tests" / "svcwho.tst"
 
 
 @pytest.fixture(scope="module")
@@ -35,7 +35,7 @@ def test_a_service_cannot_kill_svcd(shell):
     # is root's, so it must stay up and start both. c lives on, so that
     # svckill sees svcd is past those starts and stops trying: only for
     # svcparent's sleep of 2,000,000 ticks, against a look every 64 tries
-    # (tests/svckill.rs, TRIES), so the margin rests on that sleep.
+    # (tests/svckill.tst, TRIES), so the margin rests on that sleep.
     console = boot(
         shell,
         {

@@ -316,7 +316,7 @@ and `derive-debug` is held at its baseline like the others.
   condition must be exactly `test`: `all(test, ...)`, `any(...)` and
   `not(...)` are not understood there.
 - **Guest test programs are in scope.** The suite's own programs,
-  `tests/*.rs` at the top of the repository (32 today: each has a `main`,
+  `tests/*.rs` at the top of the repository (9 today: each has a `main`,
   none is gated on `cfg(test)`, and `tools/fs.py` builds them for
   detrytus), run inside the system, so they follow the subset like `bin/`
   and `sbin/`. `tools/subset.py` picks them by path, `tests/NAME.rs`; a
@@ -331,8 +331,7 @@ and `derive-debug` is held at its baseline like the others.
   rest until the checker learns it.
 - **Host-only code.** `tools/rust/*` is outside the checker's scope (it
   covers `kernel/rust`, `crates`, `lib`, `servers`, `bin`, `sbin`,
-  `tools/fsbench`, the guest program `make fsbench` runs, and the guest
-  programs `tests/*.rs`).
+  and the guest programs `tests/*.rs`).
   Inside the scope, items under exactly `#[cfg(feature = "std")]`, the
   host build of `tryfs`, are exempt from `int-binary` only, since host
   file sizes and the like are binary; floats, `dyn` and the rest still
@@ -402,14 +401,14 @@ as `tests/test_rust_subset.py::test_the_tree_is_within_its_baseline`.
 and the baseline's:
 
 ```
-tests/asuser.rs: fmt-macro: 23, baseline 22: outside the Rust subset (docs/rust-subset.md)
+kernel/rust/trykern/src/word.rs: int-binary: 6, baseline 5: outside the Rust subset (docs/rust-subset.md)
 ```
 
-means the change added a `format!`, `write!` or `eprintln!` to
-`tests/asuser.rs`. Run the checker on the file to find the line:
+means the change added a use of a binary integer to
+`kernel/rust/trykern/src/word.rs`. Run the checker on the file to find the line:
 
 ```sh
-cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- tests/asuser.rs
+cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- kernel/rust/trykern/src/word.rs
 ```
 
 It prints `FILE<TAB>LINE<TAB>RULE` for every violation. Write the code
@@ -417,14 +416,14 @@ the "Instead" column gives. A new file or rule that is not in the
 baseline at all reads the same way, with `baseline 0`.
 
 ```
-tests/asuser.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools/subset.py --update)
+kernel/rust/trykern/src/word.rs: int-binary: 4, baseline 5: lower the baseline (uv run python tools/subset.py --update)
 ```
 
 means the change removed one: good, and the baseline has to say so, or
 the next change could add one back unnoticed. Run `--update` and commit
 the lowered baseline with the change. `--update` only lowers counts and
 drops entries that reach zero, printing each as
-`tests/asuser.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
+`kernel/rust/trykern/src/word.rs: int-binary: 5 -> 4`; it refuses when anything is over
 the baseline.
 
 A count in the baseline is raised by hand only with the reason stated in

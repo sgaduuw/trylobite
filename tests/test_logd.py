@@ -1,5 +1,5 @@
 """sbin/logd, the log server (#333,
-docs/superpowers/specs/2026-12-18-log-server-design.md): tests/logc.rs
+docs/superpowers/specs/2026-12-18-log-server-design.md): tests/logc.tst
 opens /dev/log and writes, and what is in /var/log is read from the disk
 once the machine has stopped."""
 
@@ -11,9 +11,11 @@ import pytest
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tools.fs import BLOCK_BYTES, Filesystem, L
 
-LOGC, FILL, ASUSER = (ROOT / "tests" / n for n in ("logc.rs", "fill.rs", "asuser.rs"))
+LOGC, FILL, ASUSER = (
+    ROOT / "tests" / n for n in ("logc.tst", "fill.tst", "asuser.tst")
+)
 TSTDEV = ROOT / "tests" / "tstdev.tst"
-SPACED, LATEOPEN = (ROOT / "tests" / n for n in ("spaced.rs", "lateopen.rs"))
+SPACED, LATEOPEN = (ROOT / "tests" / n for n in ("spaced.tst", "lateopen.tst"))
 NOON = 1_800_014_400  # 2027-01-15T12:00:00Z
 LINE = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z) (\d+)(\+?) (.*)")
 # Long enough for the writer thread to have written and rotated what was

@@ -372,7 +372,7 @@ def test_find_refuses_what_it_does_not_know(shell, args):
 
 
 def test_find_goes_on_past_a_directory_it_may_not_read(shell):
-    disk = tree_disk(programs=(ROOT / "tests" / "asuser.rs",))
+    disk = tree_disk(programs=(ROOT / "tests" / "asuser.tst",))
     out = said(shell, "chmod 700 docs/sub\nasuser 7 7 /bin/find docs /bin/find\n", disk)
     assert out.endswith(
         "docs\ndocs/a.txt\ndocs/b.md\ndocs/sub\n"
@@ -392,7 +392,7 @@ def test_find_stops_once_its_output_fails(shell):
 
 def test_find_does_not_complain_after_its_output_failed(shell):
     # The directory's own path is not written yet when it cannot be read.
-    disk = tree_disk(programs=(ROOT / "tests" / "asuser.rs",))
+    disk = tree_disk(programs=(ROOT / "tests" / "asuser.tst",))
     typed = "chmod 700 docs/sub\nasuser 7 7 /bin/find docs/sub < docs/a.txt >&0\n"
     assert said(shell, typed, disk).endswith(">&0\nsh: exit 1\n$ \n")
 
@@ -773,7 +773,7 @@ def test_tar_keeps_the_checksum_of_a_name_past_latin_1_in_its_field(shell):
 def test_tar_says_a_write_that_fails_and_goes_on(shell):
     on = with_archive(
         ustar(("big", b"b" * 19_000), ("small", b"s")),
-        programs=(ROOT / "tests/fill.rs",),
+        programs=(ROOT / "tests/fill.tst",),
     )
     typed = "touch big small\nfill /fill\ntar xvf a.tar\n"
     assert said(shell, typed, on).endswith(
@@ -808,7 +808,7 @@ def test_tar_takes_the_permissions_of_a_mode_with_the_type_in_it(shell, mode, ol
 def test_tar_says_a_failed_write_of_a_member_cut_short(shell):
     on = with_archive(
         ustar(("big", b"b" * 19_000))[: 512 + 1024 * 9],
-        programs=(ROOT / "tests/fill.rs",),
+        programs=(ROOT / "tests/fill.tst",),
     )
     out = said(shell, "touch big\nfill /fill\ntar xf a.tar\n", on)
     assert out.endswith(
@@ -835,7 +835,7 @@ def test_tar_adds_setgid_only_to_a_directory_whose_header_has_none(shell):
 
 def test_tar_says_when_its_listing_cannot_be_written(shell):
     names = [(f"{n:02}" + "n" * 97, b"") for n in range(60)]
-    on = with_archive(ustar(*names), programs=(ROOT / "tests/fill.rs",))
+    on = with_archive(ustar(*names), programs=(ROOT / "tests/fill.tst",))
     out = said(shell, "touch l\nfill /fill\ntar tf a.tar > l\n", on)
     assert out.endswith("> l\ntar: a.tar: no space left\nsh: exit 2\n$ \n")
 

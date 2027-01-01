@@ -4,7 +4,7 @@ boot on the same disk:
 
     tools/fsbench.py [OUT] [-- detrytus run options ...]
 
-- create: a guest program (tools/fsbench/main.rs) makes 2,000 empty
+- create: a guest program (tools/fsbench/main.tst) makes 2,000 empty
   files in /c, an empty directory;
 - ls: `ls` of /many, 2,000 empty files the host tool made, to a file;
 - lookups: the guest program stats 1,000 of /many's names, chosen by a
@@ -63,7 +63,7 @@ def disk(path: Path) -> None:
     made.set_boot(fs.boot_image(image), fs.boot_entry(image))
     made.mkdir("bin")
     programs = {fs.program_name(p): p for p in fs.program_sources(ROOT / "bin")}
-    for source in (programs["sh"], programs["ls"], ROOT / "tools/fsbench/main.rs"):
+    for source in (programs["sh"], programs["ls"], ROOT / "tools/fsbench/main.tst"):
         made.write_trytes(f"bin/{fs.program_name(source)}", fs.built(source))
     made.mkdir("etc")
     made.write("etc/init", INIT)
