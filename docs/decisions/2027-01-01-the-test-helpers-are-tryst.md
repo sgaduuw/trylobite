@@ -10,7 +10,8 @@ and `tools/fsbench`. **Then those with TCP or UDP and threads**: `tcpmany`,
 `tcpthreads`, `tcpfill`, `tcptimeout`, `tcplimit`, `dhcpsd` and `ntpsd`.
 
 **Two went without a port**, as they were there for the Rust library. What
-they also held of the kernel, and nothing else did, got a test of its own:
+they also held of the kernel, and no other test did on purpose, got a test
+of its own:
 
 - `rsig` ran the handlers of `trystd`'s `signal`, which Tryst has none of.
   The assembly programs of `tests/test_signals.py` and its neighbours hold

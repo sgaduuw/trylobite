@@ -1078,9 +1078,6 @@ def test_the_last_register_comes_back_after_a_handler():
 
 def test_tp_comes_back_after_a_handler_that_moved_it():
     data = """
-        li    a0, SYS_EXIT          ; never returned to
-        li    a1, 99
-        sys
 t_h:    sw    a0, r_log
         li    tp, 0
         li    a0, SYS_SIGRETURN
