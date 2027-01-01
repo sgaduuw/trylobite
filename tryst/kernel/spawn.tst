@@ -296,7 +296,8 @@ pub fn environ(p: Proc) -> Word {
         return n;
     }
     // Under PROC, as spawn reads it: it measures the block and then copies it,
-    // and a change between the two would give the child a block with no end.
+    // and the pointer changed between the two would give the child a block
+    // with no end. Its trytes are the process's own to change, as before.
     lock_proc();
     own.set(PCB_ENVP, envp);
     unlock_proc();

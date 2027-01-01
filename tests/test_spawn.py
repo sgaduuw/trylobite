@@ -765,8 +765,8 @@ def test_an_environment_changed_as_a_child_is_spawned_is_the_old_or_the_new(hart
     # from it. A thread of the parent makes a longer block its environment
     # in between (env_hold): the child gets one or the other, whole, not the
     # old one's length of the new, a block with no end (C4c2). init prints
-    # the clock before the spawn, when the thread began, and which the child
-    # got.
+    # the clock before and after the spawn, when the thread began, and which
+    # the child got.
     init = f"""
         .gp   USER_GP
         li    a0, SYS_ENVIRON
@@ -776,10 +776,13 @@ def test_an_environment_changed_as_a_child_is_spawned_is_the_old_or_the_new(hart
         mv    s2, a0
         csrr  s7, time
         {spawn(1, "s1")}
+        csrr  s6, time
         {wait_for("s1")}
         mv    s3, a1
         {join("s2")}
         mv    a0, s7
+        call  putn
+        mv    a0, s6
         call  putn
         la    t0, began
         lw    a0, 0(t0)
@@ -810,6 +813,9 @@ began:  .word 0
     image = build(init, WHICH_ENV, kernel=str(kernel))
     result = run_image(image, harts=harts, max_steps=400_000_000)
     assert result.exit_code == 0, result.console[-400:]
-    before, began, seen = said(result)
-    assert before < began < before + ENV_HELD // 2, result.console  # in it
-    assert seen in (1, 2), result.console  # old or new, whole
+    before, spawned, began, seen = said(result)
+    assert spawned - before >= ENV_HELD, result.console  # spawn was held
+    assert before < began < spawned, result.console  # in it
+    # The old, whole: the store waits for spawn's PROC. The new would mean
+    # the window came before the measure.
+    assert seen == 1, result.console
