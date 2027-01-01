@@ -3,7 +3,17 @@ chdir and getcwd, paths that start there because they do not start with
 a slash, and programs that start in their parent's."""
 
 from tests.kernel import wait_for
-from tests.test_files import disk, disk_program, open_, read, report, run, said, string
+from tests.test_descriptors import JOIN, TEXIT, stack, thread
+from tests.test_files import (
+    disk,
+    disk_program,
+    open_,
+    read,
+    report,
+    run,
+    said,
+    string,
+)
 from tests.test_files_write import call, mkdir
 from tools import fs
 from tools.fs import Filesystem
@@ -192,3 +202,24 @@ cd:     .string "d"
         data=string("d", "d"),
     )
     assert said(run(program, child, disk=disk(dirs=("d",)))) == [3, 0, 0]
+
+
+def test_a_thread_opens_from_its_processs_directory():
+    side = f"""
+w_side: .gp   USER_GP
+        {open_("f")}
+        sw    a0, w_fd
+        {TEXIT}
+        .align 1
+w_fd:   .word 99
+{stack("w_stack")}"""
+    program = report(
+        call("FS_CHDIR", "d"),
+        thread("w_side", "w_stack"),
+        JOIN,
+        "lw a0, w_fd",
+        read(0, 50),
+        data=string("d", "d") + string("f", "f") + side,
+    )
+    result = run(program, disk=disk(dirs=("d",), d__f="inside"))
+    assert said(result) == [0, 0, 0, 0, 6], result.console

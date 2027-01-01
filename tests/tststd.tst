@@ -9,6 +9,7 @@ use trystd::fs;
 use trystd::fs::Dir;
 use trystd::io;
 use trystd::io::Out;
+use trystd::time;
 use trystd::time::Utc;
 
 // Each entry as its value, and where the name ARG is.
@@ -128,6 +129,22 @@ fn hold(args: Args) {
     while fs::stat(args.at(2)).is_err() {}
 }
 
+// Sleep past the largest word of ticks, in steps: the first wake after a
+// long idle catches up the load averages.
+fn wide() {
+    let most: DWord = 3812798742493; // (3^27 - 1) / 2
+    time::sleep_until(most - 1000000);
+    time::sleep_until(most - 100000);
+    let short = time::ticks() < most;
+    let until = most + 100000;
+    time::sleep_until(until);
+    let woke = time::ticks();
+    // The high word is 1 now.
+    time::sleep_until(woke + 50000);
+    let again = time::ticks();
+    println("{} {} {} {}", short, woke >= until, again >= woke + 50000, again < until + 1000000);
+}
+
 fn which(args: Args) -> Result[(), Word] {
     let what = args.at(1);
     if what.same("vars") { vars(args); return Ok(()); }
@@ -140,6 +157,8 @@ fn which(args: Args) -> Result[(), Word] {
     if what.same("zero") { return with_a_0(args); }
     if what.same("copy") { return copy(args); }
     if what.same("late") { return late(args); }
+    if what.same("wide") { wide(); return Ok(()); }
+    if what.same("exit") { return Err(-parse_word(args.at(2)).unwrap()); }
     refused()
 }
 

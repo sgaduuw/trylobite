@@ -25,5 +25,3 @@ crates/trystd/src/thread.rs	int-binary	2
 crates/trystd/src/time.rs	int-binary	27
 kernel/rust/trykern/src/random.rs	unsafe-no-safety	1
 kernel/rust/trykern/src/word.rs	int-binary	5
-tests/rclone.rs	alloc-other	2
-tests/rstd.rs	alloc-other	3

@@ -12,16 +12,13 @@ emulator's idle skip makes cheap: in two sleeps, so that the second
 wakes close to its time (the first pick after a long idle catches up
 the load averages)."""
 
-import re
-
-from tests.kernel import CHECKED, ROOT, assemble_file, bin_disk, run, run_image
+from tests.kernel import CHECKED, run
 from tests.test_files import L, report, said
 from tests.test_ip import OURS, RBUF, ip_call, ping
 from tests.test_ip import run as ip_run
 
 H27 = (3**27 - 1) // 2
 QUANTUM = L["QUANTUM"]
-RTIME = ROOT / "tests" / "rtime.rs"
 
 
 EXIT_0 = """
@@ -330,31 +327,6 @@ a_high: .word 0
     assert abs(late - calm) < QUANTUM // 4, (calm, late)
 
 
-def test_trystd_keeps_time_past_h27():
-    # The shell runs tests/rtime.rs, which crosses +H27 through trystd:
-    # its i64 times reach the kernel as two words, and come back as one.
-    result = run_image(
-        assemble_file(ROOT / "shell.s"),
-        input="rtime\nexit\n",
-        disk=bin_disk(programs=(RTIME,), etc_init=""),
-        max_steps=10_000_000,
-    )
-    assert result.exit_code == 0, result.console[-500:]
-    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
-    assert out.startswith(
-        "$ rtime\n"
-        "short true\n"
-        "slept true true past true\n"
-        "alarm across true true\n"
-        "nap true\n"
-        "alarm true\n"
-        "cancelled true\n"
-        "info true hart true\n"
-        "slept_w true true\n"
-        "alarm_w true true true\n"
-    ), out
-
-
 def test_the_ip_servers_time_limits_hold_past_h27():
     # Past +H27, a receive nobody sends to and a ping nobody answers
     # (10.0.0.9 is on the network, but nobody answers ARP for it) each
@@ -395,3 +367,46 @@ def test_the_ip_servers_time_limits_hold_past_h27():
     assert said(result) == [0, 4000, timedout, 0, 1, 1, timedout, timedout, 1], (
         result.console
     )
+
+
+def test_an_alarm_set_short_of_h27_rings_past_it():
+    program = report(
+        """
+        li    a0, SYS_SIGACTION
+        li    a1, SIGALRM
+        li    a2, SIG_CATCH
+        la    a3, a_h
+        sys""",
+        cross(60_000) + "\n        csrr  a0, timeh",
+        f"""
+{now("s0", "s1")}
+{later("s0", "s1", 100_000)}
+        mv    a1, s0
+        mv    a2, s1
+        li    a3, ALARM_SIGNAL
+        li    a0, SYS_ALARM
+        sys
+{sleep_until(H27 - 20_000)}            # whose end looks at the alarms
+3:      li    a0, SYS_YIELD
+        sys
+        lw    t0, a_rang
+        beqz  t0, 3b
+        lw    a0, a_low
+        sub   a0, a0, s0               # how late, the low words' difference""",
+        "mv a0, s1",
+        data=f"""
+a_h:
+{now("t0", "t1")}
+        sw    t0, a_low
+        li    t1, 1
+        sw    t1, a_rang
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+a_low:  .word 0
+a_rang: .word 0
+""",
+    )
+    _, short, late, due = said(run(program, harts=1, max_steps=3_000_000))
+    assert (short, due) == (0, 1)
+    assert 0 <= late < QUANTUM, late

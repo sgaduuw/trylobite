@@ -1,9 +1,8 @@
-"""trynum's Float (crates/trynum/src/float.rs) against tests/ternary_float.py,
-an exact model of detrytus isa.md 7.11 in Python fractions written from
-the specification alone. crates/trynum/tests/floats.txt holds the model's
-answers to some thousands of operations; trynum's host tests check the
-host's model against it (cargo test), and here the machine's
-instructions, through tests/rfloat.rs, against the same lines."""
+"""tests/ternary_float.py, an exact model of detrytus isa.md 7.11 in Python
+fractions written from the specification alone. crates/trynum/tests/floats.txt
+holds its answers to some thousands of operations, which trynum's host tests
+check Float against (cargo test), and tests/test_mandel.py holds the machine
+to its arithmetic. And no Rust program is built that uses binary floats."""
 
 import re
 import subprocess
@@ -12,18 +11,12 @@ from fractions import Fraction
 import pytest
 
 from tests import ternary_float as tf
-from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.kernel import ROOT
 from tools import fs, subset
 
-RFLOAT = ROOT / "tests" / "rfloat.rs"
 # A program that must not build, out of the prebuild's tests/*.rs.
 RSECS = ROOT / "tests" / "refused" / "rsecs.rs"
 FIXTURE = ROOT / tf.FIXTURE
-
-
-@pytest.fixture(scope="module")
-def shell():
-    return assemble_file(ROOT / "shell.s")
 
 
 def cases() -> list[tuple[str, str]]:
@@ -90,54 +83,6 @@ def test_every_decimal_reads_back_and_the_cases_reach_each_path():
     assert any(abs(x) > 10**170 for _, x in shown)
     ties = [w for w, x in shown if tf.value(w) - x == 5]  # ...535 shown ...530
     assert len(ties) == 3
-
-
-def test_floats_on_detrytus_are_the_models(shell):
-    want = cases()
-    disk = bin_disk(
-        blocks=600, programs=(RFLOAT,), cases="".join(f"{q}\n" for q, _ in want)
-    )
-    result = run_image(
-        shell, input="rfloat < cases\n", disk=disk, max_steps=200_000_000
-    )
-    assert result.exit_code == 0, result.console
-    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
-    assert out.startswith("$ rfloat < cases\n") and out.endswith("$ \n"), out[-500:]
-    got = out[len("$ rfloat < cases\n") : -len("$ \n")].splitlines()
-    wrong = [
-        f"{q}: machine {g}, model {a}"
-        for (q, a), g in zip(want, got, strict=False)
-        if g != a
-    ]
-    assert len(got) == len(want) and not wrong, wrong[:20]
-
-
-def test_float_operations_are_the_machines_instructions():
-    """Had sys.rs's cfg missed, rfloat would carry the host's model, i128
-    arithmetic and all, and agree with it by construction. Each operation
-    is the instruction of its name instead."""
-    from tests.test_trynum import instructions
-
-    ops = instructions(RFLOAT)
-    for op in (
-        "fadd",
-        "fsub",
-        "fmul",
-        "fdiv",
-        "fsqrt",
-        "fma",
-        "fmin",
-        "fmax",
-        "fcmp",
-        "feq",
-        "flt",
-        "fle",
-        "fclass",
-        "fcvt.f.i",
-        "fcvt.i.f",
-        "fcvt.i.f.rtz",
-    ):
-        assert op in ops, op
 
 
 # detrytus ll --no-binary-float's refusal (detrytus docs/rust.md, Without

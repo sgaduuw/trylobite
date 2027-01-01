@@ -1,8 +1,7 @@
 //! Float against tests/ternary_float.py, an exact model of detrytus
 //! isa.md 7.11 in Python fractions: every line of floats.txt is an
-//! operation, its operands and the model's answer, as words. The machine
-//! is held to the same file (tests/test_float.py, through tests/rfloat.rs),
-//! so the host and detrytus agree wherever the file looks.
+//! operation, its operands and the model's answer, as words. tests/test_float.py
+//! holds the file to the model.
 
 use std::cmp::Ordering;
 

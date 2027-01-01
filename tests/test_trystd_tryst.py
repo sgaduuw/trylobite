@@ -42,6 +42,20 @@ def test_the_environment_is_text_by_number_and_by_name(shell):
     assert out.count("\nnone\n") == 2
 
 
+@pytest.mark.parametrize("code", [2**31, -(2**31) - 1, 2**32, (3**27 - 1) // 2])
+def test_an_exit_code_reaches_the_shell_whole(shell, code):
+    # 2^32 cut to 32 bits would be 0, no failure at all.
+    typed = f"tststd exit {code}\necho $?\n"
+    assert said(shell, typed, disk()) == (
+        f"$ tststd exit {code}\nsh: exit {code}\n$ echo $?\n{code}\n$ \n"
+    )
+
+
+def test_a_sleep_past_the_largest_word_lasts_its_length(shell):
+    # The kernel's side is tests/test_wide_time.py's.
+    assert output(shell, "tststd wide", disk()) == "true true true true\n"
+
+
 def test_utc_agrees_with_python(shell):
     epoch = datetime.datetime(1970, 1, 1)
     dates = [
@@ -59,6 +73,9 @@ def test_utc_agrees_with_python(shell):
         datetime.datetime(1900, 3, 1),
         datetime.datetime(2000, 12, 31),
         datetime.datetime(2024, 3, 1),
+        datetime.datetime(1, 1, 1),
+        datetime.datetime(9999, 12, 31, 23, 59, 59),
+        *(epoch + datetime.timedelta(seconds=s) for s in (2**31, 2**32, -(2**31) - 1)),
         epoch + datetime.timedelta(seconds=int(time.time())),
     ]
     seconds = [str(int((d - epoch).total_seconds())) for d in dates]
@@ -67,7 +84,7 @@ def test_utc_agrees_with_python(shell):
     on = disk()
     said(shell, typed + " > out\n", on)
     lines = fs.Filesystem.load(on[0]).read("out").splitlines()
-    assert lines == [f"{d:%Y-%m-%d %H:%M:%S %w %j}" for d in dates]
+    assert lines == [f"{d.year:04}-{d:%m-%d %H:%M:%S %w %j}" for d in dates]
 
 
 def test_stat_gives_what_the_disk_has(shell):
