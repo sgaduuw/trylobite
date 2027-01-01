@@ -127,6 +127,7 @@ pub fn lookup(p: Proc) -> bool {
             false
         }
         None => {
+            lock::hold_ticks(kdata::lookup_hold()); // a register's window, in tests
             signal::sleep_alone(p, ST_LOOKUP);
             true
         }

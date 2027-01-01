@@ -644,6 +644,7 @@ pub fn pass(p: Proc) -> Word {
     // The call moves from p to q under c's lock and q's, as a call is made,
     // after the D that freeing c's reservations takes (desc::lock_reserved).
     let d = desc::lock_reserved(pid);
+    lock::hold_ticks(kdata::pass_hold()); // a kill's window, in tests
     c.lock_with(q);
     let r = if q.reachable() { pass_held(p, c, q) } else { E_NOPROC };
     c.unlock_with(q);

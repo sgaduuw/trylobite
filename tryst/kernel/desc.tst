@@ -60,6 +60,7 @@ use kdata;
 use lock;
 use proc::Proc;
 use proc::is_pid;
+use proc::proc_held;
 use word::add;
 use word::load;
 use word::store;
@@ -80,7 +81,10 @@ fn held(s: Proc) -> bool {
 
 // Take the D of the process whose descriptors thread or process `c` has; that
 // process. `c`'s PCB_SPACE is read before its lock is held, so it is read again
-// under it: a record that changed hands in between is taken again.
+// under it: a record that changed hands in between is taken again. The D keeps
+// that process's table, not `c`: once `c` ends, its slot may take a tenant of
+// another process while the D is held, so what is found after `c`'s own lock
+// is given is found through the process (give).
 fn lock_of(c: Proc) -> Proc {
     loop {
         let s = c.space();
@@ -154,9 +158,11 @@ impl Desc {
     // Every write holds its process's D, but those into a free slot's record
     // (ST_EXITED): inherit's into the new child, under PROC, which keeps burial's
     // descriptor walk, the one other reader of that record, out until it is done.
+    // A write into a free slot without PROC is a stray one, into a record whose
+    // tenant has gone (give, before C4c1 found the table through the process).
     fn may_write(self) -> bool {
         let r = self.record();
-        held(r) || r.state() == ST_EXITED
+        held(r) || (r.state() == ST_EXITED && proc_held())
     }
 
     fn set(self, server: Word, handle: Word, flags: Word) {
@@ -336,24 +342,26 @@ pub fn give(p: Proc) -> Word {
         return E_NOPROC;
     }
     let s = lock_of(Proc::of(pid));
-    let r = if is_gone(s) { E_NOPROC } else { gives(p, pid, handle) };
+    let r = if is_gone(s) { E_NOPROC } else { gives(p, s, pid, handle) };
     unlock(s);
     r
 }
 
-fn gives(p: Proc, pid: Word, handle: Word) -> Word {
+fn gives(p: Proc, s: Proc, pid: Word, handle: Word) -> Word {
     // Tested under its lock, as reserve's and fill's are: a client leaves p's
     // hold only under it. Given before put, which takes the server's P, maybe
-    // below c's; the descriptors stay the D's.
+    // below c's; the descriptors stay the D's, and are found through `s`, whose
+    // D it is: without K, once c's lock is given, c may end and its slot go to
+    // a thread of another process (lock_of).
     let c = match lock_client(p, pid) {
         Some(c) => c,
         None => return E_NOPROC,
     };
     c.unlock();
     lock::hold_ticks(kdata::give_hold()); // a kill's window, in tests
-    let fd = free(c);
+    let fd = free(s);
     if fd >= 0 {
-        put(p, Desc::of(c, fd), handle);
+        put(p, Desc::of(s, fd), handle);
     }
     fd
 }
@@ -579,9 +587,8 @@ fn unref(p: Proc, server: Word, handle: Word) {
 // counts down, is 0, read again at each record: read once, it would miss a dup2
 // elsewhere that raised it meanwhile (design 5.6). At 0 none is left anywhere,
 // and none can come: a new one is a copy of one (a dup2 in its process, under
-// that D, which the walk waits for; inherit, which K orders against this until
-// B6's PROC does), or the running server's own (give, fill), and `p` runs no
-// more.
+// that D, which the walk waits for; inherit, under PROC, which burial holds
+// too), or the running server's own (give, fill), and `p` runs no more.
 pub fn ended(p: Proc) {
     lock(p);
     let mut d = Desc::of(p, 0);
