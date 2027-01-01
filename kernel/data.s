@@ -42,15 +42,17 @@ proc_hold: .word 0                     # procinfo.tst, info: ticks, 0 but in tes
 sleep_hold: .word 0                    # procinfo.tst, sleep: ticks, 0 but in tests
 grow_hold: .word 0                     # space.tst, window, brk, grow_stack: ticks, 0 but in tests
 start_hold: .word 0                    # thread.tst, start: ticks, 0 but in tests
+give_hold: .word 0                     # desc.tst, gives: ticks, 0 but in tests
+pass_hold: .word 0                     # ipc.tst, pass: ticks, 0 but in tests
 free_calls:                            # 1 for a call that runs without K, by
         .word 0, 1, 1, 1, 0, 1, 0, 0, 1 # its number, 0 to SYS_CONOUT (syscall.s,
-        .word 0, 0, 0, 0, 0, 0, 0, 0, 0 # kfree_call; syscall.tst checks it):
-        .word 0, 1, 1, 1, 0, 1, 1, 1, 1 # design 7, C1, C3, C4a and C4b. Each
-        .word 1, 0, 0, 1, 1, 1, 1, 1, 1 # takes the locks of what it touches,
+        .word 1, 0, 1, 1, 0, 1, 0, 1, 1 # kfree_call; syscall.tst checks it):
+        .word 1, 1, 1, 1, 1, 1, 1, 1, 1 # design 7, C1, C3, C4a to C4c1. Each
+        .word 1, 1, 1, 1, 1, 1, 1, 1, 1 # takes the locks of what it touches,
         .word 1, 0, 1, 1, 1, 1, 1, 0, 1 # and K only if killed. One word a
         .word 0, 0, 1, 1, 1, 0, 0, 0, 1 # call, as every trap looks: a walk of
         .word 0, 0, 0, 1, 0, 1, 0, 0, 0 # the calls cost one that keeps K 57
-        .word 1, 0, 0, 0, 0, 1, 0, 0   # steps in 361 (MEASURED 2026-12-30).
+        .word 1, 0, 0, 1, 1, 1, 1, 0   # steps in 361 (MEASURED 2026-12-30).
                                        # syscall.tst's runs_free names them.
                                        # PUTC, PUTS and CONOUT keep K: it alone
                                        # keeps a line longer than a hart's, or

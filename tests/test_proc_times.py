@@ -228,8 +228,8 @@ HARTS_BUSY = f"""
         li    a1, 2
         sys
         li    s1, {SPIN // 10}
-1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)
-        li    a1, -1
+1:      li    a0, SYS_KILL             # E_INVAL at once, under K (C4c3)
+        li    a3, -1
         sys
         addi  s1, s1, -1
         bnez  s1, 1b
@@ -267,8 +267,8 @@ hinfo:  .words HARTINFO / 3
 
 CALLS_FOREVER = """
         .gp   USER_GP
-1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)
-        li    a1, -1
+1:      li    a0, SYS_KILL             # E_INVAL at once, under K (C4c3)
+        li    a3, -1
         sys
         j     1b
 """
@@ -277,8 +277,8 @@ CALLS_FOREVER = """
 # The same, with nobody calling: init only counts down, its children spin.
 # Harts still meet at the lock now and then (at boot, on timer ticks).
 HARTS_QUIET = HARTS_BUSY.replace(
-    "1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)\n"
-    "        li    a1, -1\n        sys\n        addi  s1, s1, -1",
+    "1:      li    a0, SYS_KILL             # E_INVAL at once, under K (C4c3)\n"
+    "        li    a3, -1\n        sys\n        addi  s1, s1, -1",
     "1:      addi  s1, s1, -1",
 )
 assert HARTS_QUIET != HARTS_BUSY
@@ -777,8 +777,8 @@ LOCKS_BUSY = f"""
         li    a1, 2
         sys
         li    s1, {SPIN // 10}
-1:      li    a0, SYS_FDFLAGS          # E_BADF at once, under K (C4c)
-        li    a1, -1
+1:      li    a0, SYS_KILL             # E_INVAL at once, under K (C4c3)
+        li    a3, -1
         sys
         addi  s1, s1, -1
         bnez  s1, 1b
@@ -885,7 +885,7 @@ pinfo:  .words PROCINFO / 3
 
 def test_the_callers_call_one_that_takes_k():
     # HARTS_BUSY, CALLS_FOREVER and LOCKS_BUSY make harts wait for K with
-    # fdflags: a call that skipped it (free_calls) would wait for nothing.
+    # kill: a call that skipped it (free_calls) would wait for nothing.
     text = (ROOT / "kernel/data.s").read_text()
     words = []
     for line in text[text.index("free_calls:") :].splitlines():
@@ -895,7 +895,7 @@ def test_the_callers_call_one_that_takes_k():
         elif code:
             break  # the next label: the table has ended
     assert len(words) == L["SYS_CONOUT"] + 1, words  # read whole
-    assert int(words[L["SYS_FDFLAGS"]]) == 0, "fdflags runs without K: pick another"
+    assert int(words[L["SYS_KILL"]]) == 0, "kill runs without K: pick another"
 
 
 # Two callers that wait for K, on three harts: the one looked at waits in

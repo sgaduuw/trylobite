@@ -131,6 +131,16 @@ pub fn start_hold() -> Word {
     unsafe { builtin::addr(globals::start_hold) as Word }
 }
 
+pub fn give_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::give_hold) as Word }
+}
+
+pub fn pass_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::pass_hold) as Word }
+}
+
 pub fn pages_back() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::pages_back) as Word }

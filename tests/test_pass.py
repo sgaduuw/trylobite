@@ -2,9 +2,20 @@
 answers it as if the caller had called it (#297, docs/kernel.md,
 Messages for servers)."""
 
-from tests.kernel import EXIT, run
+import pytest
+
+from tests.kernel import EXIT, build, kernel_with, run, run_image, thread, wait_for
 from tests.test_files import PUTN, L, said
-from tests.test_ipc import call, printed, spawn
+from tests.test_ipc import (
+    ANSWER,
+    NEXT_CALLER,
+    SERVER_DATA,
+    TELL_INIT,
+    call,
+    printed,
+    signal,
+    spawn,
+)
 
 E_NOPROC, E_SELF, E_INVAL = -2, -3, -10  # include/layout.s
 PASSED = L["PASSED"]
@@ -412,3 +423,100 @@ tp_serve:
     *words, thread = said(result)
     assert words == [PASSED, 1, 6, 5], result.console
     assert thread != 0, "the front's first thread served"
+
+
+# kernel/data.s: how long pass waits, in ticks, between the D for the
+# caller's reservations and the locks the call moves under.
+PASS_HOLD = "pass_hold: .word 0"
+PASS_HELD = 4_000_000  # ticks
+
+# The caller of the test below, process 1: a thread that tells init its
+# number, then the clock and ends the process, when init says, and its first
+# thread, which calls init.
+ENDING_CALLER = f"""
+        .gp   USER_GP
+        {thread("ender")}
+        {TELL_INIT}
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 0
+        sys
+1:      j     1b
+ender:  li    a0, SYS_RECV
+        sys
+        csrr  a0, time
+        {TELL_INIT}
+        li    a1, 7
+        {EXIT}
+"""
+
+# The server passed to, process 2: it takes calls and answers none.
+TAKER = """
+        .gp   USER_GP
+1:      li    a0, SYS_RECEIVE
+        sys
+        j     1b
+"""
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_call_whose_caller_ends_as_it_is_passed_is_not_passed(harts):
+    # pass (C4c1) takes the D of the caller's process for its reservations,
+    # then the caller's lock. The caller's process ends in between
+    # (pass_hold): the pass finds no call to pass, E_NOPROC, and the
+    # reservation goes with the process, whose burial waits for the D. init
+    # prints the caller, the reservation, the pass, the clock before it,
+    # when the process ended and the clock after, the reply's result and how
+    # the caller ended.
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        li    a0, SYS_RECV             # the ender
+        sys
+        mv    s5, a1
+        {spawn(2, "s2")}
+        {NEXT_CALLER}
+        li    a0, SYS_RESERVE
+        mv    a1, s6
+        sys
+        call  putn
+        li    a0, SYS_SEND             # the caller's process ends
+        mv    a1, s5
+        li    a2, 1
+        sys
+        csrr  s7, time
+        li    a0, SYS_PASS
+        mv    a1, s6
+        mv    a2, s2
+        li    a3, 0
+        li    a4, 0
+        sys
+        csrr  s8, time
+        call  putn
+        mv    a0, s7
+        call  putn
+        li    a0, SYS_RECV
+        sys
+        mv    a0, a1
+        call  putn
+        mv    a0, s8
+        call  putn
+        {ANSWER}
+        call  putn
+        {wait_for("s1")}
+        call  putn
+        {signal("SIGKILL", "s2")}
+        {wait_for("s2")}
+        li    a1, 0
+        {EXIT}
+{SERVER_DATA}
+"""
+    kernel = kernel_with("data.s", PASS_HOLD, f"pass_hold: .word {PASS_HELD}")
+    image = build(init, ENDING_CALLER, TAKER, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=400_000_000)
+    assert result.exit_code == 0, result.console[-400:]
+    k = image.symbols
+    _, fd, passed, before, ended, after, replied, how = said(result)
+    assert before < ended < before + PASS_HELD // 2 < after, result.console  # in it
+    assert fd >= 0 and passed == replied == E_NOPROC, result.console
+    assert how == k["WAIT_EXITED"], result.console
