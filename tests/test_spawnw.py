@@ -1243,17 +1243,27 @@ ARGC_AND_ARGV = """
 """
 
 
+@pytest.mark.parametrize(
+    "block, zap",
+    [
+        (f'.string "{"A" * (ARGS_LEN - 1)}"', "zero"),  # one string, made many
+        (f".zero {ARGS_LEN}", "t4"),  # many empty ones, made one
+    ],
+    ids=["more ends", "fewer ends"],
+)
 @pytest.mark.parametrize("harts", [2, 3])
 def test_a_childs_arguments_are_as_many_as_measured_though_the_parent_rewrites_them(
-    harts,
+    harts, block, zap
 ):
     # spawnw counts the caller's arguments, then spawn copies them to the
     # child and finds the strings in its copy for argv. A thread of the
-    # parent writes 0s over them between the two (env_hold), each a string
-    # end: the child still gets the one argument counted, with one argv word
-    # and the 0 word, and no argv word past the space the count gave them,
-    # over its strings, environment and image. init prints the clock before
-    # and after the spawn, when the thread began, and what the child said.
+    # parent writes over them between the two (env_hold): 0s, each a string
+    # end, over one string, or Xs over the ends of many. The child gets argv
+    # from its copy, as many strings as it finds there but no more than were
+    # counted, and argc to match: one either way, with one argv word and the
+    # 0 word, and no argv word past the space the count gave them, over its
+    # strings, environment and image. init prints the clock before and after
+    # the spawn, when the thread began, and what the child said.
     disk, first = disk_with(child=program_file(program(ARGC_AND_ARGV)))
     init = f"""
         .gp   USER_GP
@@ -1299,7 +1309,8 @@ zapper: la    t0, go
         sw    t1, 0(t2)
         la    t2, args
         li    t3, {ARGS_LEN - 1}
-3:      st    zero, 0(t2)
+        li    t4, 'X'
+3:      st    {zap}, 0(t2)
         addi  t2, t2, 1
         addi  t3, t3, -1
         bnez  t3, 3b
@@ -1309,7 +1320,7 @@ zapper: la    t0, go
         .align 1
 go:     .word 0
 began:  .word 0
-args:   .string "{"A" * (ARGS_LEN - 1)}"
+args:   {block}
 {PUTN}
 """
     kernel = kernel_with("data.s", "env_hold: .word 0", f"env_hold: .word {ARGS_HELD}")
