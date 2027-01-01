@@ -402,3 +402,32 @@ def test_a_fault_out_of_memory_goes_on_if_another_thread_mapped_its_page(harts, 
         assert result.code_of(1) == 0, result.console[-300:]
     else:
         assert ended == [(1, 8)], result.console[-300:]  # CAUSE_STORE_PAGE
+
+
+# As above, but the other thread's fault is shallower: it maps 2 pages and
+# raises the stack to 2 while the first fault's reserve of 3 is held and then
+# refused. The first fault's page is not mapped, but its need shrank to 1,
+# which there is room for (the fix review's finding, its test).
+SHALLOWER = "V_USER - PAGE / 2 - 2 * PAGE + 1"  # need 2
+SHALLOWER_MEANWHILE = DEEPER_MEANWHILE.replace(DEEP, SHALLOWER)
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_refused_fault_whose_need_shrank_meanwhile_goes_on(harts):
+    assert SHALLOWER in SHALLOWER_MEANWHILE and DEEP not in SHALLOWER_MEANWHILE
+    kernel = kernel_with("kernel-tryst.s", "k$pages.reserve:\n", REFUSE_SHALLOW)
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {exit_with("zero")}
+"""
+    image = build(init, SHALLOWER_MEANWHILE, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=60_000_000)
+    (refused,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
+    assert refused == 1, (refused, result.console[-300:])  # precondition
+    ended = [(p, cause) for p, cause, _, _ in faults(result.console)]
+    assert ended == [], result.console[-300:]
+    assert result.code_of(1) == 0, result.console[-300:]
