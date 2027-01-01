@@ -87,6 +87,46 @@ def test_a_panic_in_linked_rust_ends_the_program(shell, tmp_path, monkeypatch):
     )
 
 
+# Two runs of bytes, how many of them memcmp compares, and what it says: the
+# difference of the first two that differ, an i32 held as its unsigned value.
+COMPARED = [
+    ([1, 2, 3], [1, 2, 3], 3, 0),
+    ([1, 9, 9], [1, 2, 99], 3, 7),  # the first that differs, not the last
+    ([1, 2, 99], [1, 9, 9], 3, 2**32 - 7),
+    ([1, 2, 4], [1, 2, 3], 3, 1),  # the last of them
+    ([1, 2, 4], [1, 2, 3], 2, 0),  # and none past it
+    ([1], [2], 0, 0),
+    ([255], [0], 1, 255),  # a byte has no sign
+    ([0], [255], 1, 2**32 - 255),
+]
+
+
+def test_memcmp_for_linked_rust_says_which_is_lower(shell, tmp_path):
+    # lib/tryst-rust.s's, called as the translated code calls it. Rust here
+    # only asks it what is equal, so no program would show a wrong order. The
+    # exit code is the number of the first case that it gets wrong.
+    lines = [
+        f'.include "{fs.LAYOUT}"',
+        ".section program, V_USER, V_USER",
+        ".gp USER_GP",
+    ]
+    for i, (_, _, n, want) in enumerate(COMPARED, 1):
+        lines += [f"la a0, x{i}", f"la a1, y{i}", f"li a2, {n}", "call memcmp"]
+        lines += [f"li t0, {want}", f"li a1, {i}", "bne a0, t0, out"]
+    lines += ["li a1, 0", "out: li a0, SYS_EXIT", "sys"]
+    lines.append(f'.include "{ROOT / "lib" / "tryst-rust.s"}"')
+    for i, (a, b, _, _) in enumerate(COMPARED, 1):
+        lines += [f"x{i}: .tryte {', '.join(map(str, a))}"]
+        lines += [f"y{i}: .tryte {', '.join(map(str, b))}"]
+    source = tmp_path / "compare.s"
+    source.write_text("\n".join(lines) + "\n")
+    on = bin_disk()
+    made = fs.Filesystem.load(on[0])
+    made.write_trytes("/bin/compare", fs.program_file(fs.assemble(source)))
+    made.save(on[0])
+    assert said(shell, "compare\n", on) == "$ compare\n$ \n"
+
+
 def test_a_program_grows_its_heap_and_frees_it(shell):
     # 12 rounds of 27 pages: 324, on a machine of 243.
     assert said(shell, "tstheap free\n", bin_disk(programs=(HEAP,))) == (
