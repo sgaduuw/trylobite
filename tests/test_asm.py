@@ -268,9 +268,9 @@ def test_what_a_killed_one_left_is_not_in_the_way(shell):
 
 
 def test_includes_where_a_joined_path_is_too_long(shell):
-    # The current directory has a path, and the files in it have none.
+    # The current directory has a path, and /b.s after it is one too many.
     name = "d" * L["NAME_MAX"]
-    last = "e" * (L["PATH_MAX"] - 3 * (L["NAME_MAX"] + 1) - 3)
+    last = "e" * (L["PATH_MAX"] - 3 * (L["NAME_MAX"] + 1) - 4)
     down = f"mkdir {name}\ncd {name}\n" * 3 + f"mkdir {last}\ncd {last}\n"
     on = disk({"a.s": '        .include "b.s"\n', "c": PLAIN})
     typed = f"{down}cp /a.s a.s\ncp /c b.s\nasm a.s -o /out\n"
