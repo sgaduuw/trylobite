@@ -11,14 +11,19 @@ import pytest
 from tests.kernel import (
     OPEN_DISK,
     _assemble,
+    build,
+    build_ram_pages,
     disk_io,
     exit_with,
     join,
+    kernel_with,
     new_disk,
+    run_image,
     thread,
     wait_for,
 )
 from tests.kernel import run as run_kernel
+from tests.test_files import PUTN, said
 from tools import fs
 from tools.fs import Filesystem, FsError, program_file
 
@@ -1215,3 +1220,122 @@ pinfo:  .words PROCINFO / 3
 """
     want = fs.L["E_NOMEM"] if above is None else fs.L["PAGES_PER_PROCESS"] + above
     assert run(init, disk=disk).code_of(0) == want
+
+
+ARGS_HELD = 4_000_000  # ticks, env_hold's: spawn's window after the measure
+ARGS_LEN = 7000  # trytes: argv words for each would run past the own page
+
+# Exits with argv[0]'s first tryte times 10000, its argc times 1000 and
+# the argv words before the 0 word, up to 50.
+ARGC_AND_ARGV = """
+        lw    t1, 0(a1)
+        lt    t5, 0(t1)
+        li    t0, 0
+        li    t2, 50
+1:      lw    t1, 0(a1)
+        beqz  t1, 2f
+        addi  t0, t0, 1
+        addi  a1, a1, 3
+        blt   t0, t2, 1b
+2:      li    t1, 1000
+        mul   a1, a0, t1
+        add   a1, a1, t0
+        li    t1, 10000
+        mul   t5, t5, t1
+        add   a1, a1, t5
+        li    a0, SYS_EXIT
+        sys
+"""
+
+
+@pytest.mark.parametrize(
+    "block, zap, lead",
+    [
+        (f'.string "{"A" * (ARGS_LEN - 1)}"', "zero", 0),  # one string, made many
+        (f".zero {ARGS_LEN}", "t4", ord("X")),  # many empty ones, made one
+    ],
+    ids=["more ends", "fewer ends"],
+)
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_childs_arguments_are_as_many_as_measured_though_the_parent_rewrites_them(
+    harts, block, zap, lead
+):
+    # spawnw counts the caller's arguments, then spawn copies them to the
+    # child and finds the strings in its copy for argv. A thread of the
+    # parent writes over them between the two (env_hold): 0s, each a string
+    # end, over one string, or Xs over the ends of many. The child gets argv
+    # from its copy, as many strings as it finds there but no more than were
+    # counted, and argc to match: one either way, with one argv word and the
+    # 0 word, and no argv word past the space the count gave them, over its
+    # strings, environment and image. init prints the clock before and after
+    # the spawn, when the thread began, and what the child said.
+    disk, first = disk_with(child=program_file(program(ARGC_AND_ARGV)))
+    init = f"""
+        .gp   USER_GP
+{OPEN_DISK}
+        {thread("zapper")}
+        mv    s2, a0
+{read_into(0, first["child"])}
+        csrr  s7, time
+        la    t0, go
+        sw    s7, 0(t0)
+        li    a0, SYS_SPAWNW
+        li    a1, 0
+        li    a2, FOR_SELF
+        la    a3, args
+        li    a4, {ARGS_LEN}
+        li    a5, KEEP_ID
+        sys
+        csrr  s6, time
+        bltz  a0, 9f
+        mv    s1, a0
+        {wait_for("s1")}
+        mv    s3, a1
+        {join("s2")}
+        mv    a0, s7
+        call  putn
+        mv    a0, s6
+        call  putn
+        la    t0, began
+        lw    a0, 0(t0)
+        call  putn
+        mv    a0, s3
+        call  putn
+        li    a0, 0
+9:      {exit_with("a0")}
+zapper: la    t0, go
+1:      lw    t1, 0(t0)
+        beqz  t1, 1b
+        li    t0, {ARGS_HELD // 4}
+        add   t0, t0, t1
+2:      csrr  t1, time
+        blt   t1, t0, 2b
+        la    t2, began
+        sw    t1, 0(t2)
+        la    t2, args
+        li    t3, {ARGS_LEN - 1}
+        li    t4, 'X'
+3:      st    {zap}, 0(t2)
+        addi  t2, t2, 1
+        addi  t3, t3, -1
+        bnez  t3, 3b
+        li    a1, 0
+        li    a0, SYS_TEXIT
+        sys
+        .align 1
+go:     .word 0
+began:  .word 0
+args:   {block}
+{PUTN}
+"""
+    kernel = kernel_with("data.s", "env_hold: .word 0", f"env_hold: .word {ARGS_HELD}")
+    image = build(init, disk_server=True, kernel=str(kernel))
+    ram = build_ram_pages(image, False)
+    result = run_image(image, ram, 400_000_000, harts, disk=disk)
+    assert result.code_of(0) == 0, result.console[-600:]
+    before, spawned, began, said_ = said(result)
+    assert spawned - before >= ARGS_HELD, result.console  # spawn was held
+    assert before + ARGS_HELD // 4 <= began < spawned, result.console  # in it
+    # The thread's writes were in the copy (argv[0] starts with one), argc
+    # is 1 and there is one argv word.
+    assert said_ == lead * 10000 + 1 * 1000 + 1, result.console

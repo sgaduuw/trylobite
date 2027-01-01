@@ -86,6 +86,7 @@ use word::copy;
 use word::load;
 use word::load_tryte;
 use word::store;
+use word::store_tryte;
 use word::clear;
 
 // A program's arguments: `len` trytes at `at` in its parent's memory, `count`
@@ -174,7 +175,8 @@ fn spawn(par: Option[Proc], image: Word, above: Word, args: Args, first: Word) -
         None => return E_NOSLOT,
     };
 
-    // Where they go. There is a 0 below the environment and one above it.
+    // Where they go. There is a 0 below the environment; above it is the image
+    // (USER_SP), not a 0, so the block ends in its own two (below).
     let env_at = USER_SP - 1 - nenv;
     let str_at = env_at - 1 - args.len;
     let argv_at = USER_SP - up_to(USER_SP - str_at + 2 + 3 * args.count, 3);
@@ -190,6 +192,7 @@ fn spawn(par: Option[Proc], image: Word, above: Word, args: Args, first: Word) -
     space::stack_to(s, 0, stack); // claim cleared PCB_STACK: none yet
     s.set(PCB_FILE, if image == 0 { 1 } else { 0 }); // a program file may not drive a device
     s.set(PCB_PARENT, NO_PARENT);
+    let mut argc = first;
     if let Some(par) = par {
         s.set(PCB_PARENT, par.pid());
         desc::inherit(s, par);
@@ -198,14 +201,23 @@ fn spawn(par: Option[Proc], image: Word, above: Word, args: Args, first: Word) -
         signal::inherit(s, par); // what it ignores and blocks
         lock::hold_ticks(kdata::env_hold()); // an environ's window, in tests
         ipc::copy_mem(par, par.get(PCB_ENVP), s, env_at, nenv);
+        // Its end where env_len found it: the parent's threads may have written
+        // over the block since, as its memory is theirs.
+        store_tryte(user_at(s, env_at + nenv - 1), 0);
+        if nenv > 1 {
+            store_tryte(user_at(s, env_at + nenv - 2), 0);
+        }
         if args.count > 0 {
             ipc::copy_mem(par, args.at, s, str_at, args.len);
-            strings(s, str_at, args.len, argv_at);
+            // argv from the copy, which only the kernel writes yet, but no more
+            // than were counted: the parent's threads may have made more ends
+            // since, and argv has room for those counted. argc is what it finds.
+            argc = strings(s, str_at, args.len, argv_at, args.count);
             name_after(s, str_at, args.len);
         }
     } // init leads group 0, its own, as its cleared record says
     s.set(PCB_ENVP, env_at);
-    s.set(PCB_A0, first); // argc, but init's `how`
+    s.set(PCB_A0, argc); // but init's `how`
     s.set(PCB_A1, argv_at);
     s.set(PCB_A2, env_at);
     s.set(PCB_PC, V_USER);
@@ -220,9 +232,9 @@ fn spawn(par: Option[Proc], image: Word, above: Word, args: Args, first: Word) -
 }
 
 // How many strings, each ending in a 0, the `n` trytes at `at` in process `p`'s
-// memory hold, or E_FAULT if they are not all there. With `argv` not 0 the
-// address of each goes in a word there, in p's memory too.
-fn strings(p: Proc, at: Word, n: Word, argv: Word) -> Word {
+// memory hold, no more than `most`, or E_FAULT if they are not all there. With
+// `argv` not 0 the address of each goes in a word there, in p's memory too.
+fn strings(p: Proc, at: Word, n: Word, argv: Word, most: Word) -> Word {
     let mut count = 0;
     let mut last = 0; // the tryte before: after a 0 a string starts
     let mut k = 0;
@@ -233,7 +245,7 @@ fn strings(p: Proc, at: Word, n: Word, argv: Word) -> Word {
         }
         let left = builtin::min(page_left(at + k), n - k);
         for j in 0..left {
-            if last == 0 {
+            if last == 0 && count < most {
                 if argv != 0 {
                     store(user_at(p, argv + 3 * count), at + k + j);
                 }
@@ -400,7 +412,7 @@ fn from_windows(p: Proc, as_record: bool) -> Word {
     if len < 0 || len > ARG_MAX {
         return E_INVAL;
     }
-    let count = strings(par, at, len, 0);
+    let count = strings(par, at, len, 0, ARG_MAX);
     if count < 0 {
         return count;
     }

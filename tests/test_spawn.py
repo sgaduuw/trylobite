@@ -759,20 +759,18 @@ same:   mv    t0, a2
 """
 
 
-@pytest.mark.parametrize("harts", [2, 3])
-def test_an_environment_changed_as_a_child_is_spawned_is_the_old_or_the_new(harts):
-    # spawn measures the parent's environment, then copies that many trytes
-    # from it. A thread of the parent makes a longer block its environment
-    # in between (env_hold): the child gets one or the other, whole, not the
-    # old one's length of the new, a block with no end (C4c2). init prints
-    # the clock before and after the spawn, when the thread began, and which
-    # the child got.
+def held_spawn(harts: int, change: str) -> int:
+    """Which environment (WHICH_ENV) a child got when init's thread did
+    `change` as spawn was held between its measure of init's environment
+    and its copy (env_hold), the old block being init's. init prints the
+    clock before and after the spawn, when the thread began, and which the
+    child got; the hold and the thread's place in it are checked."""
     init = f"""
         .gp   USER_GP
         li    a0, SYS_ENVIRON
         la    a1, old
         sys
-        {thread("swapper")}
+        {thread("changer")}
         mv    s2, a0
         csrr  s7, time
         {spawn(1, "s1")}
@@ -791,16 +789,14 @@ def test_an_environment_changed_as_a_child_is_spawned_is_the_old_or_the_new(hart
         call  putn
         li    a1, 0
         {EXIT}
-swapper: csrr t0, time
+changer: csrr t0, time
         li    t1, {ENV_HELD // 4}
         add   t0, t0, t1
 1:      csrr  t1, time
         blt   t1, t0, 1b
         la    t2, began
         sw    t1, 0(t2)
-        li    a0, SYS_ENVIRON
-        la    a1, new
-        sys
+        {change}
         li    a1, 0
         li    a0, SYS_TEXIT
         sys
@@ -816,6 +812,30 @@ began:  .word 0
     before, spawned, began, seen = said(result)
     assert spawned - before >= ENV_HELD, result.console  # spawn was held
     assert before + ENV_HELD // 4 <= began < spawned, result.console  # in it
-    # The old, whole: the store waits for spawn's PROC. The new would mean
-    # the window came before the measure.
-    assert seen == 1, result.console
+    return seen
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_an_environment_changed_as_a_child_is_spawned_is_the_old_or_the_new(harts):
+    # A thread of the parent makes a longer block its environment between
+    # spawn's measure and its copy: the child gets one or the other, whole,
+    # not the old one's length of the new, a block with no end (C4c2). The
+    # old, as the store waits for spawn's PROC; the new would mean the window
+    # came before the measure.
+    change = "li    a0, SYS_ENVIRON\n        la    a1, new\n        sys"
+    assert held_spawn(harts, change) == 1
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_childs_environment_ends_though_the_parent_rewrites_it_as_it_is_copied(
+    harts,
+):
+    # A thread of the parent writes over its block's two 0s between spawn's
+    # measure and its copy, as its own memory is its own to write: the child's
+    # block still ends where it was measured to, with the two 0s, so it is
+    # the old block. Above it is the child's image (USER_SP), no 0.
+    change = """la    t2, old
+        li    t3, 'X'
+        st    t3, 4(t2)
+        st    t3, 5(t2)"""
+    assert held_spawn(harts, change) == 1
