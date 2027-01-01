@@ -1225,9 +1225,11 @@ pinfo:  .words PROCINFO / 3
 ARGS_HELD = 4_000_000  # ticks, env_hold's: spawn's window after the measure
 ARGS_LEN = 7000  # trytes: argv words for each would run past the own page
 
-# Exits with its argc times 1000 and the argv words before the 0 word, up
-# to 50.
+# Exits with argv[0]'s first tryte times 10000, its argc times 1000 and
+# the argv words before the 0 word, up to 50.
 ARGC_AND_ARGV = """
+        lw    t1, 0(a1)
+        lt    t5, 0(t1)
         li    t0, 0
         li    t2, 50
 1:      lw    t1, 0(a1)
@@ -1238,22 +1240,25 @@ ARGC_AND_ARGV = """
 2:      li    t1, 1000
         mul   a1, a0, t1
         add   a1, a1, t0
+        li    t1, 10000
+        mul   t5, t5, t1
+        add   a1, a1, t5
         li    a0, SYS_EXIT
         sys
 """
 
 
 @pytest.mark.parametrize(
-    "block, zap",
+    "block, zap, lead",
     [
-        (f'.string "{"A" * (ARGS_LEN - 1)}"', "zero"),  # one string, made many
-        (f".zero {ARGS_LEN}", "t4"),  # many empty ones, made one
+        (f'.string "{"A" * (ARGS_LEN - 1)}"', "zero", 0),  # one string, made many
+        (f".zero {ARGS_LEN}", "t4", ord("X")),  # many empty ones, made one
     ],
     ids=["more ends", "fewer ends"],
 )
 @pytest.mark.parametrize("harts", [2, 3])
 def test_a_childs_arguments_are_as_many_as_measured_though_the_parent_rewrites_them(
-    harts, block, zap
+    harts, block, zap, lead
 ):
     # spawnw counts the caller's arguments, then spawn copies them to the
     # child and finds the strings in its copy for argv. A thread of the
@@ -1331,4 +1336,6 @@ args:   {block}
     before, spawned, began, said_ = said(result)
     assert spawned - before >= ARGS_HELD, result.console  # spawn was held
     assert before + ARGS_HELD // 4 <= began < spawned, result.console  # in it
-    assert said_ == 1 * 1000 + 1, result.console  # argc 1, one argv word
+    # The thread's writes were in the copy (argv[0] starts with one), argc
+    # is 1 and there is one argv word.
+    assert said_ == lead * 10000 + 1 * 1000 + 1, result.console
