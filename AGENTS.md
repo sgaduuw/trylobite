@@ -249,7 +249,11 @@ pipe.
   and gives it three crates,
   `trystd`, `layout`, the numbers of `include/layout.s`, and `octets`
   (`tryst/octets`), the fields of binary data, and, if its source names
-  `tryfs::` (`sbin/fsck`), the filesystem, `tryst/tryfs`. A program that
+  `tryfs::` (`sbin/fsck`), the filesystem, `tryst/tryfs`, and, if it names
+  `asm::` (`bin/asm`), the assembler, `tryst/asm` of the detrytus
+  repository at the commit `detrytus.rev` pins, which
+  `tools/detrytus-source` fetches once and keeps: a change to it is made
+  there. A program that
   keeps off the heap needs a page less.
   While a program is being ported its directory may have a `main.tst` and
   a `main.rs`: the Tryst one is the program (`program_sources`). The Rust

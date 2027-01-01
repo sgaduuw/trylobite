@@ -2191,6 +2191,11 @@ a small way, and say what fails on standard error as `NAME: why`:
   several names and a directory last (`cp a b dir`) to copy or move
   them into it. `touch FILE...` makes the files that are not there,
   empty.
+- `asm FILE -o OUT` assembles FILE, in detrytus' assembly (its
+  docs/assembler.md), into OUT, a program to run, made whole or not at
+  all. It is detrytus' own assembler, its errors the ones `detrytus asm`
+  gives
+  ([bin/asm](decisions/2027-01-01-bin-asm.md)).
 - The system tools, `ps`, `top`, `kill` and the rest (System tools,
   above).
 - `hello`, `fail` (exits with 3) and `spin` (never ends) are for

@@ -99,12 +99,9 @@
 # BENCH passes options to the benchmark's detrytus run (BENCH=--no-jit),
 # and to fsbench's (BENCH="--seed 7"). HTTPBENCH is httpbench's own options
 # (HTTPBENCH="--rounds 7 --config a= --config b='--threads' -- --no-jit").
-# BLOCKS sets the disk's size in blocks (the build needs at least 142:
-# measured 2026-12-04 with 6 kernel code pages, where 141 failed, against
-# 139 on main before it, 6714400, where 138 failed: the kernel's boot
-# blocks grew by 3. 134 at format 6 on 2026-12-02, where 133 failed;
-# small files kept inline need no block of their own,
-# docs/filesystem.md), DISK its file
+# BLOCKS sets the disk's size in blocks (the build needs at least 123:
+# measured 2027-01-01, where 122 failed; small files kept inline need no
+# block of their own, docs/filesystem.md), DISK its file
 # name, and NET the network (user, loop, udp:LOCAL,PEER, or empty for
 # none). RAM_PAGES gives make run that many pages of RAM instead of
 # detrytus' default (59,049). FSD_CHECKS=1 (any value but none) builds the
@@ -178,7 +175,7 @@ ENABLED := dhcp sshd
 # /var/www, which httpd serves when no wwwroot says otherwise.
 WWW := $(shell find var/www -type f)
 
-$(DISK): Makefile $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group etc/shadow $(SERVICES) $(WWW) tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
+$(DISK): Makefile $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group etc/shadow $(SERVICES) $(WWW) detrytus.rev tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
 	tools/fs.py new $@.tmp $(BLOCKS) $(PROGRAMS) $(SYSTEM) --boot shell.s
 	tools/fs.py mkdir $@.tmp etc
 	tools/fs.py put $@.tmp etc/init etc/init
