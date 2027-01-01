@@ -815,7 +815,7 @@ began:  .word 0
     assert result.exit_code == 0, result.console[-400:]
     before, spawned, began, seen = said(result)
     assert spawned - before >= ENV_HELD, result.console  # spawn was held
-    assert before < began < spawned, result.console  # in it
+    assert before + ENV_HELD // 4 <= began < spawned, result.console  # in it
     # The old, whole: the store waits for spawn's PROC. The new would mean
     # the window came before the measure.
     assert seen == 1, result.console

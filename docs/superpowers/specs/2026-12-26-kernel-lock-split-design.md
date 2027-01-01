@@ -608,7 +608,8 @@ REASONED. Hot paths first.
 | `exit`, kill, faults that end, `release`, `bury` | `PROC`, then as each step needs `NAMES`, `DEV`, `D`, `P`, `PAGES` in section 6's order; readying a thread in `ST_CALL` holds `P[t]` and `P[server]` lowest first, after `D` for `desc::release` |
 | signals (`post`, `sigaction`, `sigmask`, `sigreturn`, `take`, the caught divide-by-zero fault) | `PROC`, each thread's `P`, and its server's `P` for `mark_held` (lowest first); `PAGES` when a frame's stack grows (`record`) |
 | `wait`, `waitpid`, `join`, thread start and exit | `PROC`, `P` of each record changed |
-| jobs, creds, `stepclock` | `PROC`; `CLOCK` for the clock |
+| jobs, creds, `stepclock`, `environ` | `PROC`; `CLOCK` for the clock |
+| `name` | `P[p]`; `PAGES` before it when the string's page is not yet there |
 | `proc`, `hartinfo`, `info` | `P[x]`, then a sequence read of the running hart's `H`; a sequence read of `H[h]`; leaf counters racily or under their leaf locks |
 | console output, `log` | `C` |
 | hot-plug (hart 0) | `SCHED`; the started hart's `H[h]` window |
