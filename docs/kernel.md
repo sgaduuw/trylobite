@@ -1533,10 +1533,10 @@ times; one without a limit sets none, so an idle machine stays idle.
 `E_TIMEDOUT` is also what a connection that stopped answering gives, and
 a caller cannot tell the two apart. The ticks are the time CSR's, a
 microsecond each by convention (trystd's `Connection::set_limits` takes
-them as they are) but steps of the
-machine, which the server's own work spends too: sending one window
-takes about a million on a looped link, so a limit near that can pass
-before the server sees an acknowledgement already on its way.
+them as they are) but steps of the machine, which the server's own work
+spends too: sending one window takes about a million on a looped link, so
+a limit near that can pass before the server sees an acknowledgement
+already on its way.
 
 Each connection holds 78,732 octets each way, four pages, in rings on
 the server's heap: the room left in its receive ring is the window it

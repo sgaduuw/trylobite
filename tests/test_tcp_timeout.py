@@ -1,8 +1,8 @@
 """IO_TIMEOUT: a TCP connection's read and write time limits (ipd,
-tryst/ipd/held.tst; trystd's Connection::set_limits). tests/tcptimeout.tst checks each on a looped link:
-a read that times out and reads later, a write whose peer stops reading
-and one whose peer keeps reading past the limit, refusals, and no
-limit."""
+tryst/ipd/held.tst; trystd's Connection::set_limits).
+tests/tcptimeout.tst checks each on a looped link: a read that times out
+and reads later, a write whose peer stops reading and one whose peer keeps
+reading past the limit, refusals, and no limit."""
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 
