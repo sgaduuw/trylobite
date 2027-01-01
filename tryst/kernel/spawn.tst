@@ -86,6 +86,7 @@ use word::copy;
 use word::load;
 use word::load_tryte;
 use word::store;
+use word::store_tryte;
 use word::clear;
 
 // A program's arguments: `len` trytes at `at` in its parent's memory, `count`
@@ -174,7 +175,8 @@ fn spawn(par: Option[Proc], image: Word, above: Word, args: Args, first: Word) -
         None => return E_NOSLOT,
     };
 
-    // Where they go. There is a 0 below the environment and one above it.
+    // Where they go. There is a 0 below the environment; above it is the image
+    // (USER_SP), not a 0, so the block ends in its own two (below).
     let env_at = USER_SP - 1 - nenv;
     let str_at = env_at - 1 - args.len;
     let argv_at = USER_SP - up_to(USER_SP - str_at + 2 + 3 * args.count, 3);
@@ -198,6 +200,12 @@ fn spawn(par: Option[Proc], image: Word, above: Word, args: Args, first: Word) -
         signal::inherit(s, par); // what it ignores and blocks
         lock::hold_ticks(kdata::env_hold()); // an environ's window, in tests
         ipc::copy_mem(par, par.get(PCB_ENVP), s, env_at, nenv);
+        // Its end where env_len found it: the parent's threads may have written
+        // over the block since, as its memory is theirs.
+        store_tryte(user_at(s, env_at + nenv - 1), 0);
+        if nenv > 1 {
+            store_tryte(user_at(s, env_at + nenv - 2), 0);
+        }
         if args.count > 0 {
             ipc::copy_mem(par, args.at, s, str_at, args.len);
             strings(s, str_at, args.len, argv_at);
