@@ -199,3 +199,14 @@ pub unsafe extern "C" fn tst_unbase64(text: *const u8, n: usize, out: *mut u8, m
     let (text, out) = unsafe { (bytes(text, n), bytes_mut(out, m)) };
     Base64::decode(text, out).map_or(0, <[u8]>::len)
 }
+
+unsafe extern "C" {
+    #[link_name = "abort"]
+    safe fn raw_abort() -> !; // lib/tryst-rust.s: SYS_EXIT with RUST_PANIC
+}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    // Panics abort before they get here (detrytus docs/rust.md).
+    raw_abort()
+}

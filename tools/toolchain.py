@@ -166,7 +166,7 @@ def cargo_env(cwd: Path, target_dir: Path) -> tuple[dict[str, str], Path]:
 
 def crate_hashes(messages: str) -> dict[str, str]:
     """Each crate of a build by the hash cargo gave it, from the
-    artifacts its JSON messages name (libtrystd-HASH.rlib): the IR
+    artifacts its JSON messages name (libtrycrypto-HASH.rlib): the IR
     beside another build's crate of the same name, built with other
     settings, names other symbols."""
     hashes: dict[str, str] = {}

@@ -1,4 +1,4 @@
-// Signals, as crates/trystd's signal has them: their names, sending one,
+// Signals: their names, sending one,
 // holding one off, and catching one to do nothing, to end the input or to be
 // told of it.
 

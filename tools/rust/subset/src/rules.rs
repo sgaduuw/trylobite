@@ -36,8 +36,8 @@ const BINARY_INTS: &[&str] = &[
     "i8", "i16", "i32", "i64", "i128", "isize", "u16", "u32", "u64", "u128",
 ];
 const FLOATS: &[&str] = &["f32", "f64"];
-// trystd's print! family is here too: it reaches core::fmt through
-// format_args! in trystd's macro_rules! bodies, which are never parsed.
+// The print! family is here too: it reaches core::fmt through format_args!
+// in macro_rules! bodies, which are never parsed.
 const FMT_MACROS: &[&str] = &[
     "format", "format_args", "write", "writeln", "print", "println", "eprint", "eprintln",
 ];
@@ -600,9 +600,9 @@ mod tests {
                    ["core-fmt", "fmt-macro", "fmt-macro"]);
     }
     #[test] fn print_macros_are_fmt_macros() {
-        // trystd's print! family expands to format_args! inside trystd's
-        // macro_rules! bodies, which are never parsed for macro names.
-        assert_eq!(rules("fn f() { print!(\"a\"); println!(\"{}\", 1); eprint!(\"b\"); trystd::eprintln!(); }"),
+        // They expand to format_args! inside macro_rules! bodies, which are
+        // never parsed for macro names.
+        assert_eq!(rules("fn f() { print!(\"a\"); println!(\"{}\", 1); eprint!(\"b\"); std::eprintln!(); }"),
                    ["fmt-macro"; 4]);
     }
     #[test] fn derives() {

@@ -72,14 +72,6 @@ domain term or changes what one means updates this list.
   abort, a mount or a reset (`forget_cached`).
 - **Fallback**: a mount taking the older sound superblock because the
   newest one's tree is damaged (`Fs::mount`).
-- **Float**: `trynum::Float`, the machine's own floating point (detrytus
-  isa.md 7.11) in one word: 6 trits of exponent, 21 of significand,
-  about 9.5 digits, rounding to nearest with ties toward zero, no
-  negative zero. Each operation is one instruction on detrytus and an
-  exact model on the host (`crates/trynum/src/float_host.rs`), which is
-  held to `tests/ternary_float.py` through
-  `crates/trynum/tests/floats.txt`. trylobite's Rust uses no `f32` or
-  `f64`.
 - **Fresh block**: one the current call allocated; nothing on the disk
   points to it, so it may change in place and be written early.
   *Freed* blocks are those the call stopped using (`fs.rs`).
@@ -88,7 +80,7 @@ domain term or changes what one means updates this list.
   run-as record at `SA_RUNAS`, which the server hands the kernel's
   `spawnas` from inside its own buffer; naming any id is root's
   (`Server::spawnfas`, `tryst/fsd/lib.tst`; trystd's
-  `process::spawn_file_as`). Prose calls it `spawnfas`, so that
+  `fs::spawn_as`). Prose calls it `spawnfas`, so that
   `spawnas` means the kernel's call.
 - **Held block, the hold**: a block freed by the last commit, or used
   by the older superblock's tree alone, kept in use until the next
@@ -160,9 +152,8 @@ domain term or changes what one means updates this list.
 - **Process record**: a slot's words, at the `PCB_` offsets in
   `include/layout.s` (`Proc`, `tryst/kernel/proc.tst`).
 - **Program directory**: a program's directory in `bin/` or `sbin/`,
-  named as the program is on the disk, with its main file (`main.rs`, or
-  `main.tst`, which wins)
-  and its modules in it: `bin/cp/main.rs` is `/bin/cp`
+  named as the program is on the disk, with its main file (`main.tst`)
+  and its modules in it: `bin/cp/main.tst` is `/bin/cp`
   (`tools/fs.py`, `program_name`).
 - **Reserve**: the blocks ordinary allocations leave free,
   `min(RESERVE_BLOCKS, blocks / RESERVE_SHARE)`, which only calls that
@@ -267,32 +258,20 @@ domain term or changes what one means updates this list.
 - **Transaction**: every file-server call that changes the disk, ended
   by a commit or an abort (`Fs::abort`), so the disk holds the tree as
   the last commit left it.
-- **trystd**: the system library every Rust program depends on, with
-  std's names over the kernel's calls (`crates/trystd`); and its part
-  so far in Tryst, for the Tryst programs (`tryst/trystd`).
+- **trystd**: the system library every Tryst program depends on, over
+  the kernel's calls and its servers (`tryst/trystd`).
 - **tryfs**: the filesystem format as one `no_std` crate, shared by the
   host tool and its tests (`crates/tryfs`), and its port to Tryst, which the
   file server and fsck run (`tryst/tryfs`), kept in step by hand.
-- **service**: trystd's service-file reader in Tryst
+- **service**: trystd's service-file reader
   (`tryst/trystd/service.tst`), shared by svcd and svctl so that what one
   starts and the other reports cannot disagree about a file (`check`, `next`,
   `value`, `valid_name`, `GRACE`, and `change` for svctl's edits).
 - **trynum**: the ternary number types as one `no_std` crate,
   `crates/trynum`: `Trit`, `Tryte`, `Word` and `DWord` for ordinary
   values, `B32` and `B64` for binary algorithms (docs/rust-subset.md,
-  the integer rule), and `Float`. On detrytus `Word`'s operations are the machine's
+  the integer rule). On detrytus `Word`'s operations are the machine's
   builtins; only its `sys.rs` knows the target.
-- **trysys**: the system calls of trylobite's Rust as one `no_std`
-  crate, `crates/trysys`, over trynum's `Word` and the entry
-  `syscall` in `lib/rust-sys.s`: a call's number and arguments go as
-  six whole words at `tp`, and a0 to a5 come back there (#241). The
-  Rust fsd and the Rust ipd made their calls through it; trystd does.
-- **Twin, `_w` form**: the ternary-typed form of a library function,
-  field accessor or constant whose old form has a binary integer in it
-  (`process::id_w` beside `process::id`). Both have their own bodies
-  until #223 moves the programs, deletes the old form and renames the
-  twin back
-  (`docs/decisions/2026-12-09-trystd-and-the-small-libraries-on-trynum.md`).
 - **Umask**: a process's file creation mask, kept by the file server per
   process (`FS_UMASK`), `UMASK_DEFAULT` (0o022) when it has none.
 - **`/usr/share/svc`**: the service files that ship, root's, mode 644,

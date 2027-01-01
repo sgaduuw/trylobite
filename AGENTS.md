@@ -141,11 +141,8 @@ pipe.
   (`mem::user_at`, `desc.tst`, `brk`, `window`), never the thread's own
   record, whose page fields are empty. A process's pages go back only
   after its last thread (`PCB_THREADS`), which `wait::release` and
-  `thread::end` see to (docs/kernel.md, Threads). In trystd, `tp`
-  points at each thread's own six words (`lib/rust-sys.s`, `syscall`;
-  a signal handler gets six more of its own, `signal_words`), and
-  library state threads share sits behind a `sync::RawLock` (the heap,
-  standard I/O).
+  `thread::end` see to (docs/kernel.md, Threads). Library state that
+  threads share sits behind a `sync::RawLock`.
 - **One kernel lock.** Every path from trap entry to `resume` runs
   holding it (`kernel/lock.s`), and so may touch any kernel data. Each
   hart has its own kernel stack (`kernel/data.s`, page `P_KSTACK`), and
@@ -211,19 +208,9 @@ pipe.
 - **A new program goes in `bin/`, on the disk**, unless another program
   spawns it by number (ping, pong and the servers) or the kernel
   starts it (init); the shell is one too (`bin/sh/main.tst`). The programs
-  of `bin/` and `sbin/` are Tryst (below), and so are the tests' own, but
-  for one that must not build (`tests/refused/rsecs.rs`). A Rust one is `no_std` (detrytus
-  `docs/rust.md`), over **trystd**, the system library in
-  `crates/trystd`: a crate every Rust program depends on, with std's
-  names for files (`fs`), standard I/O (`io`), arguments (`env`), child
-  processes (`process`), sockets and the IP server's setup (`net`), the
-  kernel's reports on the machine and its processes (`os`), the
-  console's foreground (`console`), threads
-  (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
-  `String` and `Box`, and `say!` and its kin for printing. A program says `use
-  trystd::prelude::*;` and `trystd::main!(run);`.
+  of `bin/` and `sbin/` are Tryst (below), and so are the tests' own.
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
-  argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
+  argv: Word) -> Word`, over **trystd**, the system library (`tryst/trystd`):
   arguments and environment (`env`), files and directories (`fs`),
   buffered output (`io`), descriptors and pipes (`fd`), errors in words (`error`),
   the machine, its processes and the kernel's log (`os`), random numbers (`random`), users and groups
@@ -255,9 +242,6 @@ pipe.
   `tools/detrytus-source` fetches once and keeps: a change to it is made
   there. A program that
   keeps off the heap needs a page less.
-  While a program is being ported its directory may have a `main.tst` and
-  a `main.rs`: the Tryst one is the program (`program_sources`). The Rust
-  goes in the pull request that ports it.
   Each program is a directory of its own, named as the program is on
   the disk, with its main file in it and its modules beside that
   (`bin/sh/`); a guest test program is `tests/NAME.tst`, with its
@@ -272,7 +256,7 @@ pipe.
   that hold calls (fsd, ipd, netd, diskd, consd, piped), and init;
   background programs on the disk (httpd, sshd, ntpd, svcd, dhcp)
   stay in `sbin/`.
-  The Rust crates programs share are in `crates/`, and
+  The Rust crates are in `crates/`, and
   `examples/` holds the demonstration programs of the image (ping,
   pong). **No cryptography of
   our own:** hashing, ciphers, MACs, key exchange and signatures come
@@ -288,52 +272,34 @@ pipe.
   opt-level z, and they are big: curve25519 alone is about 70,000
   trytes, and its arithmetic needs a deep stack, so it belongs on a
   process's first thread, whose stack grows. Random numbers are
-  `trystd::random`, the kernel's `random()`. Userland is meant to
-  be Rust, and in time Tryst, so trystd sits on the kernel's calls with no C library
-  under it; its numbers come from `include/layout.s`, which its
-  `build.rs` reads, so none is repeated. When a tool needs a call trystd
-  lacks, add it to trystd, typed, rather than calling `sys::call` in the
+  `trystd::random`, the kernel's `random()`. When a tool needs a call trystd
+  lacks, add it to trystd, typed, rather than calling `tst_sys` in the
   program. A disk program is built on its own, loading where it runs,
   at `V_USER` (docs/filesystem.md, Program files); `include/layout.s`
   must therefore assemble without `NPROG`. It finds its arguments with
-  `env::args()`, the command first (`spawnas`), and has descriptors 0, 1
+  `env::Args`, the command first (`spawnas`), and has descriptors 0, 1
   and 2 from its parent. Make it behave as its Unix namesake, in a small
   way: operands as arguments, standard input when a filter is given no
-  file, complaints on standard error as `NAME: what: why` (an
-  `io::Error` says the why), and exit 1 when anything failed. Watch its
+  file, complaints on standard error as `NAME: what: why`
+  (`error::say` says the why), and exit 1 when anything failed. Watch its
   size: a program's image shares its one page with its stack, so one
   over about 9,800 trytes takes a fifth page, and a heap one more. The
   test machine (243 pages) is roomy on purpose, so a test never fails
   for want of memory; keep programs small anyway, as every page counts
-  on every machine. core::fmt
-  is 6,000 trytes, brought in by `write!`, `format!` or a `Display`
-  impl; a `&mut dyn
-  Read` brings every default method of the trait. So a program prints
-  with `say!`, `sayln!`, `esay!` and `esayln!` (`esayln!("wc: ", name,
-  ": ", &e)`), which write pieces (`io::Piece`: text, numbers, an
-  `&io::Error`) and the format values of `io::form` (`Pad0`, `Right`,
-  `Left`, `Tern`, `Hept`, `Hex`, `Oct`, `Millis`, `Octet`) into an
-  `io::Line` on the stack, written at once. The small tools
-  also return an exit code, take readers generically and walk
-  `env::args()` rather than collecting it: `wc` is 8,000 trytes, `echo`
-  3,000. More: docs/rust-subset.md.
+  on every machine.
   Assembly (`.s`) and Trice (`.tc`, detrytus `docs/trice.md`) still
   build, for test programs: a Trice program imports `include/layout.s`,
   then `lib/start.s`, which places it at `V_USER` and calls `main(argc,
   argv)`, and `lib/io.tc` and `lib/ip.tc` for helpers (`tests/dnsd.tc`);
   `tools/fs.py` links it with every `.tc` file it imports. A library's
   assembly helpers must be `.global` for a program to call them, and a
-  library may not share its stem with the assembly it imports. `tools/fs.py` builds a program with cargo
-  (`-Zbuild-std`, with the Rust `rust-toolchain.toml` pins, its
+  library may not share its stem with the assembly it imports.
+  The Rust a Tryst program links is built with cargo (`-Zbuild-std`,
+  with the Rust `rust-toolchain.toml` pins, its
   `rust-src` and the `riscv32imac-unknown-none-elf` target, and paths
-  mapped away: `tools/toolchain.py`) and `detrytus ll`, with
-  `lib/rust-start.s` as its start code and runtime (`main`'s arguments,
-  the clock, `memcpy` and the rest; system calls go through
-  `crates/trysys`, over `lib/rust-sys.s`). trystd's parts that make
-  no system call (the I/O traits, `copy`, `BufReader`) have host tests,
-  `cargo test` in `crates/trystd`; the rest has no tests of its own, as
-  no program on the disk uses it but for the password code's `Line`
-  (`docs/decisions/2027-01-01-the-rust-library-tests-go.md`). `bin_disk` in `tests/kernel.py` makes room for every
+  mapped away: `tools/toolchain.py`) and translated by `detrytus ll`
+  (`docs/rust.md` there), with `lib/tryst-rust.s` for what LLVM calls
+  (`memcpy` and the rest). `bin_disk` in `tests/kernel.py` makes room for every
   program; a test that writes much asks for more blocks.
 - **Servers are found by name** (`tryst/kernel/names.tst`): a server calls
   `register` once it is ready, and a client calls `lookup`, with
@@ -343,8 +309,8 @@ pipe.
   program that registers as `fs`, written in Tryst, `tryst/fsd` (the
   Rust one it replaced is gone:
   `docs/decisions/2026-12-22-the-rust-fsd-removed.md`). A file call is
-  a `SYS_CALL` to the process `lookup` gives (trystd keeps it in
-  `sys::FS`; tests write `CALL_FS`, which `tests/kernel.py` expands, and
+  a `SYS_CALL` to the process `lookup` gives (trystd asks for it with
+  `sys::server`; tests write `CALL_FS`, which `tests/kernel.py` expands, and
   pass `files=True` to `run`). The format itself is the `crates/tryfs`
   crate, which the host's disk tool (`tools/rust/tryfs`, run by
   `tools/fs.py`) builds on, and its Tryst port,
@@ -457,11 +423,11 @@ pipe.
   how)` its kind in `a3`, after its time's two words: a caller sets all
   of them. A process that catches a
   signal gets `E_INTR` from a call the signal cut short, and must call
-  again: trysys's `syscall` and its `read` and `write` entries do, as
-  does `sleep_ticks` in its own loop, so Rust never sees it; an assembly program
+  again: trystd's `tst_sys` does (`lib/tryst-sys.s`), so a Tryst program
+  never sees it; an assembly program
   that catches must loop itself. So must one that may be stopped while a
   server holds its call (job control), which the server then answers
-  `E_INTR` (docs/kernel.md, Signals). A handler (trystd's or not) runs
+  `E_INTR` (docs/kernel.md, Signals). A handler runs
   between two instructions of the interrupted code: it sets an atomic
   or ends the process, never takes a lock.
 - **Pipes are the pipe server's**, `tryst/piped`, started by

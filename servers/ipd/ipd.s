@@ -57,7 +57,7 @@ ip_receive:
         ret
 
 # ip_sys2(n, a, b, out): system call n with a and b in a1 and a2, and 0
-# in a3 to a5, as the Rust's trysys passed the words it was not given:
+# in a3 to a5:
 # its a0, and its a1 and a2 in the two words at out.
 ip_sys2:
         mv    t0, a3

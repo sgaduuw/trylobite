@@ -1,6 +1,5 @@
-// trystd in Tryst: what the programs of bin/ written in Tryst share, as
-// crates/trystd is for those in Rust, and only what those programs need
-// so far. The heap, Vec, String, Box and the print forms are Tryst's own
+// trystd, the system library: what the programs of bin/ and sbin/ share,
+// and only what they need so far. The heap, Vec, String, Box and the print forms are Tryst's own
 // (detrytus docs/tryst.md, sections 30 and 31), over lib/tryst-brk.s and
 // lib/tryst-write.s.
 //

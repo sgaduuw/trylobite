@@ -101,8 +101,8 @@ image's last: `brk` maps zeroed pages there, up to the leaf table's
 last entry (`USER_TOP`), as the process asks, never takes one back
 before the process ends, and records only how many it has
 (`PCB_HEAP`); the leaf table says which they are, and is the record of
-every page the process owns (`user_at` reads it, and `space::free`). trystd's heap
-(`crates/trystd/src/heap.rs`) is Rust's allocator over it.
+every page the process owns (`user_at` reads it, and `space::free`). A Tryst program's heap asks
+for it in `lib/tryst-brk.s`.
 
 The copied text is new code at addresses a hart may already have run
 other code from, so a hart must `fence.i` before it runs it (isa.md
@@ -119,7 +119,7 @@ what it decoded until its own `fence.i` (#278).
 
 The binary floating point coprocessor (detrytus platform.md, page −15)
 is not mapped: a process's floats are the machine's own ternary ones,
-each operation an instruction (`trynum::Float`; detrytus isa.md 7.11),
+each operation an instruction (detrytus isa.md 7.11),
 so a trap has no bank of operands to save. Rust's `f32` and `f64`,
 which `detrytus ll` would send to the coprocessor, are outside the
 subset (docs/rust-subset.md), and every Rust build, the kernel's and
@@ -319,9 +319,8 @@ good once the low word passed the largest word, +H27, some 44 days of
 idle time at a microsecond a tick ([Times are two words](decisions/2026-12-04-times-are-two-words.md)).
 Lengths of time, such as the ticks a process ran, are still differences
 of low words, which the machine's `sub` gets right across that wrap.
-trystd's `sys::ticks`, `sleep_until` and `alarm_until` keep a time as
-a `DWord` of the two words, which the start code's `ticks` and the
-calls give and take as they are (#223).
+trystd's `time::ticks` and `time::sleep_until` keep a time as a `DWord`
+of the two words, which the calls give and take as they are (#223).
 
 **Harts.** `hartinfo(hart, buffer)` fills, for one of the middle nine
 harts, `HI_TIME` (the clock as it read the rest), `HI_STARTED` (when
@@ -355,7 +354,7 @@ way.
 microseconds, in UTC, with no time zones. It is a system call rather
 than a server's: it is two loads from the power page, which the kernel
 maps anyway, with no state to keep and nothing to wait for. trystd's
-`time::SystemTime::now()` calls it, and `time::Utc` turns seconds into
+`time::now()` and `now_parts()` call it, and `time::Utc` turns seconds into
 a date; `bin/date` prints it (`date`, `date +%F_%T`, `date -d
 @SECONDS`). The clock is the host's, unless detrytus runs with
 `--clock SECONDS` (as the tests do), which starts it at a fixed time
@@ -367,9 +366,8 @@ since the machine started, read as `clock` is. Nothing sets it, so
 `stepclock` does not move it, and the host's time being set does not
 either; with `--clock` it moves a microsecond a tick too. Ticks are
 steady but not seconds: how fast they pass in real time depends on how
-the machine runs. trystd's `time::Instant` calls it (`now`, `elapsed`,
-`duration_since`, adding and taking away a `Duration`), as do
-`time::uptime()` and `thread::sleep(Duration)`, which sleeps a tick a
+the machine runs. trystd's `time::uptime()` and `uptime_nanos()` call
+it, as does `time::sleep_nanos`, which sleeps a tick a
 microsecond and again for what is left until the monotonic clock says
 the time has passed (without a live console idle ticks take no time,
 so it spins). `ping` times replies with it, `uptime` and `top` count
@@ -558,7 +556,7 @@ named (`-INT`, `-SIGUSR1`, `-s HUP`, `-9`), to any process but init
 (`KILL_ANY`) that its user may signal.
 `kill -l` lists the signals. A server ended this way is started again
 by init, with what needs it, the shell included. `bin/kill` is Tryst,
-over its trystd's `signal`.
+over trystd's `signal`.
 
 ## Messages for servers
 
@@ -842,9 +840,8 @@ at, so `FUTEX_WAKE` serves both. The process's futex lock makes the
 test and the sleep one step, and the wake takes it too, so a wake after
 the holder's store is never missed.
 Threads asleep on futexes or in `join` with nothing left to wake them
-are a deadlock. trystd's `thread` and `sync` (`spawn`, `JoinHandle`,
-`Mutex`, `Condvar`, `Arc`) are built on these. `bin/primes` counts primes
-in threads that run on several harts at once. A Tryst program's are `thread::tst_thread`,
+are a deadlock. `bin/primes` counts primes
+in threads that run on several harts at once. trystd's are `thread::tst_thread`,
 which starts each thread at the program's `fn thread(arg)` on a stack the
 caller gives (lib/tryst-thread.s), `join` and `me`, and `sync`'s `RawLock`,
 `Mutex` and `Condvar`, which sleep with `FUTEX_WAIT_WORD`. The IP server is the first server
@@ -873,7 +870,7 @@ caught, ignored or blocked. The kernel keeps, in the process's record,
 the signals sent and not yet taken (`PCB_SIGPEND`), the sets it catches
 and ignores, and one **signal entry** for every caught signal, the
 address the last `SIG_CATCH` gave: which handler runs for which signal
-is the program's own business (trystd keeps a table). A child starts
+is the program's own business. A child starts
 with what its parent ignores and blocks, and every other signal at its
 default, as across Unix's `fork` and `exec`; a thread starts with the
 mask of the thread that started it.
@@ -910,10 +907,9 @@ control), and the console server's to a background read it sends
 `SIGTTIN` (The console). Either way nothing of the call happened, and
 `E_INTR` always means: call again. trystd's entry keeps a call's
 arguments to call again with, since a descriptor call (`read`,
-`iocall`) comes back with its registers made a `call`'s. trysys's keeps
-them in the thread's six words at `tp`, so trystd's signal entry runs
-the handler with `tp` at six words of its own (`signal_words`), and
-sigreturn gives the thread its `tp` back.
+`iocall`) comes back with its registers made a `call`'s: in `t0` to
+`t5`, which the kernel keeps (`lib/tryst-sys.s`). A handler may move `tp`,
+and sigreturn gives the thread its own back.
 
 A call a server holds is not cut short: part of it may have happened
 (some of a write gone into a pipe), and only the server knows. When no
@@ -986,8 +982,7 @@ again, and it traps again, as POSIX has it. A handler either ends the
 process or moves `SF_PC` past the division (3 trytes: no compressed
 form divides), where the destination register is as it was. The
 frame's `SF_CAUSE` is 10 and its `SF_TVAL` the `div`'s instruction word,
-the word at `SF_PC`; trystd's `signal::trap` gives both to a Rust
-handler. At its default, ignored, or blocked by that thread, or with no
+the word at `SF_PC`. At its default, ignored, or blocked by that thread, or with no
 room for the frame, it is a fault as before: the process ends, its
 parent's `wait` says `WAIT_FAULTED` with cause 10, and the console says
 so.
@@ -1074,9 +1069,9 @@ stopped: a Ctrl-Z that reaches the group before the release stops it
 for real, and the release leaves it so. A background job is started
 in a new group, not held.
 
-trystd has it as `process::set_group`, `set_children_group`,
-`release_group` and `group`, `signal::kill_group`, `Child::wait_or_stop`
-and `ExitStatus::stopped`, and `os::State::Stopped`.
+trystd has it as `process::lead_group`, `set_children_group` and
+`release_group`, `signal::kill_group`, and `process::End`, which says
+that a child stopped.
 
 ## Users
 
@@ -1118,10 +1113,9 @@ A root client of the file server may name any of them for a program
 file with `FS_SPAWNAS` (docs/filesystem.md); `sbin/svcd` names all
 four to start a service.
 
-trystd has the calls as `users::cred`, `getuid`, `geteuid`,
-`getgid`, `getegid`, `setresuid`, `setresgid`, `setuid`,
-`setgid` and `setgroups`, and reads `/etc/passwd` and `/etc/group`
-(`user_by_uid`, `user_by_name`, `group_by_gid`, `groups_of`): lines
+trystd has the calls as `users::Cred` (`own`, `ruid`, `euid`, `rgid`,
+`egid`, `suid`, `sgid`, `groups`) and `users::set_groups`, and reads
+`/etc/passwd` and `/etc/group` (`users::Table`, `groups_of`): lines
 of `name:x:uid:gid:gecos:home:shell` and `name:x:gid:member,member`.
 Its ids are whole words, as the kernel holds them (#223). A line of
 `/etc/passwd` or `/etc/group` gives an id from 0 to u32::MAX; one with a
@@ -1310,7 +1304,7 @@ terminal a live console runs in, following a resized window, and
 `detrytus run --console-size ROWSxCOLUMNS` sets them; otherwise both are
 0, not known. Asked of a file, a pipe or a connection, the call is
 `E_INVAL`, so it also says whether a descriptor is the console, as
-Unix's `isatty`. trystd's `io::terminal_size()` asks it of standard
+Unix's `isatty`. trystd's `io::terminal_size` asks it of standard
 output; `vi` asks before each screen and fills the console (24 by 80
 when the size is not known), the shell's Tab list fills its width,
 and `stty size` says it as `ROWS COLUMNS`.
@@ -1595,8 +1589,7 @@ Names come from a name server, whose address the IP server keeps for
 programs but never asks itself: `IP_NAMESERVER` with an address sets
 it (0 for none) and with `NS_KEEP` only reads it; either way the answer
 is the one it was, 10.0.0.3 at boot, where detrytus's `--net user`
-plays one. trystd's `net::lookup_host` is the resolver, a stub as on Unix, and
-`names::lookup` of the Tryst trystd the same one for Tryst programs: it
+plays one. trystd's `names::lookup` is the resolver, a stub as on Unix: it
 binds a free UDP port, sends one query for the name's A records with
 recursion desired, and waits 200,000 ticks for the answer, three times
 before `E_TIMEDOUT`; it gives up to as many addresses as asked for, or
@@ -1729,8 +1722,8 @@ also starts program files: a program from the disk is the file server's
 doing, not the kernel's (`spawnw`). `tools/fs.py` makes and changes
 filesystems on the host, and stores a `.s` or `.dti` file as a program,
 in `/bin`, or in `/sbin` for one of the repository's `sbin/`. trystd's
-`fs` gives a program the modes: `OpenOptions::mode`, `DirBuilder` (with
-`mode`) and `umask`/`get_umask`; `create_dir` and a create that names no
+`fs` gives a program the modes: `create_as`, `append_as`, `make_dir_as`
+and `umask`; `make_dir` and a create that names no
 mode ask for 0o777 and 0o666, so the default umask makes them 0o755 and 0o644.
 
 **`/dev`.** The file server keeps `/dev` in memory: the devices that

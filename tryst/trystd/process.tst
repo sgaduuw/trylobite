@@ -1,5 +1,4 @@
-// Starting other programs and waiting for them, as crates/trystd's process
-// has it, as much as the programs need.
+// Starting other programs and waiting for them, as much as the programs need.
 
 use env;
 use fs;

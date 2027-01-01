@@ -1,6 +1,6 @@
 // The console server (tryst/consd): a descriptor for the
 // console, for a program whose standard input is something else, and its
-// foreground. As crates/trystd's console has it.
+// foreground.
 
 use layout::CN_FOREGROUND;
 use layout::CN_KEYS;

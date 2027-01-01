@@ -13,11 +13,8 @@
 # supplies; tools/server.py puts it under the server's prefix (own_panic),
 # since an image has one symbol table and each Tryst server its own.
 #
-# A Rust server reaches the kernel through lib/rust-sys.s, which passes a
-# call's words through the six at tp because its 32-bit target would cut
-# a word in a register; a Tryst word is a whole register, so fs_syscall,
-# the extern fn tryst/fsd/sys.tst names, takes the call in a0 to a5 and
-# uses the words at tp only for what comes back. fs_tmove and fs_tfill,
+# fs_syscall, the extern fn tryst/fsd/sys.tst names, takes the call in a0
+# to a5 and uses the words at tp only for what comes back. fs_tmove and fs_tfill,
 # the other extern fns, are in fs_tcopy.s, which fsd.s includes after
 # this.
 

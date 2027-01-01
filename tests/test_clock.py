@@ -1,6 +1,6 @@
 """Wall-clock time: SYS_CLOCK reads the machine's real-time clock, trystd's
-time module turns it into SystemTime and a calendar, and bin/date prints
-it. SYS_MONOTONIC reads the monotonic clock, for trystd's Instant.
+time module turns it into a calendar, and bin/date prints it.
+SYS_MONOTONIC reads the monotonic clock, for trystd's uptime.
 detrytus --clock fixes both so that runs repeat exactly."""
 
 import re

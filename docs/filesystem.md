@@ -441,8 +441,7 @@ more (6,774 against 6,666, the same way). Write calls of `cp` are the
 size of the chunk `io::copy` writes, then 256 trytes, so a block of
 19,683 trytes took about 77 of them, each copying and summing the
 block. The chunk is now 6,561 trytes, three calls a block (`COPY_CHUNK`
-in `crates/trystd/src/io.rs`, which says why not a whole block, and in
-`tryst/trystd/io.tst`): `cp`'s
+in `tryst/trystd/io.tst`): `cp`'s
 test took 10,403,075 steps with it on 2026-12-02, one hart, and its
 budget is 11.5M.
 
@@ -842,7 +841,7 @@ nowhere.
 open is a handle of its own, and it is written, not read.
 
 `/dev/log` is 0o600 and the others 0o666, and `ls -l` shows them as `c`, Unix's character
-devices (trystd's `FileType::is_char_device`).
+devices (trystd's `fs::Stat`, `is_device`).
 
 Nothing else is ever in `/dev`. A name no server has registered is
 `E_NOENT`, for `open` with `O_CREAT` too, so output sent to a device

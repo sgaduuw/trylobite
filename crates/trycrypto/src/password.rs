@@ -40,10 +40,15 @@ fn un_ab64<'a>(src: &str, buf: &'a mut [u8; 64]) -> Option<&'a [u8]> {
 pub fn hash_with(password: &[u8], salt: &[u8; SALT], rounds: u32, out: &mut [u8; HASH_MAX]) -> usize {
     let mut key = [0u8; KEY];
     pbkdf2::pbkdf2_hmac::<Sha256>(password, salt, rounds, &mut key);
-    // In decimal, through trystd's Line rather than core::fmt; a u32
-    // is at most 10 digits, so it is never cut.
-    let mut digits = trystd::io::Line::new();
-    digits.emit(rounds as usize);
+    // In decimal by hand, as core::fmt is large; a u32 is at most 10 digits.
+    let mut digits = [0u8; 10];
+    let mut first = digits.len();
+    let mut left = rounds;
+    while left > 0 || first == digits.len() {
+        first -= 1;
+        digits[first] = b'0' + (left % 10) as u8;
+        left /= 10;
+    }
     let mut n = 0;
     let mut add = |part: &[u8]| {
         out[n..n + part.len()].copy_from_slice(part);
@@ -51,7 +56,7 @@ pub fn hash_with(password: &[u8], salt: &[u8; SALT], rounds: u32, out: &mut [u8;
     };
     let mut buf = [0u8; 64];
     add(PREFIX.as_bytes());
-    add(digits.as_bytes());
+    add(&digits[first..]);
     add(b"$");
     add(Base64Unpadded::encode(salt, &mut buf).unwrap_or("").as_bytes());
     add(b"$");

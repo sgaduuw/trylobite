@@ -1,18 +1,15 @@
 //! Writes `layout.rs`: every `.equ NAME, EXPR` of include/layout.s that
 //! is worked out from numbers and earlier names with + - * and
-//! parentheses, as a Rust constant, so that the library repeats none of
-//! the kernel's numbers (AGENTS.md). One that fits an i32 is an i32, any
-//! other an i64; one that needs a name from a build (such as NPROG) is
-//! left out. The kernel's crate (kernel/rust/trykern), the filesystem's
-//! (crates/tryfs) and the host disk tool (tools/rust/tryfs) share this
-//! script and get every one as an i64, since they work in words.
+//! parentheses, as an `i64` constant, so that the crate repeats none of
+//! the kernel's numbers (AGENTS.md). One that needs a name from a build
+//! (such as NPROG) is left out. The kernel's crate (kernel/rust/trykern)
+//! shares this script.
 //!
 //! A crate that depends on trynum (its Cargo.toml names it) also gets two
 //! typed views of every constant: `word::NAME: Word`, and, for one that
 //! is not negative and fits 32 bits, `index::NAME: usize`. The check is
-//! the manifest, not a list of crate names, so a crate that adopts trynum
-//! gets them with no edit here; the kernel's crate does not depend on
-//! trynum, where `Word` would not resolve.
+//! the manifest, not a list of crate names; the kernel's crate does not
+//! depend on trynum, where `Word` would not resolve.
 
 use std::path::Path;
 
@@ -28,8 +25,8 @@ fn rerun_if_changed(path: &Path) {
 }
 
 fn main() {
-    // The crates sharing this script sit at different depths (crates/tryfs,
-    // kernel/rust/trykern, tools/rust/tryfs), so look up from the crate for
+    // The crates sharing this script sit at different depths (crates/tryfs
+    // and kernel/rust/trykern), so look up from the crate for
     // the repository's root, the first directory with rust-toolchain.toml:
     // not for include/layout.s itself, which a worktree nested in a
     // checkout (.worktrees/) would find in the outer checkout if its own
@@ -41,12 +38,6 @@ fn main() {
     let layout = root.join("include/layout.s");
     rerun_if_changed(&layout);
     let text = std::fs::read_to_string(&layout).expect("include/layout.s");
-    let words = std::env::var("CARGO_PKG_NAME").is_ok_and(|name| {
-        matches!(
-            name.as_str(),
-            "trykern" | "tryfs" | "tryfs-tool"
-        )
-    });
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     rerun_if_changed(&manifest);
     let typed = std::fs::read_to_string(&manifest)
@@ -78,13 +69,8 @@ fn main() {
             continue;
         };
         names.push((name.to_string(), value));
-        let ty = if !words && i32::try_from(value).is_ok() {
-            "i32"
-        } else {
-            "i64"
-        };
         let text = value.to_string();
-        out.push_str(&["pub const ", name, ": ", ty, " = ", &text, ";\n"].concat());
+        out.push_str(&["pub const ", name, ": i64 = ", &text, ";\n"].concat());
         // The views are of the same number, so a constant a word cannot
         // hold has none. Only the names in BEYOND_A_WORD may be so: a new
         // one that does not fit is a mistake to stop the build on, not a
@@ -120,9 +106,9 @@ fn main() {
         let same = [
             "        assert_eq!(word::",
             name,
-            ".to_i64(), i64::from(",
+            ".to_i64(), ",
             name,
-            "));\n",
+            ");\n",
         ];
         checks.push_str(&same.concat());
     }

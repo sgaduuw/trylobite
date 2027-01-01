@@ -1,5 +1,5 @@
 // Host names: a stub resolver, which asks the IP server's name server over
-// UDP (RFC 1035), as crates/trystd's net does. A lookup takes a UDP port,
+// UDP (RFC 1035). A lookup takes a UDP port,
 // in place of any this process had.
 
 use error;

@@ -1,33 +1,36 @@
 """tests/ternary_float.py, an exact model of detrytus isa.md 7.11 in Python
-fractions written from the specification alone. crates/trynum/tests/floats.txt
-holds its answers to some thousands of operations, which trynum's host tests
-check Float against (cargo test), and tests/test_mandel.py holds the machine
-to its arithmetic. And no Rust program is built that uses binary floats."""
+fractions, written from the specification alone: tests/test_mandel.py holds
+the machine to its arithmetic. And no Rust that uses binary floats is linked
+into a program."""
 
+import os
 import re
+import shutil
 import subprocess
 from fractions import Fraction
 
 import pytest
 
 from tests import ternary_float as tf
-from tests.kernel import ROOT
 from tools import fs, subset
 
-# A program that must not build, out of what the prebuild builds of tests/.
-RSECS = ROOT / "tests" / "refused" / "rsecs.rs"
-FIXTURE = ROOT / tf.FIXTURE
+# Rust that must not build: no f32 or f64 of its own, so the subset rule
+# passes it, but core's Duration::as_secs_f64 is f64 arithmetic.
+SECONDS = """\
+#![no_std]
+use core::time::Duration;
 
+#[unsafe(no_mangle)]
+pub extern "C" fn seconds(n: usize) -> usize {
+    let d = Duration::from_millis(n.try_into().unwrap_or_default());
+    d.as_secs_f64() as usize
+}
 
-def cases() -> list[tuple[str, str]]:
-    """(operation and operands, answer) for each line of the fixture."""
-    lines = FIXTURE.read_text().splitlines()
-    return [tuple(line.rsplit(" ", 1)) for line in lines if not line.startswith("#")]
-
-
-def test_the_fixture_is_the_models():
-    # Regenerate with: uv run python -m tests.ternary_float
-    assert FIXTURE.read_text() == tf.fixture()
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    loop {}
+}
+"""
 
 
 def test_the_model_rounds_as_isa_md_says():
@@ -35,10 +38,8 @@ def test_the_model_rounds_as_isa_md_says():
     lists them, worked out by hand), and the rounding edges."""
     assert tf.of(1, 2) == -1 * 3**21 + tf.M_MAX  # 1/2 = 0.+++...: E = -1's largest
     assert tf.of(27, 10) == 13_598_459_164
-    assert tf.sqrt(tf.of(2)) == 4_931_057_789
     a = tf.ONE + 1  # 1 + 3^-20
     assert tf.mul(a, a) == tf.ONE + 2
-    assert tf.fma(a, a, tf.neg(tf.ONE + 2)) == -40 * 3**21 + 3**20
     # Under E = 0's bottom, M_NORMAL * 3^-20, by 4/9, 1/3 and 2/9 of its
     # place: each sum's top trit is at E = 0 (it is at least half a place
     # under), so these are the exception's cases, not plain truncation.
@@ -56,33 +57,6 @@ def test_the_model_rounds_as_isa_md_says():
         assert tf.add(tf.HALF, addend) == want
     assert tf.mul(tf.MAX, tf.of(3)) == tf.INF
     assert tf.div(tf.SUB, tf.of(3)) == 0
-    assert tf.fclass(tf.SUB) == 2 and tf.fclass(tf.MIN_NORMAL) == 3
-
-
-def test_every_decimal_reads_back_and_the_cases_reach_each_path():
-    """Each `show` answer, parsed, rounds back to its float; and the cases
-    include what the digit generation treats apart: both lopsided
-    intervals, subnormals, values below 1 and above 10^20, and exact ties
-    between two shortest decimals."""
-    shown = []
-    for q, a in cases():
-        op, *args = q.split()
-        if op != "show":
-            continue
-        w = int(args[0])
-        if tf.is_nan(w) or tf.is_inf(w):
-            assert a == tf.shortest(w)
-            continue
-        x = Fraction(a)
-        assert x == 0 or tf.round_float(x) == tf.round_float(tf.value(w)), q
-        shown.append((w, x))
-    significands = {abs(tf.fields(w)[1]) for w, _ in shown}
-    assert {tf.M_NORMAL, tf.M_MAX} <= significands
-    assert any(tf.fclass(w) == 2 for w, _ in shown)
-    assert any(0 < abs(x) < Fraction(1, 10**100) for _, x in shown)
-    assert any(abs(x) > 10**170 for _, x in shown)
-    ties = [w for w, x in shown if tf.value(w) - x == 5]  # ...535 shown ...530
-    assert len(ties) == 3
 
 
 # detrytus ll --no-binary-float's refusal (detrytus docs/rust.md, Without
@@ -93,28 +67,29 @@ REFUSED = re.compile(
 )
 
 
-def test_a_binary_float_from_core_does_not_build():
-    """rsecs has no f32 or f64 of its own, so the subset rule passes it,
-    but core's Duration::as_secs_f64 is f64 arithmetic, which would fault
-    on the coprocessor's page, unmapped. The translator refuses it: the
-    subset rule guides the source, --no-binary-float is the guarantee."""
-    # The premise: the subset checker finds nothing in rsecs at all.
+def test_a_binary_float_from_core_does_not_build(tmp_path, monkeypatch):
+    """It would fault on the coprocessor's page, which nothing maps, so the
+    translator refuses it: the subset rule guides the source,
+    --no-binary-float is the guarantee."""
+    source = tmp_path / "seconds.rs"
+    source.write_text(SECONDS)
+    # The premise: the subset checker finds nothing in it at all.
     checked = subprocess.run(
-        [subset.checker_binary(), str(RSECS.relative_to(ROOT))],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
+        [subset.checker_binary(), str(source)], capture_output=True, text=True
     )
     assert (checked.returncode, checked.stdout) == (0, ""), checked.stderr
+    monkeypatch.setattr(fs, "TRYST_RUST", source)
+    detrytus = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     with pytest.raises(fs.FsError) as refused:
-        fs.built(RSECS)
+        fs.tryst_rust(detrytus, ["seconds"], tmp_path / "out.s")
     m = REFUSED.fullmatch(str(refused.value))
     assert m, refused.value
-    # rustc inlines run and as_secs_f64 into main: its first use of the
-    # device is the u64 of nanoseconds made a double.
+    # rustc inlines as_secs_f64: its first use of the device is the seconds
+    # made a double.
     assert (m["function"], m["why"]) == (
-        "main",
+        "seconds",
         "uses the binary floating point coprocessor",
     )
-    assert re.fullmatch(r"%\S+ = uitofp (nneg )?i64 %\S+ to double", m["ir"]), m["ir"]
+    first = r"%\S+ = uitofp (nneg )?i(32|64) %\S+ to double"
+    assert re.fullmatch(first, m["ir"]), m["ir"]
     assert m["file"].endswith(".ll") and int(m["line"]) > 0

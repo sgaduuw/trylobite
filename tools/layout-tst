@@ -6,7 +6,7 @@
 Every `.equ` that tools/fs.py can work out (numbers, earlier names,
 + - * and parentheses) becomes `pub const NAME: Word = value;`, so the
 Tryst tree repeats none of the kernel's numbers, as
-crates/trystd/build.rs gives the Rust crates theirs. A number past a
+crates/tryfs/build.rs gives the Rust crates theirs. A number past a
 word (a count of ticks) is a `DWord`, which holds it. One that needs a
 name from a build, such as NPROG, is left out. The file is generated
 and git ignores it.

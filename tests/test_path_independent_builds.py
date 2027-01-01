@@ -43,7 +43,7 @@ from tools import fs, kernel, server
 what = sys.argv[1]
 digest = hashlib.sha256()
 if what == "program":
-    for ll in fs.rust_ir(Path("lib/tryst-crypto.rs").resolve()):
+    for ll in fs.rust_ir():
         digest.update(ll.read_bytes())
 else:
     out = Path("out.s")

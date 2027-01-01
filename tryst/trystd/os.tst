@@ -1,4 +1,4 @@
-// What the kernel reports about the machine, as crates/trystd's os has it.
+// What the kernel reports about the machine.
 
 use io::Out;
 use layout::HARTINFO;

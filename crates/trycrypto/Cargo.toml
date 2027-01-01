@@ -8,7 +8,6 @@ description = "Cryptography for trylobite programs: audited RustCrypto and dalek
 path = "src/lib.rs"
 
 [dependencies]
-trystd = { path = "../trystd" }
 sha1 = { version = "0.11", default-features = false }
 hmac = { version = "0.13", default-features = false }
 sha2 = { version = "0.11", default-features = false }

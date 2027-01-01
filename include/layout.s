@@ -1473,7 +1473,7 @@
         .equ  WAIT_STOPPED, 3             # it has stopped (SYS_WAITPID with
                                           # WAIT_UNTRACED): a1 = the signal
 # The exit code of a Rust panic or abort, in programs and servers alike
-# (lib/rust-sys.s, abort), as Rust's own.
+# (lib/tryst-rust.s, abort), as Rust's own.
         .equ  RUST_PANIC, 101
 
 # --- the process table ---------------------------------------------------------

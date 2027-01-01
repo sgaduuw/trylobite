@@ -1,6 +1,5 @@
-// What an error code means, in words: Error::message of
-// crates/trystd/src/io.rs, which tests/test_tryst_programs.py holds this
-// to.
+// What an error code means, in words. tests/test_tryst_programs.py
+// holds this to words of its own for every error of include/layout.s.
 
 use io::Out;
 use io::STDERR;

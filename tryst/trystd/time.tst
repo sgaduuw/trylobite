@@ -1,5 +1,4 @@
-// The clocks, and the calendar: SystemTime and Utc of
-// crates/trystd/src/time.rs, as much as the programs need.
+// The clocks, and the calendar, as much as the programs need.
 
 use layout::E_INVAL;
 use layout::SYS_CLOCK;

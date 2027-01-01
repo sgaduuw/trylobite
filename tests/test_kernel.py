@@ -329,7 +329,7 @@ def test_the_kernel_alone_says_how_to_build_it():
 
 
 def test_the_coprocessors_page_is_no_processs():
-    # Floats are the machine's own instructions (trynum::Float): nothing
+    # Floats are the machine's own instructions (isa.md 7.11): nothing
     # maps the binary coprocessor (detrytus platform.md, page -15), so a
     # load from it is a page fault like any unmapped page's.
     poke = "li t0, -15 * 19683\n        lw t1, 0(t0)\n        " + DONE

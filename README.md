@@ -414,7 +414,7 @@ the disk are Tryst too, but for the cryptography they call, which is
 Rust. There is no Rust compiler for the machine as such: Rust is compiled as usual to LLVM's intermediate code, and
 detrytus's own tool, `detrytus ll`, translates that to detrytus machine
 code. The programs use **trystd**, trylobite's own small standard
-library, named after Rust's. There is no C compiler yet, so no software has
+library. There is no C compiler yet, so no software has
 been ported from elsewhere.
 
 Some things that are missing: a repair mode for `fsck`, SSH
@@ -446,8 +446,8 @@ SSH keys.
 | `servers/` | the programs built into the kernel image that run the system, one directory each: the file, disk, console, pipe, network and IP servers, and `init` |
 | `examples/` | demonstration programs of the kernel image: `ping`, `pong` and the demo's `init` |
 | `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin`, one directory each (`bin/wc/main.tst` is `/bin/wc`) |
-| `crates/` | `trystd` (the standard library), `tryfs` (the disk format), `trycrypto` (audited cryptography), and the other shared Rust crates |
-| `lib/` | Trice and assembly libraries, the Rust that Tryst programs call, and the programs' start code, `rust-start.s` and `tryst-start.s` |
+| `crates/` | `trycrypto` (audited cryptography), `tryfs` (the disk format, for the host's disk tool) and `trynum` (its ternary numbers), in Rust |
+| `lib/` | Trice and assembly libraries, the Rust that Tryst programs call, and the programs' start code, `tryst-start.s` |
 | `etc/` | `/etc/init`, `passwd`, `group` and `shadow` for new disks |
 | `usr/share/svc/` | the services that ship, off; `make` enables `dhcp` and `sshd` |
 | `tools/` | host tools: `fs.py` for disk images, the build scripts, `install-detrytus`, `detrytus-source`, `benchmark.py` |

@@ -8,6 +8,7 @@ import shutil
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.test_files import L
 from tools import fs
 
 ARGS = ROOT / "tests" / "tstargs.tst"
@@ -220,13 +221,13 @@ def test_the_program_on_the_disk_is_the_tryst_one(name):
     assert ROOT / name / "main.tst" in fs.program_sources(home)
 
 
-def test_errors_are_said_in_the_words_of_the_rust_trystd():
-    rust = (ROOT / "crates/trystd/src/io.rs").read_text()
-    tryst = (ROOT / "tryst/trystd/error.tst").read_text()
-    want = dict(re.findall(r'sys::(E_\w+) => "([^"]+)"', rust))
-    have = dict(re.findall(r'^ +(E_\w+) => o\.write\("([^"]+)"\)', tryst, re.M))
-    assert len(want) >= 25
-    assert have == want
+def test_every_error_has_words_of_its_own():
+    text = (ROOT / "tryst/trystd/error.tst").read_text()
+    said = dict(re.findall(r'^ +(E_\w+) => o\.write\("([^"]+)"\)', text, re.M))
+    assert {L[name] for name in said} == {
+        n for name, n in L.items() if name.startswith("E_")
+    }
+    assert len({*said.values(), "system error"}) == len(said) + 1
 
 
 @pytest.mark.parametrize("length", [1, CHUNK - 2, CHUNK - 1, CHUNK, 2 * CHUNK + 5])

@@ -62,18 +62,13 @@ compiler of milestone 4. Its first stage, the core language, is done
 
 What follows now:
 
-- **Rust stays until each crate moves.** Code still in Rust keeps to
+- **What is still Rust** keeps to
   [`docs/rust-subset.md`](rust-subset.md), held there by a ratchet
-  (`tools/subset.py`), and host rustc keeps checking it in CI. The
-  migration onto trynum (#210: #223 programs, #224 kernel) continues: it
-  makes the Rust ternary-shaped, which is what porting needs.
-- **Porting goes crate by crate, with an aid.** A planned `syn`-based
-  translator does the mechanical part of each crate (syntax, `usize` to
-  `Word`, `match` arms), and a person does the rest in the same pull
-  request. A crate moves when the Tryst stage it needs has landed
-  (milestone 4).
-- **New tools are written in Tryst** where `tryst/trystd` has what they
-  need, and in Rust until then, not in Python, so they can run in the
+  (`tools/subset.py`): the kernel's entropy pool, the cryptography, and
+  the host's disk tool. The programs, the servers, the rest of the kernel
+  and the system library are Tryst, and the Rust library they had is gone
+  ([The Rust library goes](decisions/2027-01-01-the-rust-library-goes.md)).
+- **New tools are written in Tryst**, not in Python, so they can run in the
   guest.
 
 ### Which language where
@@ -250,7 +245,8 @@ Roughly in order. Each pays off on its own before the next starts.
       `printenv`, `spin`, `uname` and `upper`. With the heap came
       `sort` and `ls`, and `grep`
       ([Programs in Tryst: grep, sort and ls](decisions/2026-12-23-programs-in-tryst-grep-sort-and-ls.md)).
-      The other programs are to come. The servers and `init` have:
+      The other programs followed (`primes` last, 2026-12-31), and the
+      Rust library went after them. So did the servers and `init`:
       the disk, network, pipe and console servers and `init` from their
       assembly (`tryst/diskd`, `tryst/netd`, `tryst/piped`,
       `tryst/consd`, `tryst/init`, #226), and the IP server from its
@@ -264,7 +260,7 @@ Roughly in order. Each pays off on its own before the next starts.
 
 ## Open questions
 
-- How much of trystd and trynum becomes Tryst's own standard library.
+- How much of trystd becomes Tryst's own standard library.
 - When the Trice leaves move to Tryst, and whether Trice is retired
   then.
 - The package format, its metadata, and how contract versions are named.

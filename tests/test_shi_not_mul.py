@@ -50,7 +50,6 @@ LIBS = [
     "lib/fs.s",
     "lib/gp.s",
     "lib/ipcalls.s",
-    "lib/rust-start.s",
     "lib/start.s",
     "lib/tryst-brk.s",
     "lib/tryst-catch.s",
