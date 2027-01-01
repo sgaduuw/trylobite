@@ -32,6 +32,7 @@ EXEC_HEAD = L["EXEC_HEAD"]
 # as built at the pinned detrytus. Change a number only with the change
 # that moves the program, and say so in its pull request.
 PAGES = {
+    "bin/asm": 4,
     "bin/fetch": 1,
     "bin/less": 1,
     "bin/login": 1,
