@@ -295,7 +295,11 @@ pub fn environ(p: Proc) -> Word {
     if n < 0 {
         return n;
     }
+    // Under PROC, as spawn reads it: it measures the block and then copies it,
+    // and a change between the two would give the child a block with no end.
+    lock_proc();
     own.set(PCB_ENVP, envp);
+    unlock_proc();
     0
 }
 
