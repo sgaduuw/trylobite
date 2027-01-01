@@ -1006,14 +1006,12 @@ whose reader has gone gets `E_PIPE` and the shell lives on; catching
 rather than ignoring leaves its children `SIGPIPE`'s default. It says
 nothing of a program `SIGPIPE` ended, as Unix shells do not.
 
-trystd's `signal` module has it for Rust: `signal(sig,
-Handler::Catch(f))` (or `Ignore`, `Default`; `f` takes the signal as a
-`Word`), `kill(pid, sig)`,
-`raise`, `block`, `unblock` and `set_mask` over a `SigSet`, `alarm`,
-and `Child::signal` and `ExitStatus::signal` in `process`. A handler
-should only set an atomic or end the process: printing or allocating
-can wait forever on a lock the interrupted code holds. `tests/rsig.rs`
-tries each.
+trystd's `signal` module (`tryst/trystd/signal.tst`) has it for Tryst:
+`kill(pid, sig)`, `block` and `unblock`, `end_by`, and three handlers, all
+in assembly, since a handler that printed or allocated could wait for ever
+on a lock the interrupted code holds: `catch` does nothing, `end_input`
+closes standard input, and `notice` sets a flag and has `receive` come
+back. `process::wait` says which signal ended a child.
 
 ## Job control
 

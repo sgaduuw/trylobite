@@ -1,7 +1,7 @@
 """Where a program of the repository goes on the disk (#212): each has a
 directory of its own, bin/NAME/ or sbin/NAME/, its main file and its
 modules in it, and goes in /bin/NAME or /sbin/NAME, named after its
-directory. The tests' own programs, tests/NAME.rs, keep their file's
+directory. The tests' own programs, tests/NAME.tst, keep their file's
 name and go in /bin."""
 
 from tests import kernel

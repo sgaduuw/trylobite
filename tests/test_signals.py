@@ -1,8 +1,7 @@
 """Signals (tryst/kernel/signal.tst): kill sends one, each does
 its default, nothing, or runs the process's handler and comes back with
 sigreturn; a thread's mask holds signals off; a caught signal cuts a
-blocking call short with E_INTR; Ctrl-C is SIGINT; and trystd's signal
-module (tests/rsig.rs) from inside a Rust program."""
+blocking call short with E_INTR; and Ctrl-C is SIGINT."""
 
 import re
 
@@ -24,7 +23,6 @@ from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
 
 CTRL_C = "\x03"
-RSIG = ROOT / "tests" / "rsig.rs"
 
 
 def child(body: str) -> str:
@@ -322,92 +320,6 @@ def test_ctrl_c_runs_a_foreground_handler_and_the_program_goes_on():
 @pytest.fixture(scope="module")
 def shell():
     return assemble_file(ROOT / "shell.s")
-
-
-def test_signals_from_rust(shell):
-    result = run_image(
-        shell,
-        input="rsig\n/bin/kill -l\nexit\n",
-        disk=bin_disk(programs=(RSIG,)),
-        max_steps=60_000_000,
-    )
-    assert result.exit_code == 0, result.console
-    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
-    assert out.startswith(
-        "$ rsig\n"
-        "raised 1 10\n"
-        "blocked 1\n"
-        "unblocked 2 12 had true\n"
-        "ignored, was Default\n"
-        "kill refused true\n"
-        "alarm 1 14\n"
-        "thread took it true\n"
-        "child killed by SIGINT Some(2) chld 1\n"
-        "$ /bin/kill -l\n"
-        " 1 HUP\n 2 INT\n 3 QUIT\n 8 FPE\n 9 KILL\n"
-    ), out
-
-
-def test_a_rust_handler_that_calls_leaves_the_cut_call_its_words(shell):
-    # The handler runs on six words of its own (crates/trystd/src/signal.rs,
-    # entry), so the recv it cut short goes again as itself and gets 42.
-    result = run_image(
-        shell,
-        input="rsig call\n",
-        disk=bin_disk(programs=(RSIG,)),
-        max_steps=20_000_000,
-    )
-    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
-    assert out == "$ rsig call\nhandler took 1 recv 0 42 sent 0\n$ \n", out
-
-
-def test_a_thread_handler_that_calls_leaves_the_cut_call_its_words(shell):
-    # As above on a spawned thread: its words are thread::spawn's block,
-    # and its handler gets six more of its own.
-    result = run_image(
-        shell,
-        input="rsig thread-call\n",
-        disk=bin_disk(programs=(RSIG,)),
-        max_steps=20_000_000,
-    )
-    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
-    want = "thread handler took 1 recv 0 42 sent 0"
-    assert out == f"$ rsig thread-call\n{want}\n$ \n", out
-
-
-def test_a_nested_handler_that_calls_leaves_both_cut_calls_their_words(shell):
-    # SIGUSR2 cuts SIGUSR1's handler's recv short and its handler calls:
-    # sigreturn gives the first handler its words back, then main its own.
-    result = run_image(
-        shell,
-        input="rsig nested-call\n",
-        disk=bin_disk(programs=(RSIG,)),
-        max_steps=20_000_000,
-    )
-    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
-    want = "nested took 1 first 1 main 0 43 sent 0"
-    assert out == f"$ rsig nested-call\n{want}\n$ \n", out
-
-
-def test_a_rust_handler_sees_the_trap_behind_sigfpe(shell):
-    # rsig fpe: trap() is None outside a handler and in SIGUSR1's (a sent
-    # signal), and SIGFPE's handler gets the division's cause and word.
-    # rsig fpe-default divides the same way with SIGFPE at its default:
-    # the kernel's fault line names the same instruction word.
-    disk = bin_disk(programs=(RSIG,))
-    caught = run_image(shell, input="rsig fpe\n", disk=disk, max_steps=20_000_000)
-    out = re.sub(r"trylobite: [^\n]*\n", "", caught.after_boot)
-    m = re.fullmatch(
-        r"\$ rsig fpe\noutside none usr1 none\ntrap (-?\d+) (-?\d+)\n\$ \n", out
-    )
-    assert m, out
-    cause, tval = int(m.group(1)), int(m.group(2))
-    ended = run_image(
-        shell, input="rsig fpe-default\n", disk=disk, max_steps=20_000_000
-    )
-    [(_, fault_cause, what, value)] = faults(ended.console)
-    assert (fault_cause, what, value) == (cause, "instruction", tval)
-    assert cause == L["CAUSE_DIV_ZERO"]
 
 
 def test_kill_sends_the_signal_it_is_given(shell):

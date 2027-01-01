@@ -1,5 +1,5 @@
 """sbin/ntpd sets the time of day from an NTP server. The tests need no
-internet: tests/ntpsd.rs serves on the machine's own address over a loop
+internet: tests/ntpsd.tst serves on the machine's own address over a loop
 link, with a time a fixed offset from the machine's clock, and detrytus
 --clock fixes that clock, so runs repeat exactly."""
 
@@ -13,7 +13,7 @@ from tests.test_logd import log, texts
 from tests.test_tryst_programs import NAME, answer, record
 from tools.fs import Filesystem
 
-NTPSD = ROOT / "tests" / "ntpsd.rs"
+NTPSD = ROOT / "tests" / "ntpsd.tst"
 ODD = ROOT / "tests" / "tstntp.tst"
 NTPD = ROOT / "tests" / "tstntpd.tst"
 DNSD = ROOT / "tests" / "dnsd.tc"
@@ -32,7 +32,7 @@ def session(shell, typed: str, etc_init: str | None = None, disk=None) -> str:
         disk=disk or bin_disk(programs=(NTPSD, ODD, DNSD), etc_init=etc_init),
         link="loop",
         clock=NOW,
-        ram_pages=729,  # Rust programs beside the shell's
+        ram_pages=729,  # programs beside the shell's
         max_steps=200_000_000,
     )
     assert result.exit_code == 0, result.console

@@ -41,7 +41,7 @@ def test_baseline_round_trips(tmp_path):
 
 def test_scope():
     files = subset.scope_files()
-    assert "kernel/rust/trykern/src/word.rs" in files and "tests/rsig.rs" in files
+    assert "kernel/rust/trykern/src/word.rs" in files
     assert not [
         f
         for f in files
@@ -120,21 +120,9 @@ def test_std_only_module_files_skip_int_binary():
     assert counted == []
 
 
-def test_guest_test_programs_are_in_scope():
-    # The tests' own programs are built for detrytus and run inside the
-    # system, so under the owner's rule they follow the subset.
-    files = subset.scope_files()
-    assert "tests/rsig.rs" in files and "tests/tcplimit.rs" in files
-    assert not [
-        f
-        for f in files
-        if f.startswith("tools/") or f.endswith("_tests.rs") or f.endswith("/tests.rs")
-    ]
-
-
 def test_host_only_test_files_stay_out(tmp_path):
-    # Every tests/*.rs of the repository is a guest program today, so the
-    # host-only cases are built on a synthetic tree: a crate's own tests/
+    # A tests/*.rs of the repository is a guest program, and there is none
+    # today, so the cases are built on a synthetic tree: a crate's own tests/
     # directory runs under cargo test, and so do tests.rs and *_tests.rs.
     for name in (
         "tests/guest.rs",

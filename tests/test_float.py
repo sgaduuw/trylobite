@@ -14,7 +14,7 @@ from tests import ternary_float as tf
 from tests.kernel import ROOT
 from tools import fs, subset
 
-# A program that must not build, out of the prebuild's tests/*.rs.
+# A program that must not build, out of what the prebuild builds of tests/.
 RSECS = ROOT / "tests" / "refused" / "rsecs.rs"
 FIXTURE = ROOT / tf.FIXTURE
 

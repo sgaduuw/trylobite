@@ -316,10 +316,9 @@ and `derive-debug` is held at its baseline like the others.
   condition must be exactly `test`: `all(test, ...)`, `any(...)` and
   `not(...)` are not understood there.
 - **Guest test programs are in scope.** The suite's own programs,
-  `tests/*.rs` at the top of the repository (9 today: each has a `main`,
-  none is gated on `cfg(test)`, and `tools/fs.py` builds them for
-  detrytus), run inside the system, so they follow the subset like `bin/`
-  and `sbin/`. `tools/subset.py` picks them by path, `tests/NAME.rs`; a
+  `tests/*.rs` at the top of the repository (none today: they are Tryst),
+  would run inside the system, so one follows the subset like `bin/` and
+  `sbin/`. `tools/subset.py` picks them by path, `tests/NAME.rs`; a
   `tests/` directory inside a crate stays host test code, above. A guest
   program's module directory, `tests/NAME/` beside `tests/NAME.rs`, is
   built into the program too (`tools/fs.py`), so it is in scope; a

@@ -146,7 +146,7 @@ jobs:
       - name: Toolchain
         # The release rust-toolchain.toml pins, with rust-src and the
         # target, builds the kernel's Rust, the programs' cryptography and the
-        # tests' Rust programs.
+        # one Rust program of the tests, tests/refused/rsecs.rs.
         run: rustup toolchain install
       - uses: ./.github/actions/detrytus
         id: detrytus
