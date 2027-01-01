@@ -19,13 +19,13 @@ LOOKS_NOT = "        j     k$space.window$5\n"
 # grow_stack, between its reserve and its stack_to: another thread's whole
 # grow (its own reserve and stack_to) comes first, then this one's, with the
 # `have` it reserved from.
-GROWS = """k$space.grow_stack$4:
+GROWS = """k$space.grow_stack$6:
         mv    a2, s2
         mv    a1, s3
         mv    a0, s1
         call  k$space.stack_to
 """
-GROWS_AFTER_ANOTHER = """k$space.grow_stack$4:
+GROWS_AFTER_ANOTHER = """k$space.grow_stack$6:
         lw    a1, PCB_STACK(s1)
         sub   a0, s2, a1
         call  k$pages.reserve

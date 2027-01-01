@@ -181,14 +181,27 @@ pub fn stack_pages(a: Word) -> Word {
 
 // Map process `own`'s stack `need` pages down, zeroed pages from below the lowest
 // it has; true if it reaches there now, false past STACK_LEAF or out of memory.
+// Without K (C4b) another thread may grow it meanwhile. PCB_STACK is read under
+// PAGES: the take is an acquire, so what the caller loads after a true comes
+// after the maps that raise followed (mem::lookup reloads the entry; a plain
+// load orders no later load, detrytus isa.md 5.5). And a refused reserve looks
+// again at the page the caller wants, which the other may have mapped since.
 pub fn grow_stack(own: Proc, need: Word) -> bool {
+    pages::lock();
     let have = own.get(PCB_STACK);
+    pages::unlock();
     if need <= have {
         return true;
     }
     lock::hold_ticks(kdata::grow_hold()); // another thread's window, in tests
-    if need > -STACK_LEAF || !pages::reserve(need - have) {
+    if need > -STACK_LEAF {
         return false;
+    }
+    if !pages::reserve(need - have) {
+        // ponytail: a grower that reserved the last pages but has not mapped
+        // this one yet still ends the caller; a count of growers in flight in
+        // the PCB, waited on here, would close that.
+        return load(leaf(own, -need)) != 0; // the caller reloads the same word
     }
     stack_to(own, have, need);
     true
