@@ -256,7 +256,7 @@ pipe.
   goes in the pull request that ports it.
   Each program is a directory of its own, named as the program is on
   the disk, with its main file in it and its modules beside that
-  (`bin/sh/`); a guest test program is `tests/NAME.rs`, with its modules
+  (`bin/sh/`); a guest test program is `tests/NAME.tst` (or `.rs`), with its modules
   in `tests/NAME/`. A program for
   everyone goes in `bin/`; a daemon (a service, shipped off in `usr/share/svc`
   and enabled on the disk by the Makefile's `ENABLED` or `svctl enable`
