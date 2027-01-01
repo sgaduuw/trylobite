@@ -60,6 +60,7 @@ pub extern static proc_hold: Word;
 pub extern static sleep_hold: Word;
 pub extern static grow_hold: Word;
 pub extern static start_hold: Word;
+pub extern static give_hold: Word;
 pub extern static stale_alarms: Word;
 pub extern static down_early: Word;
 pub extern static killed_sleeps: Word;

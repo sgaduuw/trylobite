@@ -3174,6 +3174,197 @@ pinfo:  .words PROCINFO / 3
     assert (kill, state, copied, how) == (0, k["ST_REPLY"], 0, k["WAIT_KILLED"])
 
 
+# kernel/data.s: how long give waits, in ticks, once it has let its client go.
+GIVE_HOLD = "give_hold: .word 0"
+GIVE_HELD = 8_000_000  # ticks: the slot is taken some 2,600,000 in
+
+# Tell init the number in a0, again until its mailbox takes it.
+TELL_INIT = """
+        mv    s0, a0
+1:      li    a0, SYS_SEND
+        li    a1, 0
+        mv    a2, s0
+        sys
+        beqz  a0, 2f
+        li    a0, SYS_YIELD
+        sys
+        j     1b
+2:"""
+
+# The server of the test below, process 1: a long server whose copy into its
+# one client pins the client's thread, and a second thread, the claimer,
+# which tells init its number. Told a thread's number, the claimer starts and
+# joins threads until one takes that thread's slot, and tells init when (the
+# clock), or -1 if none did in twice the table's slots. Told again, it counts
+# its process's open descriptors, by closing each, and tells init how many.
+PINNING_SERVER = (
+    LONG_SERVER.replace(
+        "        .gp   USER_GP\n",
+        f"""        .gp   USER_GP
+        {thread("claimer")}
+""",
+    ).replace(
+        f"""        call  sputn
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        li    a2, 0                    # the call's result
+        sys
+        li    a1, 0
+        {EXIT}
+""",
+        """8:      li    a0, SYS_RECEIVE          # it keeps the call, quietly
+        sys
+        j     8b
+""",
+    )
+    + f"""
+claimer:
+        li    a0, SYS_GETTID
+        sys
+        {TELL_INIT}
+        li    a0, SYS_RECV             # a1: the thread whose slot to take
+        sys
+        mv    s1, a1
+        li    s3, 2 * NPROC
+3:      {thread("stub", stack="V_USER - 6000")}
+        mv    s2, a0
+        {join("s2")}
+        beq   s2, s1, 4f
+        addi  s3, s3, -1
+        bnez  s3, 3b
+        li    a0, -1
+        j     5f
+4:      csrr  a0, time
+5:      {TELL_INIT}
+        li    a0, SYS_RECV             # count them
+        sys
+        li    s1, 0
+        li    s2, 0
+6:      li    a0, SYS_CLOSE
+        mv    a1, s1
+        sys
+        bnez  a0, 7f
+        addi  s2, s2, 1
+7:      addi  s1, s1, 1
+        li    t0, NDESC
+        blt   s1, t0, 6b
+        mv    a0, s2
+        {TELL_INIT}
+9:      li    a0, SYS_RECV
+        sys
+        j     9b
+stub:   li    a1, 0
+        li    a0, SYS_TEXIT
+        sys
+"""
+)
+assert PINNING_SERVER.count("claimer:") == 1 and "SYS_REPLY" not in PINNING_SERVER
+
+# Its client, process 2: a thread that calls the server with a long buffer,
+# whose number it tells init, one that calls init, and its first thread,
+# which ends the process when init says.
+PINNED_CLIENT = f"""
+        .gp   USER_GP
+        {thread("pinned")}
+        {TELL_INIT}
+        {thread("caller", stack="V_USER - 6000")}
+        li    a0, SYS_RECV
+        sys
+        li    a1, 7
+        {EXIT}
+pinned: li    a0, SYS_CALL
+        li    a1, 1
+        la    a2, lbuf
+        sys
+1:      j     1b
+caller: li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 0
+        sys
+2:      j     2b
+lbuf:   .zero {LONG}
+"""
+
+
+@pytest.mark.parametrize("harts", [3, 4])
+def test_a_handle_given_as_its_client_ends_goes_to_the_clients_process(harts):
+    # give (C4c1) lets its client thread's lock go before it finds the
+    # descriptor, holding the client process's D. In that window
+    # (give_hold) the client's process ends, the client thread goes, and
+    # its slot, free at once as its process is ending, is taken by a
+    # thread of another process, the server's; the process itself stays,
+    # unburied, while a thread of it is pinned in the server's long copy.
+    # The handle must go to the client's process, which the D holds, and
+    # not to the slot's new tenant: the server's own table stays empty.
+    # init prints the client thread, give's result, when the slot was
+    # taken and when give returned (the precondition: in the window), how
+    # the client ended, and the server's open descriptors.
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        li    a0, SYS_RECV             # the claimer
+        sys
+        mv    s5, a1
+        {spawn(2, "s2")}
+        li    a0, SYS_RECV             # the pinned thread
+        sys
+        mv    s4, a1
+        {until_state("s4", "ST_REPLY")}
+        li    t0, 20000                # the server's way to its copy
+7:      addi  t0, t0, -1
+        bnez  t0, 7b
+        {NEXT_CALLER}
+        li    a0, SYS_SEND             # the client's process ends
+        mv    a1, s2
+        li    a2, 1
+        sys
+        li    a0, SYS_SEND             # the claimer takes the slot
+        mv    a1, s5
+        mv    a2, s6
+        sys
+        li    a0, SYS_GIVE
+        mv    a1, s6
+        li    a2, 5
+        sys
+        csrr  s8, time
+        call  putn
+        li    a0, SYS_RECV
+        sys
+        mv    a0, a1
+        call  putn
+        mv    a0, s8
+        call  putn
+        {wait_for("s2")}
+        call  putn
+        li    a0, SYS_SEND
+        mv    a1, s5
+        li    a2, 1
+        sys
+        li    a0, SYS_RECV
+        sys
+        mv    a0, a1
+        call  putn
+        {signal("SIGKILL", "s1")}
+        {wait_for("s1")}
+        li    a1, 0
+        {EXIT}
+{SERVER_DATA}
+"""
+    kernel = kernel_with("data.s", COPY_HOLD, "copy_hold: .word 8000000")
+    work = kernel.parent / "data.s"
+    text = work.read_text()
+    assert text.count(GIVE_HOLD) == 1
+    work.write_text(text.replace(GIVE_HOLD, f"give_hold: .word {GIVE_HELD}"))
+    image = build(init, PINNING_SERVER, PINNED_CLIENT, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=900_000_000)
+    assert result.exit_code == 0, result.console[-400:]
+    k = image.symbols
+    _, fd, taken, given, how, open_ = said(result)
+    assert 0 <= taken < given, result.console  # precondition: in the window
+    assert fd >= 0 and how == k["WAIT_EXITED"], result.console
+    assert open_ == 0, result.console
+
+
 # The copy matrix's fates (design 8.2) at its largest size: a copy over more
 # than two pages, every fate of the client crossed with the server's, at 6
 # harts, the copy held in its window (copy_hold). The rest of the matrix,

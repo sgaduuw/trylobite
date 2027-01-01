@@ -56,6 +56,7 @@ use layout::PCB_REFS;
 use layout::PCB_RESV;
 use layout::PCB_SIZE;
 use layout::ST_EXITED;
+use kdata;
 use lock;
 use proc::Proc;
 use proc::is_pid;
@@ -349,6 +350,7 @@ fn gives(p: Proc, pid: Word, handle: Word) -> Word {
         None => return E_NOPROC,
     };
     c.unlock();
+    lock::hold_ticks(kdata::give_hold()); // a kill's window, in tests
     let fd = free(c);
     if fd >= 0 {
         put(p, Desc::of(c, fd), handle);
