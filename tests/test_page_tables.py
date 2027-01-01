@@ -336,10 +336,12 @@ def test_a_fault_whose_page_another_thread_mapped_meanwhile_goes_on(harts):
 
 
 # The same two faults, but the first one's reserve fails, as it would with
-# memory gone, held open while the deeper fault maps past its page: that
-# page is mapped now, so its access walks again rather than ending the
-# process (C4b's fix review). With no other thread to map it the refusal
-# ends the process, as a fault out of memory does: the patch is a real
+# memory gone, held open while the deeper fault maps past its page and
+# raises the stack past it: the re-read answers, so its access walks again
+# rather than ending the process (C4b's fix review; the look at the page
+# itself, before the other's raise, is the test further down). With no
+# other thread to map it the refusal ends the process, as a fault out of
+# memory does: the patch is a real
 # refusal, not a pass, and so it does when only a page above the one it
 # wants is mapped. The patch refuses only a reserve of 3 pages, the shallow
 # fault's (the child has no stack pages before it, measured) or the deep
@@ -431,3 +433,65 @@ def test_a_refused_fault_whose_need_shrank_meanwhile_goes_on(harts):
     ended = [(p, cause) for p, cause, _, _ in faults(result.console)]
     assert ended == [], result.console[-300:]
     assert result.code_of(1) == 0, result.console[-300:]
+
+
+# The leaf look's true, which the test above no longer reaches (its other
+# thread's raise comes before the refusal, so the re-read answers): the deep
+# grow maps its pages and is then held before its raise, past the shallow
+# fault's refusal, which finds PCB_STACK unchanged and its page mapped.
+# The hold adds 10 to pages_back, so 11 says both patches ran.
+HOLD_RAISE = f"""k$space.stack_to$3:
+        li    t1, 4
+        bne   s2, t1, 9f
+        csrr  t1, time
+        li    t2, {2 * GROW_HELD}
+        add   t2, t1, t2
+8:      csrr  t1, time
+        blt   t1, t2, 8b
+        la    t1, pages_back
+        lw    t2, 0(t1)
+        addi  t2, t2, 10
+        sw    t2, 0(t1)
+9:
+"""
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_refused_fault_whose_page_is_mapped_but_not_yet_raised_goes_on(harts):
+    kernel = kernel_with("kernel-tryst.s", "k$pages.reserve:\n", REFUSE_SHALLOW)
+    tryst = kernel.parent / "kernel-tryst.s"
+    text = tryst.read_text()
+    assert text.count("k$space.stack_to$3:\n") == 1
+    tryst.write_text(text.replace("k$space.stack_to$3:\n", HOLD_RAISE))
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {exit_with("zero")}
+"""
+    image = build(init, DEEPER_MEANWHILE, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=80_000_000)
+    (count,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
+    assert count == 11, (count, result.console[-300:])  # precondition: both ran
+    ended = [(p, cause) for p, cause, _, _ in faults(result.console)]
+    assert ended == [], result.console[-300:]
+    assert result.code_of(1) == 0, result.console[-300:]
+
+
+# A refused reserve that asks again gives back every page it took: after
+# the child ends the free count is what it was, both when another thread's
+# grow covered the need (no second reserve) and when it shrank it (a second,
+# smaller one). (Review of d50c0885: the loop's `need <= have` return.)
+@pytest.mark.parametrize("harts", [2, 3])
+@pytest.mark.parametrize("child", ["covered", "shrank"])
+def test_a_refused_fault_that_asks_again_loses_and_makes_no_page(harts, child):
+    prog = {"covered": DEEPER_MEANWHILE, "shrank": SHALLOWER_MEANWHILE}[child]
+    kernel = kernel_with("kernel-tryst.s", "k$pages.reserve:\n", REFUSE_SHALLOW)
+    image = build(FREE_AROUND, prog, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=60_000_000)
+    (refused,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
+    assert refused == 1, (refused, result.console[-300:])  # precondition
+    assert result.code_of(1) == 0, result.console[-300:]
+    assert result.code_of(0) == 0, result.console[-300:]  # free count as before

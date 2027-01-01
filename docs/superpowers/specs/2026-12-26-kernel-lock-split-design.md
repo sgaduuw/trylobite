@@ -1023,7 +1023,9 @@ so each speedup and each new concurrency is measured and tested alone:
   `PCB_STACK` again: if another thread's grow raised it, the smaller
   need is asked for again (found by the fix's own review); if not, it
   answers whether the page the caller wants is mapped now. Both are
-  reproduced by patching the compiled kernel's `reserve`. Left open: a
+  reproduced by patching the compiled kernel's `reserve` (the second also
+  holds the other grow between its maps and its raise), and a refusal
+  that asks again leaves the free count as it was. Left open: a
   grower that has reserved the last pages but not yet mapped the page
   still ends the caller; a count of growers in flight would close it.
 
