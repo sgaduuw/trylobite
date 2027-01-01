@@ -1004,9 +1004,9 @@ so each speedup and each new concurrency is measured and tested alone:
   the space outlives them (3.4, invariant 3). What a fault decides from
   outside them, `PCB_STACK`, it no longer trusts: another thread may map
   its page and raise the stack past it after its look at the entry, so
-  a stack page at or above `PCB_STACK` walks again (`grow_stack`'s true),
-  since `raise` comes after the maps (found by the review, and made by
-  patching the compiled kernel). `start` copies the name under the
+  a page within the stack's `PCB_STACK` pages walks again (`grow_stack`'s
+  true), since `raise` comes after the maps (found by the review, and
+  reproduced by patching the compiled kernel). `start` copies the name under the
   process's P, since a rename may now run beside it. `start` now refuses an
   ending process (`E_NOSLOT`, `start_refused`): without `K` an end may
   come after `ktrap`'s look at `PCB_KILLED`, and a thread started then
