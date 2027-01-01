@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.kernel import build, exit_with, kernel_with, run_image, wait_for
+from tests.kernel import build, exit_with, faults, kernel_with, run_image, wait_for
 from tests.test_ipc import window
 
 # window() asks whether the window has a page before it takes one; without
@@ -333,3 +333,60 @@ def test_a_fault_whose_page_another_thread_mapped_meanwhile_goes_on(harts):
     (came,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
     assert came == 1, (came, result.console[-300:])  # precondition: it raised first
     assert result.code_of(1) == 0, result.console[-300:]
+
+
+# The same two faults, but the first one's reserve fails, as it would with
+# memory gone, held open while the deeper fault maps past its page: that
+# page is mapped now, so its access walks again rather than ending the
+# process (C4b's fix review). With no other thread to map it the refusal
+# ends the process, as a fault out of memory does: the patch is a real
+# refusal, not a pass. The patch refuses only the shallow fault's 3 pages
+# (the child has no stack pages before it, measured), and counts in
+# pages_back (borrowed) each refusal it made.
+REFUSE_SHALLOW = f"""k$pages.reserve:
+        li    t1, 3
+        bne   a0, t1, 9f
+        csrr  t1, time
+        li    t2, {GROW_HELD}
+        add   t2, t1, t2
+8:      csrr  t1, time
+        blt   t1, t2, 8b
+        la    t1, pages_back
+        lw    t2, 0(t1)
+        addi  t2, t2, 1
+        sw    t2, 0(t1)
+        li    a0, -1
+        ret
+9:
+"""
+SHALLOW_ALONE = f"""
+        .gp   USER_GP
+        li    t0, {SHALLOW}
+        sw    zero, 0(t0)
+        {exit_with("zero")}
+"""
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+@pytest.mark.parametrize("other", [True, False])
+def test_a_fault_out_of_memory_goes_on_if_another_thread_mapped_its_page(harts, other):
+    kernel = kernel_with("kernel-tryst.s", "k$pages.reserve:\n", REFUSE_SHALLOW)
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {exit_with("zero")}
+"""
+    child = DEEPER_MEANWHILE if other else SHALLOW_ALONE
+    image = build(init, child, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=60_000_000)
+    (refused,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
+    assert refused == 1, (refused, result.console[-300:])  # precondition
+    ended = [(p, cause) for p, cause, _, _ in faults(result.console)]
+    if other:
+        assert ended == [], result.console[-300:]
+        assert result.code_of(1) == 0, result.console[-300:]
+    else:
+        assert ended == [(1, 8)], result.console[-300:]  # CAUSE_STORE_PAGE
