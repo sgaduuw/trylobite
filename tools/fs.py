@@ -759,7 +759,7 @@ def rust_ir() -> list[Path]:
     if cargo is None:
         raise FsError("no cargo to build Rust with")
     work = rust_dir()
-    name = re.sub(r"\W", "_", TRYST_RUST.stem)
+    name = TRYST_RUST.stem.replace("-", "_")
     project = work / name
     project.mkdir(parents=True, exist_ok=True)
     toolchain.link_root(project)

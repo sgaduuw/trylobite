@@ -47,6 +47,46 @@ def test_a_panic_is_said_on_standard_error_and_ends_the_program(shell):
     )
 
 
+# A Rust function with an index that is always out of bounds, and the program
+# that calls it.
+RUST_PANIC = """\
+#![no_std]
+#[unsafe(no_mangle)]
+pub extern "C" fn tst_past(at: *const u8, n: usize) -> usize {
+    // SAFETY: the caller's n trytes.
+    let s = unsafe { core::slice::from_raw_parts(at, n) };
+    s[n].into()
+}
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    loop {}
+}
+"""
+CALLS_IT = """\
+extern fn tst_past(s: [Tryte]) -> Word;
+pub fn run(argc: Word, argv: Word) -> Word {
+    // SAFETY: it reads only what it is lent.
+    unsafe { tst_past("abc") }
+}
+"""
+
+
+def test_a_panic_in_linked_rust_ends_the_program(shell, tmp_path, monkeypatch):
+    # By lib/tryst-rust.s's abort, which the translated panic calls.
+    rust, source = tmp_path / "past.rs", tmp_path / "tstpast.tst"
+    rust.write_text(RUST_PANIC)
+    source.write_text(CALLS_IT)
+    disk, blocks = bin_disk()  # first: its programs need the cryptography
+    monkeypatch.setattr(fs, "TRYST_RUST", rust)
+    made = fs.Filesystem.load(disk)
+    made.write_trytes("/bin/tstpast", fs.program_file(fs.assemble(source)))
+    made.save(disk)
+    code = fs.L["RUST_PANIC"]
+    assert said(shell, "tstpast\n", (disk, blocks)) == (
+        f"$ tstpast\nsh: exit {code}\n$ \n"
+    )
+
+
 def test_a_program_grows_its_heap_and_frees_it(shell):
     # 12 rounds of 27 pages: 324, on a machine of 243.
     assert said(shell, "tstheap free\n", bin_disk(programs=(HEAP,))) == (
@@ -216,7 +256,7 @@ CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
 
 @pytest.mark.parametrize("name", PORTED)
 def test_the_program_on_the_disk_is_the_tryst_one(name):
-    # The tests here and those of the Rust programs run what this names.
+    # The tests run what this names.
     home = (ROOT / name).parent
     assert ROOT / name / "main.tst" in fs.program_sources(home)
 

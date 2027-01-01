@@ -145,10 +145,6 @@ domain term or changes what one means updates this list.
   `NOTE_CLOSED`, `NOTE_SIGNAL` and `NOTE_ENDED`, in that order
   (`take_notice`, `tryst/kernel/ipc.tst`). A server ignores
   any it does not know.
-- **Piece**: what a program prints, written into an `io::Line` by
-  `emit` or the `say!` family without `core::fmt`: text, a number, an
-  `&io::Error`, or a format value of `io::form` such as `Pad0`
-  (`io::Piece`, docs/rust-subset.md, Printing).
 - **Process record**: a slot's words, at the `PCB_` offsets in
   `include/layout.s` (`Proc`, `tryst/kernel/proc.tst`).
 - **Program directory**: a program's directory in `bin/` or `sbin/`,
@@ -270,8 +266,7 @@ domain term or changes what one means updates this list.
 - **trynum**: the ternary number types as one `no_std` crate,
   `crates/trynum`: `Trit`, `Tryte`, `Word` and `DWord` for ordinary
   values, `B32` and `B64` for binary algorithms (docs/rust-subset.md,
-  the integer rule). On detrytus `Word`'s operations are the machine's
-  builtins; only its `sys.rs` knows the target.
+  the integer rule). Only `crates/tryfs` and the host's disk tool use it.
 - **Umask**: a process's file creation mask, kept by the file server per
   process (`FS_UMASK`), `UMASK_DEFAULT` (0o022) when it has none.
 - **`/usr/share/svc`**: the service files that ship, root's, mode 644,

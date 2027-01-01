@@ -76,9 +76,7 @@ What follows now:
 Three tiers, decided 2026-12-06. Code goes in the highest tier that can
 do its job.
 
-1. **Tryst, once it can do the job; Rust until then.** Each crate
-   moves to Tryst when the stage it needs has landed. Until then Rust,
-   for its safety. The servers written in assembly, and `init`,
+1. **Tryst.** The Rust that is left moves when it can (above). The servers written in assembly, and `init`,
    went straight to Tryst, with no Rust
    version between (#226; decided 2026-12-23): the file server showed
    that a server can be Tryst, and a Rust port would be written twice.

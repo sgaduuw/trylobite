@@ -773,9 +773,10 @@ def heaviest_first(sources: list[Path]) -> list[Path]:
 
 
 # At most this many build processes, however many workers: each keeps a
-# Rust directory of its own for good (270 to 295 MB, core and alloc built
-# for the target) and runs a rustc that uses several threads itself, so
-# more of them on a large machine cost disk and memory for little time.
+# Rust directory of its own for good (some 280 MB when core and alloc were
+# built for the target, core alone now) and runs a rustc that uses several
+# threads itself, so more of them on a large machine cost disk and memory
+# for little time.
 PREBUILD_MAX_JOBS = 4
 
 

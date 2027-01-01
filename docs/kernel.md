@@ -992,9 +992,7 @@ for what it is (detrytus isa.md 8.5): `process 3 faulted, cause 10
 instruction 1907798` for an illegal instruction (cause 1, whose `tval`
 is 0 for a privileged one) or a division by zero, and `cause 7 at
 address -78732` for the rest, a page, access or alignment fault, a
-breakpoint or a single step. Rust checks
-a divisor before dividing, so only assembly, Trice and trynum's
-`Word::wrapping_div` and `wrapping_rem` reach it. In the kernel a
+breakpoint or a single step. In the kernel a
 division by zero is a panic. `kill` may send `SIGFPE` too, as any
 signal.
 
@@ -1113,17 +1111,15 @@ A root client of the file server may name any of them for a program
 file with `FS_SPAWNAS` (docs/filesystem.md); `sbin/svcd` names all
 four to start a service.
 
-trystd has the calls as `users::Cred` (`own`, `ruid`, `euid`, `rgid`,
-`egid`, `suid`, `sgid`, `groups`) and `users::set_groups`, and reads
-`/etc/passwd` and `/etc/group` (`users::Table`, `groups_of`): lines
+trystd has the calls as `users::own` and `users::cred`, which give a
+`Cred` (`ruid`, `euid`, `rgid`, `egid`, `suid`, `sgid`, `groups`), and
+`users::set_groups`, and reads
+`/etc/passwd` and `/etc/group` (`users::Table`): lines
 of `name:x:uid:gid:gecos:home:shell` and `name:x:gid:member,member`.
 Its ids are whole words, as the kernel holds them (#223). A line of
 `/etc/passwd` or `/etc/group` gives an id from 0 to u32::MAX; one with a
-larger id is skipped. A field that is not UTF-8 on the disk, as one with a
-single character from U+0080 to U+00FF is not, is read with substitutes, and
-the line skipped if that field is its name, as two such names would read
-alike. The other fields and lines are read as they are. The programs in
-Tryst read a name as the trytes it is, whichever they are.
+larger id is skipped. A name is read as the trytes it is, whichever they
+are.
 `bin/id` and `bin/whoami` say who a process is.
 
 **Logging in.** Passwords are in `/etc/shadow`, a line per user,
@@ -1191,10 +1187,10 @@ empty one, and gives it to the servers and the shell.
 as a spawn checks it; the kernel reads it only when the process
 spawns, so the process keeps it there, unchanged, until it names
 another. A program that never calls it passes on what it was given.
-trystd (`trystd::env`) reads the environment with `var`, `var_bytes`,
-`vars` and `vars_bytes`; `set_var` and `remove_var` build a new block on
-the heap and name it, and `Command::env` and `env_remove` change a
-child's for its start alone. `Command` looks a name without a slash up
+trystd (`trystd::env`) reads the environment with `vars` (`find`, `at`);
+an `Environ` is a copy on the heap, which `set` and `remove` change for
+the programs started after.
+`process::start` looks a name without a slash up
 in the directories of `$PATH`, as the shell does, `/bin:/sbin` if it is
 not set.
 
@@ -1592,10 +1588,8 @@ is the one it was, 10.0.0.3 at boot, where detrytus's `--net user`
 plays one. trystd's `names::lookup` is the resolver, a stub as on Unix: it
 binds a free UDP port, sends one query for the name's A records with
 recursion desired, and waits 200,000 ticks for the answer, three times
-before `E_TIMEDOUT`; it gives up to as many addresses as asked for, or
-`E_NOENT` (NotFound) for a name that does not exist or has none (in Tryst all
-there are, or a `Failure` that says which). `net::host_address`
-(`names::address` in Tryst) takes a.b.c.d as it stands and resolves anything else, which is how
+before `E_TIMEDOUT`; it gives all the addresses there are, or a `Failure` that
+says why there is none. `names::address` takes a.b.c.d as it stands and resolves anything else, which is how
 the tools take names.
 
 A datagram sent to 255.255.255.255 goes to every host on the wire

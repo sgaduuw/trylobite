@@ -198,7 +198,6 @@ def of(n: int, d: int = 1) -> int:
 
 
 SUB = -364 * 3**M_TRITS + 1  # the smallest subnormal
-MIN_NORMAL = -363 * 3**M_TRITS + M_NORMAL
 MAX = E_MAX * 3**M_TRITS + M_MAX
 HALF = of(1, 2)  # E = -1, M = M_MAX: 1/2 = 0.+++... truncated
 # A third of a place under 0.5's E = 0 bottom, M_MAX + 1 at E = -1:
