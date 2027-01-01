@@ -211,8 +211,9 @@ pipe.
 - **A new program goes in `bin/`, on the disk**, unless another program
   spawns it by number (ping, pong and the servers) or the kernel
   starts it (init); the shell is one too (`bin/sh/main.tst`). The programs
-  of `bin/` and `sbin/` are Tryst (below). What is left in Rust is test
-  programs (`tests/*.rs`) and `tools/fsbench`. A Rust one is `no_std` (detrytus `docs/rust.md`), over **trystd**, the system library in
+  of `bin/` and `sbin/` are Tryst (below). What is left in Rust is nine
+  test programs (`tests/*.rs`). A Rust one is `no_std` (detrytus
+  `docs/rust.md`), over **trystd**, the system library in
   `crates/trystd`: a crate every Rust program depends on, with std's
   names for files (`fs`), standard I/O (`io`), arguments (`env`), child
   processes (`process`), sockets and the IP server's setup (`net`), the

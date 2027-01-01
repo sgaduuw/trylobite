@@ -14,7 +14,7 @@ from tools.fs import Filesystem, L, program_file
 
 PANIC = "j     init$tryst_panic"
 FAULT = "lw    t0, 0(zero)  # nothing is there"
-LOGC, RESPAWN = (ROOT / "tests" / n for n in ("logc.rs", "respawn.rs"))
+LOGC, RESPAWN = (ROOT / "tests" / n for n in ("logc.tst", "respawn.tst"))
 DOWN = "trylobite: init has died, shutting down\n"
 OFF = "trylobite: every server is done, powering off\n"
 BUSY = "trylobite: a server is still busy, powering off\n"

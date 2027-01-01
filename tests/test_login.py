@@ -13,8 +13,8 @@ from tools.fs import Filesystem, password_hash
 
 ADA = "ada:x:1000:100:Ada:/etc:/bin/sh\n"
 USERS_GROUP = "users:x:100:\nstaff:x:50:ada\n"
-SHADOWGRAB = ROOT / "tests" / "shadowgrab.rs"
-REGAIN = ROOT / "tests" / "regain.rs"
+SHADOWGRAB = ROOT / "tests" / "shadowgrab.tst"
+REGAIN = ROOT / "tests" / "regain.tst"
 
 
 @pytest.fixture(scope="module")

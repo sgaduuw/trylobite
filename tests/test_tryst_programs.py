@@ -254,7 +254,7 @@ def test_echo_fails_when_its_output_does(shell):
 def test_a_write_that_takes_nothing_is_an_error_not_a_loop(shell):
     # Only zerodev's first write takes nothing: the rest of a line longer
     # than one write would go, and must not hide that its start did not.
-    zerodev = ROOT / "tests" / "zerodev.rs"
+    zerodev = ROOT / "tests" / "zerodev.tst"
     on = bin_disk(etc_init="device null /bin/zerodev\n", programs=(zerodev,))
     typed = typed_long("T", "x" * (CHUNK + 5))
     typed += "echo $T > /dev/null\necho ended $?\necho a > /dev/null\necho then $?\n"
@@ -432,14 +432,14 @@ def test_printenv_says_what_is_past_ascii(shell):
 def test_printenv_reads_a_block_the_shell_would_not_make(shell):
     # A name with no =, which is an empty value, an empty name, and a name
     # twice, of which the first counts.
-    on = bin_disk(programs=(ROOT / "tests" / "oddenv.rs",))
+    on = bin_disk(programs=(ROOT / "tests" / "oddenv.tst",))
     assert said(shell, "oddenv\noddenv A '' B\n", on) == (
         "$ oddenv\nA=\n=x\nB=1\nB=2\n$ oddenv A '' B\n\nx\n1\n$ \n"
     )
 
 
 def test_printenv_without_even_its_name_says_nothing(shell):
-    on = bin_disk(programs=(ROOT / "tests" / "noargs.rs",))
+    on = bin_disk(programs=(ROOT / "tests" / "noargs.tst",))
     assert said(shell, "noargs\n", on) == "$ noargs\n$ \n"
 
 

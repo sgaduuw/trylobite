@@ -317,7 +317,7 @@ def test_a_name_one_past_path_max_is_refused(shell):
 
 def test_tee_leaves_out_a_file_once_a_write_to_it_fails(shell):
     on = bin_disk(
-        programs=(ROOT / "tests/fill.rs",),
+        programs=(ROOT / "tests/fill.tst",),
         etc_init="device null /sbin/nulld\n",
         notes="x" * 19_000,
     )
@@ -328,7 +328,7 @@ def test_tee_leaves_out_a_file_once_a_write_to_it_fails(shell):
 
 
 def test_cp_says_that_a_write_failed(shell):
-    on = bin_disk(programs=(ROOT / "tests/fill.rs",), notes="x" * 19_000)
+    on = bin_disk(programs=(ROOT / "tests/fill.tst",), notes="x" * 19_000)
     out = said(shell, "touch t\nfill /fill\ncp notes t\n", on)
     assert out.endswith("$ cp notes t\ncp: t: no space left\nsh: exit 1\n$ \n"), out
 

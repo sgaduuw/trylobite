@@ -32,7 +32,7 @@ def output(shell, line: str, on) -> str:
 
 
 def test_the_environment_is_text_by_number_and_by_name(shell):
-    # (tests/oddenv.rs has the entries no shell makes, for printenv.)
+    # (tests/oddenv.tst has the entries no shell makes, for printenv.)
     on = disk()
     typed = "export A='x=y' B=\ntststd vars B\ntststd vars C\ntststd vars 'A=x'\n"
     out = said(shell, typed, on)

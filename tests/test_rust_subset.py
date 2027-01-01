@@ -41,14 +41,11 @@ def test_baseline_round_trips(tmp_path):
 
 def test_scope():
     files = subset.scope_files()
-    assert "kernel/rust/trykern/src/word.rs" in files and "tests/asuser.rs" in files
-    # tools/fsbench is a guest program (tools/subset.py, SCOPE_DIRS); the
-    # rest of tools/ is host code.
-    assert "tools/fsbench/main.rs" in files
+    assert "kernel/rust/trykern/src/word.rs" in files and "tests/rsig.rs" in files
     assert not [
         f
         for f in files
-        if (f.startswith("tools/") and not f.startswith("tools/fsbench/"))
+        if f.startswith("tools/")
         or f.endswith("_tests.rs")
         or f.endswith("/tests.rs")
         or "/tests/" in f
@@ -127,13 +124,11 @@ def test_guest_test_programs_are_in_scope():
     # The tests' own programs are built for detrytus and run inside the
     # system, so under the owner's rule they follow the subset.
     files = subset.scope_files()
-    assert "tests/asuser.rs" in files and "tests/rsig.rs" in files
+    assert "tests/rsig.rs" in files and "tests/tcplimit.rs" in files
     assert not [
         f
         for f in files
-        if (f.startswith("tools/") and not f.startswith("tools/fsbench/"))
-        or f.endswith("_tests.rs")
-        or f.endswith("/tests.rs")
+        if f.startswith("tools/") or f.endswith("_tests.rs") or f.endswith("/tests.rs")
     ]
 
 

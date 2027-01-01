@@ -17,7 +17,7 @@ from tests.kernel import (
 )
 from tools.fs import Filesystem, service_settings
 
-SVCWHO = ROOT / "tests" / "svcwho.rs"
+SVCWHO = ROOT / "tests" / "svcwho.tst"
 SVCPARSE = ROOT / "tests" / "svcparse.tst"
 CRASH = ROOT / "tests" / "crash.s"
 DHCP, HTTPD = 80, 81  # the repository's service users (etc/passwd)

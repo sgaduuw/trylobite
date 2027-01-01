@@ -11,8 +11,8 @@ from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tests.test_logd import LINE, NOON
 from tools.fs import Filesystem, L
 
-SVCSAY = ROOT / "tests" / "svcsay.rs"
-SVCSET = ROOT / "tests" / "svcset.rs"
+SVCSAY = ROOT / "tests" / "svcsay.tst"
+SVCSET = ROOT / "tests" / "svcset.tst"
 LOGD = "device log /sbin/logd\n"
 SVCD = "/sbin/svcd\n"
 # Idle time for the services to end and logd's writer to be done.

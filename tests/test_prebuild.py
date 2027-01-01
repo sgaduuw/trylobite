@@ -13,7 +13,7 @@ from tools import fs
 
 def test_the_tests_own_programs_are_every_source_beside_them():
     found = {p.name for p in kernel.own_sources()}
-    assert {"tstcrypto.tst", "rrandom.rs", "dnsd.tc", "crash.s"} <= found
+    assert {"tstcrypto.tst", "tstrandom.tst", "dnsd.tc", "crash.s"} <= found
     assert found == {
         p.name
         for p in kernel.ROOT.joinpath("tests").iterdir()

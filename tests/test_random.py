@@ -1,5 +1,5 @@
 """The kernel's entropy pool (docs/kernel.md, Random numbers), from a
-program drawing on it (tests/rrandom.rs): with the entropy source seeded,
+program drawing on it (tests/tstrandom.tst): with the entropy source seeded,
 the clock fixed and the same disk, runs repeat exactly; otherwise they do
 not; the interrupts a run takes change what it draws; and the bytes look
 like random ones."""
@@ -20,7 +20,7 @@ from tests.kernel import (
     run_image,
 )
 
-RRANDOM = ROOT / "tests" / "rrandom.rs"
+TSTRANDOM = ROOT / "tests" / "tstrandom.tst"
 CLOCK = 1_800_000_000  # a fixed time of day, so that runs repeat
 
 
@@ -31,7 +31,7 @@ def shell():
 
 @pytest.fixture(scope="module")
 def disk():
-    return bin_disk(programs=(RRANDOM,))
+    return bin_disk(programs=(TSTRANDOM,))
 
 
 def draws(shell, disk, tmp_path_factory, seed=None, typed="x"):
@@ -42,7 +42,7 @@ def draws(shell, disk, tmp_path_factory, seed=None, typed="x"):
     shutil.copy(path, copy)
     result = run_image(
         shell,
-        input=f"rrandom\n{typed}\n",
+        input=f"tstrandom\n{typed}\n",
         disk=(copy, blocks),
         max_steps=200_000_000,
         seed=seed,

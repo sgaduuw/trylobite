@@ -1,6 +1,6 @@
 """Permissions: the file server checks each call against the mode, owner
 and group of what it touches (servers/fsd, docs/filesystem.md), for
-the user the calling process runs as (tests/asuser.rs makes one that is
+the user the calling process runs as (tests/asuser.tst makes one that is
 not root)."""
 
 import re
@@ -10,12 +10,12 @@ import pytest
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tools.fs import Filesystem
 
-ASUSER = ROOT / "tests" / "asuser.rs"
-MKMODE = ROOT / "tests" / "mkmode.rs"
-SUBSTGRAB = ROOT / "tests" / "substgrab.rs"
-MODEGRAB = ROOT / "tests" / "modegrab.rs"
-DIRGRAB = ROOT / "tests" / "dirgrab.rs"
-DROPWRITE = ROOT / "tests" / "dropwrite.rs"
+ASUSER = ROOT / "tests" / "asuser.tst"
+MKMODE = ROOT / "tests" / "mkmode.tst"
+SUBSTGRAB = ROOT / "tests" / "substgrab.tst"
+MODEGRAB = ROOT / "tests" / "modegrab.tst"
+DIRGRAB = ROOT / "tests" / "dirgrab.tst"
+DROPWRITE = ROOT / "tests" / "dropwrite.tst"
 
 
 @pytest.fixture(scope="module")

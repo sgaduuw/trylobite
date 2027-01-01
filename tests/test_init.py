@@ -413,7 +413,7 @@ WAITED = 3_250_000 if CHECKED else 2_250_000
 
 def test_init_kills_a_program_that_ignores_sigterm():
     # Ready before the shell exits: until then SIGTERM would end it.
-    programs = (ROOT / "tests" / "svcterm.rs",)
+    programs = (ROOT / "tests" / "svcterm.tst",)
     result = boot("/bin/svcterm -i\n", input="sleep 2000000\nexit\n", programs=programs)
     assert result.exit_code == 0, result.console
     assert "trylobite: process 4 killed\n" in result.console

@@ -11,7 +11,7 @@ from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tools import fs
 from tools.fs import Filesystem
 
-FILL = ROOT / "tests" / "fill.rs"
+FILL = ROOT / "tests" / "fill.tst"
 
 
 @pytest.fixture(scope="module")

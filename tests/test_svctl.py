@@ -9,9 +9,9 @@ import pytest
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tools.fs import Filesystem, enable_text, put_shipped
 
-SVCASK = ROOT / "tests" / "svcask.rs"
-SVCWHO = ROOT / "tests" / "svcwho.rs"
-SVCTERM = ROOT / "tests" / "svcterm.rs"
+SVCASK = ROOT / "tests" / "svcask.tst"
+SVCWHO = ROOT / "tests" / "svcwho.tst"
+SVCTERM = ROOT / "tests" / "svcterm.tst"
 CRASH = ROOT / "tests" / "crash.s"
 E_PERM, E_INVAL, E_NOENT, E_FAULT = -21, -10, -5, -12  # include/layout.s
 ADA = "ada:x:1000:100:Ada:/etc:/bin/sh\n"
