@@ -1,4 +1,4 @@
-// Users and groups, as crates/trystd's users has them: the ids a process
+// Users and groups: the ids a process
 // runs as, which the kernel keeps, and the names for them, which
 // /etc/passwd and /etc/group give and the kernel never reads.
 

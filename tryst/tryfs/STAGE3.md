@@ -25,7 +25,7 @@ A list entry is one line, `` - `name` ``, then what the test needs.
   a negative block itself (the panic_negative_*.tst programs).
 - `an_index_past_a_word_aborts_in_tests` (consts.rs): the same.
 - `typed_views_equal_the_raw_constants` (written by
-  crates/trystd/build.rs into the layout.rs it generates): the usize and
+  crates/tryfs/build.rs into the layout.rs it generates): the usize and
   Word views of include/layout.s's numbers equal the raw ones.
   layout.tst (tools/layout-tst) holds each number once, a Word, so there
   are no views to compare.

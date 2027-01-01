@@ -1,7 +1,7 @@
 """The Rust toolchain the build pins, and cargo's environment for it.
 
 rust-toolchain.toml names an exact release, so that every machine builds
-the same Rust programs and kernel, and `make benchmark` counts the same
+the same kernel and cryptography, and `make benchmark` counts the same
 steps everywhere: another rustc means another LLVM, other code, and
 another count. rustup reads the file in the repository (the kernel's
 crate) and in each program's project, which gets a copy of it (fs.py),
@@ -98,7 +98,7 @@ def check(info: dict[str, str]) -> None:
         os.environ["_TRYLOBITE_RUSTC_WARNED"] = "1"
         print(
             f"warning: rustc {have} is not the {want} rust-toolchain.toml pins:"
-            " the Rust programs, and step counts, will differ from other machines",
+            " programs, and step counts, will differ from other machines",
             file=sys.stderr,
         )
 
@@ -166,7 +166,7 @@ def cargo_env(cwd: Path, target_dir: Path) -> tuple[dict[str, str], Path]:
 
 def crate_hashes(messages: str) -> dict[str, str]:
     """Each crate of a build by the hash cargo gave it, from the
-    artifacts its JSON messages name (libtrystd-HASH.rlib): the IR
+    artifacts its JSON messages name (libtrycrypto-HASH.rlib): the IR
     beside another build's crate of the same name, built with other
     settings, names other symbols."""
     hashes: dict[str, str] = {}

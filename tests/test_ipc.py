@@ -25,6 +25,7 @@ from tests.kernel import (
     wait_for,
 )
 from tests.test_files import PUTN, L, said
+from tests.test_signals import RECV_WORD
 from tests.test_spawnw import BIG, disk_blocks, loadw, read_into, spawnw_from_window_0
 from tools.fs import program_file
 
@@ -65,6 +66,24 @@ def printed(*registers: str) -> str:
         for i in range(len(registers))
     )
     return saves + prints
+
+
+@pytest.mark.parametrize("value", [2**33 + 5, -(2**33) - 5])
+def test_a_message_past_32_bits_crosses_whole(value):
+    # To a receiver asleep in recv, which the child's wait sees to, and
+    # through the mailbox, as init sends to itself.
+    send = f"li a0, SYS_SEND\n        li a1, 0\n        li a2, {value}\n        sys"
+    child = f"""
+        .gp   USER_GP
+        li    t0, 3000
+1:      addi  t0, t0, -1
+        bgtz  t0, 1b
+        {send}
+        li    a1, 0
+        li    a0, SYS_EXIT
+        sys"""
+    result = run(report(spawn(1, "s1"), RECV_WORD, send, RECV_WORD), child)
+    assert said(result) == [1, value, 0, value]
 
 
 # A server that answers each call with (the caller, w1 + w2, w3 * w4, 99)

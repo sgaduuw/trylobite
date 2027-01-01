@@ -6,10 +6,9 @@
 // goes through a leaf of servers/ipd/ipd.s, as the network server's
 // receive does, and so does the clock, a CSR, which Tryst has no builtin
 // to read. The server catches no signals, so no call comes back with
-// E_INTR, which the Rust's trysys made again.
+// E_INTR.
 //
-// Where the Rust's trysys passed fewer words than a call takes, it passed
-// 0 for the rest, and so does each call this module makes. The ones the
+// Each call this module makes passes 0 for the words it does not use. The ones the
 // server makes through trysrv, and heap.tst's brk, pass only the words
 // they name, so the other registers hold whatever was there: harmless,
 // since the kernel reads no more of a call's words than it takes.

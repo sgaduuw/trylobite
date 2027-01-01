@@ -8,6 +8,7 @@ import shutil
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.test_files import L
 from tools import fs
 
 ARGS = ROOT / "tests" / "tstargs.tst"
@@ -43,6 +44,46 @@ def test_a_panic_is_said_on_standard_error_and_ends_the_program(shell):
     code = fs.L["RUST_PANIC"]
     assert said(shell, "tstpanic > out\ncat out\n", on) == (
         f"$ tstpanic > out\nindex out of bounds\nsh: exit {code}\n$ cat out\n$ \n"
+    )
+
+
+# A Rust function with an index that is always out of bounds, and the program
+# that calls it.
+RUST_PANIC = """\
+#![no_std]
+#[unsafe(no_mangle)]
+pub extern "C" fn tst_past(at: *const u8, n: usize) -> usize {
+    // SAFETY: the caller's n trytes.
+    let s = unsafe { core::slice::from_raw_parts(at, n) };
+    s[n].into()
+}
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    loop {}
+}
+"""
+CALLS_IT = """\
+extern fn tst_past(s: [Tryte]) -> Word;
+pub fn run(argc: Word, argv: Word) -> Word {
+    // SAFETY: it reads only what it is lent.
+    unsafe { tst_past("abc") }
+}
+"""
+
+
+def test_a_panic_in_linked_rust_ends_the_program(shell, tmp_path, monkeypatch):
+    # By lib/tryst-rust.s's abort, which the translated panic calls.
+    rust, source = tmp_path / "past.rs", tmp_path / "tstpast.tst"
+    rust.write_text(RUST_PANIC)
+    source.write_text(CALLS_IT)
+    disk, blocks = bin_disk()  # first: its programs need the cryptography
+    monkeypatch.setattr(fs, "TRYST_RUST", rust)
+    made = fs.Filesystem.load(disk)
+    made.write_trytes("/bin/tstpast", fs.program_file(fs.assemble(source)))
+    made.save(disk)
+    code = fs.L["RUST_PANIC"]
+    assert said(shell, "tstpast\n", (disk, blocks)) == (
+        f"$ tstpast\nsh: exit {code}\n$ \n"
     )
 
 
@@ -215,18 +256,18 @@ CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
 
 @pytest.mark.parametrize("name", PORTED)
 def test_the_program_on_the_disk_is_the_tryst_one(name):
-    # The tests here and those of the Rust programs run what this names.
+    # The tests run what this names.
     home = (ROOT / name).parent
     assert ROOT / name / "main.tst" in fs.program_sources(home)
 
 
-def test_errors_are_said_in_the_words_of_the_rust_trystd():
-    rust = (ROOT / "crates/trystd/src/io.rs").read_text()
-    tryst = (ROOT / "tryst/trystd/error.tst").read_text()
-    want = dict(re.findall(r'sys::(E_\w+) => "([^"]+)"', rust))
-    have = dict(re.findall(r'^ +(E_\w+) => o\.write\("([^"]+)"\)', tryst, re.M))
-    assert len(want) >= 25
-    assert have == want
+def test_every_error_has_words_of_its_own():
+    text = (ROOT / "tryst/trystd/error.tst").read_text()
+    said = dict(re.findall(r'^ +(E_\w+) => o\.write\("([^"]+)"\)', text, re.M))
+    assert {L[name] for name in said} == {
+        n for name, n in L.items() if name.startswith("E_")
+    }
+    assert len({*said.values(), "system error"}) == len(said) + 1
 
 
 @pytest.mark.parametrize("length", [1, CHUNK - 2, CHUNK - 1, CHUNK, 2 * CHUNK + 5])

@@ -108,7 +108,7 @@
 # file server and the kernel's Tryst with their debug asserts (--checks to
 # tools/server.py and tools/kernel.py), which a build without leaves out
 # entirely; FSD_CHECKS=1 uv run pytest tests against those too. Building
-# the Rust programs needs rustup, which installs the Rust that rust-toolchain.toml pins
+# the cryptography needs rustup, which installs the Rust that rust-toolchain.toml pins
 # (tools/toolchain.py), and so does the kernel: build kernel/trykern.s,
 # servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
 # servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s,
@@ -127,7 +127,7 @@ FSD_CHECKS ?=
 
 KERNEL_RUST := kernel/trykern.s
 KERNEL_TRYST := kernel/kernel-tryst.s
-KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') crates/trystd/build.rs include/layout.s
+KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') crates/tryfs/build.rs include/layout.s
 FSD_TRYST := servers/fsd/fsd-tryst.s
 DISKD_TRYST := servers/diskd/diskd-tryst.s
 NETD_TRYST := servers/netd/netd-tryst.s
@@ -148,7 +148,7 @@ PROGRAMS := $(shell tools/fs.py programs bin)
 # running the machine (fsck, ifconfig). They go in /sbin.
 SYSTEM := $(shell tools/fs.py programs sbin)
 # The modules beside a program's main file, such as bin/sh/'s.
-MODULES := $(shell find bin sbin -mindepth 2 -type f \( -name "*.rs" -o -name "*.tst" \))
+MODULES := $(shell find bin sbin -mindepth 2 -type f -name "*.tst")
 # What a program can include, import or link against.
 SOURCES := $(shell find lib crates include tryst/octets tryst/tryssh tryst/trystd -type f -not -path '*/target/*') \
 	$(wildcard tryst/tryfs/*.tst) tryst/tryfs/layout.tst

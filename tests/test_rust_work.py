@@ -1,4 +1,4 @@
-"""Where Rust programs are built (tools/fs.py): a directory for each
+"""Where the Rust that programs link is built (tools/fs.py): a directory for each
 checkout, so that two checkouts of the repository (agents' worktrees) on
 one machine do not build each other's sources, or pick up each other's IR."""
 
@@ -125,14 +125,11 @@ def build_waits_for_the_lock(work, start, monkeypatch, module):
     thread.join(10)
 
 
-# A program in Rust, and the Rust a Tryst program links: each takes the lock
-# in a place of its own (tools/fs.py, assemble and tryst_rust).
-@pytest.mark.parametrize("program", ["refused/rsecs.rs", "tstcrypto.tst"])
-def test_a_program_build_waits_for_its_directory(program, tmp_path, monkeypatch):
+def test_a_program_build_waits_for_its_directory(tmp_path, monkeypatch):
     monkeypatch.setenv("TRYLOBITE_RUST_DIR", str(tmp_path))
     build_waits_for_the_lock(
         tmp_path,
-        lambda: fs.assemble(fs.ROOT / "tests" / program),
+        lambda: fs.assemble(fs.ROOT / "tests" / "tstcrypto.tst"),
         monkeypatch,
         fs,
     )

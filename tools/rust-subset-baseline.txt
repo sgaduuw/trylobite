@@ -10,18 +10,5 @@
 # a reason.
 #
 # PATH<TAB>RULE<TAB>COUNT
-crates/trystd/src/fs.rs	int-binary	11
-crates/trystd/src/io.rs	int-binary	15
-crates/trystd/src/lib.rs	int-binary	2
-crates/trystd/src/net.rs	int-binary	24
-crates/trystd/src/os.rs	int-binary	2
-crates/trystd/src/process.rs	int-binary	5
-crates/trystd/src/signal.rs	int-binary	4
-crates/trystd/src/sync.rs	alloc-other	1
-crates/trystd/src/sync.rs	int-binary	6
-crates/trystd/src/sys.rs	int-binary	5
-crates/trystd/src/thread.rs	alloc-other	3
-crates/trystd/src/thread.rs	int-binary	2
-crates/trystd/src/time.rs	int-binary	27
 kernel/rust/trykern/src/random.rs	unsafe-no-safety	1
 kernel/rust/trykern/src/word.rs	int-binary	5

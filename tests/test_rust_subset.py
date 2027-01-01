@@ -121,12 +121,10 @@ def test_std_only_module_files_skip_int_binary():
 
 
 def test_host_only_test_files_stay_out(tmp_path):
-    # A tests/*.rs of the repository is a guest program, and there is none
-    # today, so the cases are built on a synthetic tree: a crate's own tests/
-    # directory runs under cargo test, and so do tests.rs and *_tests.rs.
+    # A crate's own tests/ directory runs under cargo test, and so do
+    # tests.rs and *_tests.rs.
     for name in (
-        "tests/guest.rs",
-        "tests/sub/deep.rs",
+        "crates/x/src/lib.rs",
         "crates/x/tests/it.rs",
         "crates/x/src/tests.rs",
         "crates/x/src/io_tests.rs",
@@ -137,21 +135,7 @@ def test_host_only_test_files_stay_out(tmp_path):
         path.write_text("")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
-    assert subset.scope_files(tmp_path) == ["tests/guest.rs"]
-
-
-def test_guest_program_module_directory_is_in_scope(tmp_path):
-    # tools/fs.py builds a guest test program, tests/NAME.rs, with the
-    # modules in tests/NAME/ beside it (program_parts), so a guest
-    # program's modules run inside the system and follow the subset like
-    # the program itself.
-    for name in ("tests/prog.rs", "tests/prog/part.rs"):
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("mod part;\n" if name == "tests/prog.rs" else "")
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
-    assert subset.scope_files(tmp_path) == ["tests/prog.rs", "tests/prog/part.rs"]
+    assert subset.scope_files(tmp_path) == ["crates/x/src/lib.rs"]
 
 
 def test_scope_drops_module_files_gated_on_test(tmp_path):
@@ -300,4 +284,4 @@ def test_the_document_names_every_i32_signature():
     }
     assert {name for name in found if f"`{name}`" not in doc} == set()
     said = int(re.search(r"These (\d+) definitions", doc)[1])
-    assert said == len(found) + 2  # trystd's main and entry
+    assert said == len(found)

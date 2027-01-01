@@ -29,8 +29,7 @@ program: `put` given an image assembled by `detrytus asm` (a .dti file)
 stores it as a program file in /bin (in /sbin if its program's
 directory is in one named sbin), where the shell finds it, and
 given a .s file assembles it first, or a Trice .tc file builds it
-first, linked with the .tc files it imports, or a Rust .rs file builds
-it with cargo and `detrytus ll` (docs/rust.md), or a Tryst .tst file
+first, linked with the .tc files it imports, or a Tryst .tst file
 with `detrytus tryst` (docs/tryst.md) (with $DETRYTUS, or
 detrytus on the PATH). Paths start at the
 root, with or without a leading slash.
@@ -704,19 +703,13 @@ def libraries(source: Path) -> list[Path]:
 
 ROOT = Path(__file__).resolve().parent.parent
 RUST_TARGET = "riscv32imac-unknown-none-elf"
-# The crates are named through `root`, a link to ROOT in each cargo project
+# The crate is named through `root`, a link to ROOT in the cargo project
 # (toolchain.link_root): cargo hashes a path dependency outside the project
 # by its absolute path, which would make a build differ with the checkout.
-TRYSTD = "root/crates/trystd"  # the system library, a crate
-# Libraries a program may use besides trystd, each added to its project
-# only when its source names it (`trynum::`), so a tool that does not
-# pays nothing to build them: the dependency line for each.
-# The crates.io dependencies, all trycrypto's, are locked in CRATES_LOCK,
-# which every program project that uses it starts from.
-LIBRARIES = {
-    "trycrypto": 'path = "root/crates/trycrypto"',
-    "trynum": 'path = "root/crates/trynum"',
-}
+# Its crates.io dependencies are locked in CRATES_LOCK, which the project
+# starts from. They are built for size: at "s", LLVM unrolls the 32-bit
+# limb products of curve25519-dalek's scalar multiplication into 24,000
+# trytes.
 CRATES_LOCK = ROOT / "crates" / "trycrypto" / "Cargo.lock"
 _CARGO_TOML = """\
 [package]
@@ -729,26 +722,20 @@ path = "{source}"
 crate-type = ["staticlib"]
 
 [dependencies]
-trystd = {{ path = "{trystd}" }}
-{libraries}
+trycrypto = {{ path = "root/crates/trycrypto" }}
+
 [profile.release]
 opt-level = "s"
 panic = "abort"
 codegen-units = 1
-{profiles}"""
 
-
-# The curve arithmetic built for size: at "s", LLVM unrolls the 32-bit
-# limb products of curve25519-dalek's scalar multiplication into 24,000
-# trytes.
-_CRYPTO_PROFILES = """
 [profile.release.package."*"]
 opt-level = "z"
 """
 
 
 def rust_work_dir(slot: str = "") -> Path:
-    """Where this checkout builds Rust programs (toolchain.work_dir)."""
+    """Where this checkout builds the Rust programs link (toolchain.work_dir)."""
     return toolchain.work_dir("rust", slot, ROOT)
 
 
@@ -764,38 +751,24 @@ def rust_lock():
     return toolchain.locked(rust_dir())
 
 
-def rust_ir(source: Path) -> list[Path]:
-    """The LLVM IR rustc writes for a Rust program and for core, built
-    from source with it (detrytus docs/rust.md): the program's module
-    first. Builds share a target directory, so core is built once."""
+def rust_ir() -> list[Path]:
+    """The LLVM IR rustc writes for TRYST_RUST, for core, built from source
+    with it (detrytus docs/rust.md), and for each crate it brings in: its
+    own module first."""
     cargo = shutil.which("cargo")
     if cargo is None:
         raise FsError("no cargo to build Rust with")
     work = rust_dir()
-    name = re.sub(r"\W", "_", program_name(source)).lower()
+    name = TRYST_RUST.stem.replace("-", "_")
     project = work / name
     project.mkdir(parents=True, exist_ok=True)
     toolchain.link_root(project)
-    used = libraries_used(source)
-    crypto = "trycrypto" in used
-    (project / "Cargo.toml").write_text(
-        _CARGO_TOML.format(
-            name=name,
-            source=source.resolve(),
-            trystd=TRYSTD,
-            libraries="".join(f"{n} = {{ {LIBRARIES[n]} }}\n" for n in used),
-            profiles=_CRYPTO_PROFILES if crypto else "",
-        )
-    )
+    toml = _CARGO_TOML.format(name=name, source=TRYST_RUST)
+    (project / "Cargo.toml").write_text(toml)
     # The locked versions: cargo keeps every entry of the lock that the
-    # project needs and only adds the project itself, so a program is
-    # built from exactly the crates the repository names, checksums and
-    # all.
-    lock = project / "Cargo.lock"
-    if crypto:
-        lock.write_bytes(CRATES_LOCK.read_bytes())
-    else:
-        lock.unlink(missing_ok=True)
+    # project needs and only adds the project itself, so it is built from
+    # exactly the crates the repository names, checksums and all.
+    (project / "Cargo.lock").write_bytes(CRATES_LOCK.read_bytes())
     # The pinned toolchain: rustup reads the copy here (tools/toolchain.py).
     (project / "rust-toolchain.toml").write_text(toolchain.TOOLCHAIN_FILE.read_text())
     env, target = toolchain.cargo_env(project, work / "target")
@@ -806,7 +779,7 @@ def rust_ir(source: Path) -> list[Path]:
     # Cleaned first, so its IR is written afresh: a build cargo thinks is
     # up to date writes none.
     clean = ["clean", "--quiet", "-p", name]
-    build = ["build", "--quiet", "-Zbuild-std=core,alloc", "--message-format=json"]
+    build = ["build", "--quiet", "-Zbuild-std=core", "--message-format=json"]
     started = time.time() - 1  # file times may be coarse
     for command in (clean, build):
         done = subprocess.run(
@@ -826,21 +799,18 @@ def rust_ir(source: Path) -> list[Path]:
     program, core = ir(name), ir("core")
     if program is None or core is None:
         found = ", ".join(sorted(p.name for p in release.rglob("*.ll"))) or "none"
-        raise FsError(f"cargo left no LLVM IR for {source} (in {release}: {found})")
-    # The program first, then core, alloc, trystd and, for a program
-    # using a library, every crate it brought in that left IR for the
-    # target (proc macros and build scripts run on the host and leave
-    # none). Not compiler_builtins, which build-std makes: the runtime in
-    # lib/rust-start.s and detrytus' own helpers stand in for it.
-    skip = {name, "core", "alloc", "trystd", "compiler_builtins"}
-    rest = ["alloc", "trystd", *sorted(set(hashes) - skip)]
+        raise FsError(f"cargo left no LLVM IR for {name} (in {release}: {found})")
+    # Every other crate that left IR for the target (proc macros and build
+    # scripts run on the host and leave none). Not compiler_builtins, which
+    # build-std makes: lib/tryst-rust.s and detrytus' own helpers stand in
+    # for it.
+    rest = sorted(set(hashes) - {name, "core", "compiler_builtins"})
     return [program, core, *filter(None, (ir(c) for c in rest))]
 
 
 # What a program is written in, by its file's suffix. Where a directory
-# has more than one main file, the first of these is the program: Tryst
-# before the Rust it is being ported from.
-PROGRAM_SUFFIXES = (".tst", ".rs", ".tc", ".s")
+# has more than one main file, the first of these is the program.
+PROGRAM_SUFFIXES = (".tst", ".tc", ".s")
 
 
 def program_sources(home: Path) -> list[Path]:
@@ -857,29 +827,21 @@ def program_sources(home: Path) -> list[Path]:
 def program_name(source: Path) -> str:
     """A program's name on the disk: its directory's for a main file
     (bin/ls/main.tst is ls), else its file's without the suffix (a test's
-    own program, tests/NAME.rs)."""
+    own program, tests/NAME.tst)."""
     return source.parent.name if source.stem == "main" else source.stem
 
 
 def program_dir(source: Path) -> Path:
     """The directory a program is one of: bin/ for bin/ls/main.tst, whose
-    own directory holds it and its modules, tests/ for tests/NAME.rs."""
+    own directory holds it and its modules, tests/ for tests/NAME.tst."""
     return source.parent.parent if source.stem == "main" else source.parent
 
 
 def program_parts(source: Path) -> Path:
     """Where a program's modules are: its own directory for a main file
     (bin/sh/), the directory named like the file beside it for any other
-    (tests/NAME/ for tests/NAME.rs)."""
+    (tests/NAME/ for tests/NAME.tst)."""
     return source.parent if source.stem == "main" else source.with_suffix("")
-
-
-def libraries_used(source: Path) -> list[str]:
-    """The LIBRARIES a program names, in the file itself or in its
-    modules (program_parts)."""
-    files = [source, *sorted(program_parts(source).glob("**/*.rs"))]
-    text = "".join(f.read_text() for f in files if f.is_file())
-    return [n for n in LIBRARIES if re.search(rf"\b{n}::", text)]
 
 
 def layout_module(values: dict[str, int]) -> str:
@@ -922,11 +884,14 @@ TRYST_RUST = ROOT / "lib" / "tryst-crypto.rs"
 
 
 def tryst_rust(binary: str, names: list[str], out: Path) -> None:
-    """Translate what the functions `names` of TRYST_RUST reach."""
+    """Translate what the functions `names` of TRYST_RUST reach. Nothing
+    maps the binary floating point coprocessor, so code that would use it,
+    from core as much as from the crates, must not build
+    (docs/rust-subset.md, float)."""
     roots = [word for name in names for word in ("--root", name)]
     with rust_lock():
         command = [binary, "ll", "--no-binary-float", *roots]
-        command += [*map(str, rust_ir(TRYST_RUST)), "-o", str(out)]
+        command += [*map(str, rust_ir()), "-o", str(out)]
         done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode != 0:
         raise FsError(done.stderr.strip())
@@ -978,29 +943,19 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
 
 def assemble(source: Path) -> bytes:
     """The image detrytus makes of a program's source: `detrytus asm` for
-    assembly, `detrytus ll` of rustc's IR for Rust (.rs), `detrytus
-    tryst` and then `asm` for Tryst (.tst, tryst_host), and for Trice
+    assembly, `detrytus tryst` and then `asm` for Tryst (.tst,
+    tryst_host), and for Trice
     (.tc) `detrytus link` of the program with the Trice files it imports,
     each compiled on its own (detrytus docs/linker.md), so the program
     carries only the library functions it calls."""
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     if binary is None:
         raise FsError("no detrytus command to assemble with: set DETRYTUS")
-    with tempfile.TemporaryDirectory() as work, contextlib.ExitStack() as locks:
+    with tempfile.TemporaryDirectory() as work:
         out = Path(work) / "program.dti"
         if source.suffix == ".tc":
             # The program first: it imports lib/start.s, which places it.
             command = ["link", str(source), *map(str, libraries(source))]
-        elif source.suffix == ".rs":
-            locks.enter_context(rust_lock())
-            includes = [LAYOUT, ROOT / "lib" / "rust-start.s"]
-            # Floats are the machine's own (trynum::Float): nothing maps
-            # the binary coprocessor, so code that would use it, from
-            # core as much as from the program, must not build
-            # (docs/rust-subset.md, float).
-            command = ["ll", "--no-binary-float", *map(str, rust_ir(source))]
-            for include in includes:
-                command += ["--include", str(include)]
         elif source.suffix == ".tst":
             command = ["asm", str(tryst_host(binary, source, Path(work)))]
         else:
@@ -1114,7 +1069,7 @@ def kernel(file: Path) -> bytes:
 
 
 def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
-    """Add a host file: an assembled image, or a .s, .tc, .rs or .tst file built
+    """Add a host file: an assembled image, or a .s, .tc or .tst file built
     here, as a program, anything else as text. A program is named after its
     file without .dti or its PROGRAM_SUFFIXES one (its directory's for a main file,
     program_name) and goes in /bin, made if missing, or in /sbin if its

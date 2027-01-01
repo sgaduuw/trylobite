@@ -8,6 +8,14 @@ under that rule's section; issue #210, design in
 [The guest test programs and `derive-debug`](decisions/2026-12-06-the-guest-test-programs-and-derive-debug.md)
 record the rulings.
 
+Trylobite's own code has moved to Tryst since (`docs/roadmap.md`). The
+Rust left is the kernel's entropy pool (`kernel/rust/trykern`), the
+cryptography and what hands it to Tryst (`crates/trycrypto`,
+`lib/tryst-crypto.rs`), and the host disk tool's filesystem with its
+numbers (`crates/tryfs`, `crates/trynum`). The rules hold for those. What
+the standard library, `trystd`, and the programs kept outside the subset
+went with them ([The Rust library goes](decisions/2027-01-01-the-rust-library-goes.md)).
+
 ## Purpose
 
 trylobite will build itself with its own compiler: a compiler for a
@@ -80,9 +88,7 @@ it crate by crate.
 
 To use them:
 
-- **A crate** depends on `trynum` by path. A program of `bin/`, `sbin/`
-  or `tests/` gets it as it gets `trystd`'s companions, when its source
-  names `trynum::` (`LIBRARIES` in `tools/fs.py`).
+- **A crate** depends on `trynum` by path.
 - **Overflow** wraps into the type's range in a release build, as the
   machine's `wrap` does, and aborts under `debug_assertions`; say which
   is meant with `wrapping_*` or `checked_*`. Division by zero aborts in
@@ -109,11 +115,6 @@ To use them:
   `tools/subset.py` fails a `Cargo.toml` that enables `debug` under
   `[dependencies]`.
 
-- **Floats** are `Float`, the machine's own (detrytus isa.md 7.11), one
-  word each: its operations are the float instructions on detrytus and
-  an exact model of them on the host, held to
-  `tests/ternary_float.py` (`crates/trynum/tests/floats.rs`).
-
 The checker counts binary integer names, not misuse of `usize`: whether
 an `as usize` came from a word is a question of types, which a parse
 cannot answer. That part of the rule is checked by review until code is
@@ -129,15 +130,15 @@ last after #223 (2026-12-18).
 | Rule | Counts | Standing | Why | Instead | Today |
 |---|---|---|---|---|---|
 | `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 0 |
-| `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point), and trylobite does not map it (docs/kernel.md); printing them takes a seventh of the `core` items trylobite reaches (The measurement). The rule sees the source only, not what `core` brings in (`Duration::as_secs_f64`): every build passes `detrytus ll --no-binary-float`, which refuses any code that would use the coprocessor, and that is the guarantee (`tests/test_float.py`, `rsecs`) | trynum's `Float`, the machine's ternary floats; or ternary fixed point, or a `Word` count of small units | 0 |
+| `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point), and trylobite does not map it (docs/kernel.md); printing them takes a seventh of the `core` items trylobite reaches (The measurement). The rule sees the source only, not what `core` brings in (`Duration::as_secs_f64`): every build passes `detrytus ll --no-binary-float`, which refuses any code that would use the coprocessor, and that is the guarantee (`tests/test_float.py`) | ternary fixed point, or a `Word` count of small units | 0 |
 | `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 445 in 31 files |
-| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | `say!`, `sayln!`, `esay!` and `esayln!` (Printing, below) | 0 |
+| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | write the text as bytes, as `Word::write_decimal` does (Printing, below) | 0 |
 | `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 0 |
 | `derive-debug` | each `Debug` in a `#[derive(...)]` | `Debug` only in the host test build, as `#[cfg_attr(test, derive(Debug))]`; a plain derive is outside the subset | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` on the type; never a plain derive | 0 |
 | `derive-nonstd` | each derive other than `Clone Copy PartialEq Eq PartialOrd Ord Debug Default Hash` | limited: none allowed today | a procedural derive is a host program the compiler would have to run | write the impl by hand; a derive that earns its place is added here and to the checker | 0; a derive inside `cfg_attr` is not seen (Exemptions) |
 | `asm` | each `asm!`, `global_asm!`, `naked_asm!` | forbidden | none is in use, and assembly already has a home | an assembly file and a call, as now | 0 |
-| `const-generic` | each const generic parameter whose type is not `usize` | limited: `usize` parameters only | simple integer parameters (`trystd::sys::Words<const T: usize>`) are cheap to compile; anything wider brings const evaluation of arbitrary types | a `usize` parameter, or an ordinary argument | 0 |
-| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own; `Arc` only where threads share ownership (Recorded exceptions) | 30 in 9 files |
+| `const-generic` | each const generic parameter whose type is not `usize` | limited: `usize` parameters only | simple integer parameters are cheap to compile; anything wider brings const evaluation of arbitrary types | a `usize` parameter, or an ordinary argument | 0 |
+| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own | 30 in 9 files |
 | `async` | each `async` fn, block or closure, and each `.await` | forbidden | generators and their state machines are compiler work nothing in trylobite needs | blocking calls and explicit state, as the servers do now | 0 |
 | `union` | each `union` item | forbidden | none is in use, and reading one is `unsafe` | an enum, or an explicit conversion of bytes or words | 0 |
 | `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 47 in 13 files |
@@ -152,8 +153,7 @@ Notes on what the rules count:
   is a literal again (`0.0..1.5`). The ABI-forced positions (Exemptions)
   hold in a macro body too: the scan follows `extern ... fn` up to the
   body, takes an `extern { ... }` block as declarations, and skips
-  `#[...]`, so `trystd`'s `main!` and its `extern "C" fn main() -> i32`
-  do not count.
+  `#[...]`.
 - **The panic family's messages are not counted,** a known gap.
   `panic!`, `assert!`, `assert_eq!`, `assert_ne!`, `debug_assert!` and
   `unreachable!` with a format string build `format_args!` as `format!`
@@ -162,11 +162,9 @@ Notes on what the rules count:
   `core::fmt` remains. Outside test code there is one today, in `tryfs`'s
   host-only `mem.rs` (line 147), and none in target code. Review catches
   new ones until the checker counts them.
-- **The `print!` family is counted by name.** `trystd` had its own
-  `print!`, `println!`, `eprint!` and `eprintln!` until #223, which
-  expanded to `format_args!` inside `macro_rules!` bodies the checker
-  does not parse for macro names, so `fmt-macro` counts the four names
-  themselves. A build script's `println!` is std's, and reaches
+- **The `print!` family is counted by name.** Its macros expand to
+  `format_args!` inside `macro_rules!` bodies the checker does not parse
+  for macro names, so `fmt-macro` counts the four names themselves. A build script's `println!` is std's, and reaches
   `core::fmt` as surely as a `write!` does: it counts the same way.
 - **`unsafe extern` blocks** are declarations, not unsafe operations, so
   `unsafe-no-safety` does not count them or the `unsafe fn` inside them.
@@ -201,31 +199,10 @@ Nothing counts these; they are the subset:
 
 ## Printing
 
-Programs print without `core::fmt` through `trystd::io::Line`, a line
-on the stack written at once, and four macros that only sequence its
-`emit` calls (#221):
-
-```rust
-sayln!("total ", n);                       // standard output, a newline after
-esayln!("wc: ", name, ": ", &e);           // standard error; e: io::Error
-say!(line; Pad0(minutes, 2), ":");         // onto a Line of the caller's
-```
-
-What `emit` takes is a piece (`io::Piece`): `&str`, `&[u8]`, `usize`
-(the only binary integer piece, so a bare literal is one), `Word`, `Tryte`,
-`Trit`, `B32` in decimal, `Float` as its shortest decimal, `&io::Error`, and the format values of
-`io::form`, which stand for format strings: `Pad0(piece, width)`
-(`{:0width}`), `Right` and `Left` (`{:>width}`, `{:<width}`), `Tern`
-and `Hept` (balanced ternary and balanced base 27, for words), `Hex`
-and `Oct` (for `B32` only), `Millis` (a `Duration`) and `Octet` (one
-raw byte, since `u8` is not a piece). A type of a program's own
-implements `Piece`. A crate that must run `cargo test` on the host
-cannot depend on trystd, whose language items meet std's there, so it
-writes to an `FnMut(&[u8])` instead, as `Word::write_decimal` does
-(`tryhttp`'s `http_date` did, until httpd moved to Tryst).
-
-`trystd` has no `print!` family, `write_fmt` or `Display` impls since
-#223: `say!` and its kin are the only way it prints.
+Code that has to write a number does so without `core::fmt`, to an
+`FnMut(&[u8])` or into a buffer: `Word::write_decimal` and
+`DWord::write_decimal` in `crates/trynum`, and the rounds of a password
+hash in `crates/trycrypto/src/password.rs`.
 
 ## `derive-debug`
 
@@ -234,65 +211,20 @@ dependency on the formatting machinery the subset otherwise forbids. The
 design left the call to the builder: keep it for tests only, or forbid
 it.
 
-What it costs today:
-
-- **49 derives in 14 files** (the baseline), most in `trystd` (`fs.rs` 10,
-  `net.rs` 8), the rest in `tryhttp` and `bin/sh`, both gone since.
-- **No code at run time.** Not one `Debug` impl of a trylobite type
-  survives pruning in any of the 67 translations measured (The
-  measurement), and none of the 57 `fmt` functions those translations
-  keep is reached from one. Panics abort before they format
-  (`-Cpanic=immediate-abort`), so `.unwrap()` on a `Result` does not
-  reach its error's `Debug` at run time either.
-- **But a compile-time bound.** `Result::unwrap` and `Result::expect`
-  need `E: Debug` whatever pruning later does, and so do `{:?}` and
-  `assert_eq!`. The subset compiler builds crates, not pruned programs,
-  so every such bound needs `core::fmt::Debug`, `Formatter` and its
-  builders.
-
-**The audit.** To see which derives non-test code needs, every one of
-the 58 the baseline then counted was removed and every non-test target
-built (2026-12-06, after the print-family change; one of the 58 was in
-`tryfs`'s `power.rs`, test code the scope has since left out): the kernel, fsd, ipd, the host disk tool
-(`tools/rust/tryfs`, `cargo check`) and all 64 programs through
-`tools/fs.py`'s `rust_ir`. The kernel, the servers and the host tool
-built at once. The programs failed in one place only: `trystd`'s
-hand-written `impl fmt::Debug for io::Error` (`io.rs`, line 175) formats
-`io::ErrorKind` with `{:?}`. With that one derive put back, all 64
-programs built. So 56 of those 57 derives served only tests (`tryfs`'s 8
-have since moved to `cfg_attr`, #220); the one that does not is
-`io::ErrorKind`'s, held up by `io::Error`'s `Debug`.
-
-The hand-written impls are the same problem under another rule
-(`core-fmt` counts their `fmt::` paths). There are two outside tests:
-`io::Error`'s, which every `.unwrap()` or `.expect()` on an `io::Result`
-needs, and `sync.rs`'s `impl fmt::Debug for PoisonError<T>`, which
-`LOCK.lock().unwrap()` (`thread.rs`, lines 87 and 94) needs.
+An audit of 2026-12-06 removed every derive and built every target: 56 of
+57 served only tests, and no `Debug` impl of a trylobite type survived
+pruning in any program. The one exception, and the hand-written impls that
+`unwrap()` on an `io::Result` or a `LockResult` needed, were `trystd`'s.
 
 **The rule (the owner, 2026-12-06).** `Debug` may exist only in the
 host test build. Write it as `#[cfg_attr(test, derive(Debug))]` on the
 type where it is defined, so `cargo test` gets it and nothing trylobite
 builds does; a plain `derive(Debug)` is outside the subset, and so is any
-`Debug` in code trylobite builds and runs, including its own test
-programs: the guest test programs (`tests/*.rs`) are in scope and follow
-the subset like any other program.
+`Debug` in code trylobite builds and runs.
 A crate whose types other crates' host tests compare (`trynum`) may write
 `#[cfg_attr(any(test, feature = "debug"), derive(Debug))]`, with
 dependents enabling `debug` only in `[dev-dependencies]`, so that `Debug`
 still exists in host test builds only.
-
-1. The 56 derives that only tests need become
-   `#[cfg_attr(test, derive(Debug))]`, each in its crate's migration PR,
-   or go where no test compares the type with `assert_eq!`. Host test
-   code is exempt from the subset, so `assert_eq!` keeps its printed
-   values where they help.
-2. The three outside test code go when the `unwrap()` and `expect()`
-   calls that need them are replaced: `io::ErrorKind`'s derive, and the
-   hand-written `Debug` impls of `io::Error` and `PoisonError`. Under
-   `immediate-abort` those calls never print anything, so a `trystd`
-   helper that aborts on `Err` without the bound (or a `match`) replaces
-   them with no change in behaviour. `core-fmt` reaching zero needs the
-   same replacement, so this is not extra work.
 
 The checker needs one change for this: it counts a plain
 `#[derive(Debug)]` but does not look inside `cfg_attr` at all, so it
@@ -315,28 +247,19 @@ and `derive-debug` is held at its baseline like the others.
   statement is not seen, and that code is counted. Inside a file the
   condition must be exactly `test`: `all(test, ...)`, `any(...)` and
   `not(...)` are not understood there.
-- **Guest test programs are in scope.** The suite's own programs,
-  `tests/*.rs` at the top of the repository (none today: they are Tryst),
-  would run inside the system, so one follows the subset like `bin/` and
-  `sbin/`. `tools/subset.py` picks them by path, `tests/NAME.rs`; a
-  `tests/` directory inside a crate stays host test code, above. A guest
-  program's module directory, `tests/NAME/` beside `tests/NAME.rs`, is
-  built into the program too (`tools/fs.py`), so it is in scope; a
-  `tests/DIR/` with no `tests/DIR.rs` is not.
 - **Derives inside `cfg_attr`.** The checker reads `#[derive(...)]` only;
   a derive written as `#[cfg_attr(..., derive(...))]` is not seen by
   `derive-debug` or `derive-nonstd`, whatever the condition. Use it only
   as `#[cfg_attr(test, derive(...))]`, for tests; review catches the
   rest until the checker learns it.
 - **Host-only code.** `tools/rust/*` is outside the checker's scope (it
-  covers `kernel/rust`, `crates`, `lib`, `servers`, `bin`, `sbin`,
-  and the guest programs `tests/*.rs`).
+  covers `kernel/rust`, `crates`, `lib`, `servers`, `bin` and `sbin`).
   Inside the scope, items under exactly `#[cfg(feature = "std")]`, the
   host build of `tryfs`, are exempt from `int-binary` only, since host
   file sizes and the like are binary; floats, `dyn` and the rest still
   count there. Two files are host-only as a whole, so `EXEMPT` in
   `tools/subset.py` exempts them from `int-binary` and the other rules
-  count there: `crates/trystd/build.rs`, a cargo build script, and
+  count there: `crates/tryfs/build.rs`, a cargo build script, and
   `crates/tryfs/src/mem.rs`, which `tryfs`'s `lib.rs` declares under
   `#[cfg(feature = "std")]` (the checker sees the gate on items inside a
   file, not on a `mod` declaration in another).
@@ -350,14 +273,11 @@ and `derive-debug` is held at its baseline like the others.
   The `extern "C" fn` exemption is wider than the design's ABI call: it
   covers any `extern "C" fn` definition, including the ones trylobite
   defines for its own assembly to call, whose integer types trylobite
-  chose. These 4 definitions have an `i32` or a `u32` in their signatures that no
-  rule counts; they are review items for the kernel and `trystd`
-  migration PRs:
+  chose. These 2 definitions have an `i32` or a `u32` in their signatures that no
+  rule counts:
 
   - `kernel/rust/trykern/src/random.rs`: `rk_random_event`, which has an `i32`, and
-    `rk_random_u32`, which gives a `u32`;
-  - `crates/trystd/src/lib.rs`: `main` in the `main!` macro;
-    `crates/trystd/src/signal.rs`: `entry`.
+    `rk_random_u32`, which gives a `u32`.
 
   So an empty `int-binary` baseline for a crate will not prove it has no
   binary integers: these signatures have to be read.
@@ -430,33 +350,6 @@ the pull request, where review sees it. Otherwise, if a violation is
 right, the rule is wrong for that place: say why in an exemption and
 here.
 
-**Recorded exceptions.** What the libraries and programs keep in the
-baseline after #223, and why (the plans,
-`docs/superpowers/plans/2026-12-08-trystd-migration.md` and
-`docs/superpowers/plans/2026-12-10-programs-trynum.md`):
-
-- **`Arc`, for good** (`alloc-other`): `trystd`'s `sync.rs` (1) and
-  `thread.rs` (3). Threads that
-  share a value need its reference count; written by hand it would be
-  more `unsafe`, which the subset never asks for. `Arc` is allowed
-  where threads share ownership, and nowhere else (ruling 7, agreed by
-  the owner 2026-12-08); a new use is a decision for the owner.
-- **`trystd`'s own binary values** (`int-binary`, 103 in 11 files).
-  Every binary form that had a word twin went in #223, the word forms
-  took std's names, and the library's calls went through trysys (PR 8b).
-  What is left is binary where it meets a binary interface or keeps a
-  binary value inside: `main`'s `i32` exit code (`lib.rs`,
-  `process.rs`), a descriptor or error number kept as an `i32` (`io.rs`,
-  `fs.rs`), IPv4 addresses and ports (`net.rs`), the futex's lock word
-  (`sync.rs`), signal sets as bits (`signal.rs`), the start code's `u32`
-  sleep (`thread.rs`, #223 decision 19), the process number cache
-  (`sys.rs`), `os::State`'s number (`os.rs`), and `Utc`'s calendar,
-  worked out in an `i64` (`time.rs`). A few are public with no word form
-  yet: `io::is_terminal`, `io::terminal_size_of`,
-  `io::Error::raw_os_error`, `os::State::from_raw` and `State::Other`,
-  `Ipv4Addr::to_bits` and `from_bits`, and `sys::Server::new`'s
-  protocol. Each is a change of its own; none is kept for good.
-
 **A merge conflict in the baseline.** When this branch and another both
 touch the baseline, merge main into the branch (never force-push) and
 resolve the conflict by taking either side whole, then run `--update`.
@@ -473,7 +366,9 @@ A one-off, 2026-12-06, on this branch; no tool is committed for it.
 The file server and the IP server were Rust then; both are Tryst now
 ([The Rust fsd removed](decisions/2026-12-22-the-rust-fsd-removed.md),
 #385), and `tools/server.py` builds no Rust, so the script below would
-now have to leave its servers' loop out.
+now have to leave its servers' loop out. Since then the programs moved
+too, and `rust_ir` in `tools/fs.py` builds the cryptography alone: the
+script is the record of what was done, and no longer runs.
 
 **Method.** The pinned toolchain (rustc 1.100.1, `rust-toolchain.toml`)
 and detrytus at `detrytus.rev` (e94591b). The LLVM IR of every Rust
@@ -589,7 +484,7 @@ impl, so `derive-debug` accounts for none of them. The entry points are
 **Floats.** All 23 items of `core::num` are float formatting (Grisu and
 Dragon, with their big-number arithmetic), and 2 more in `core::fmt`
 print floats. One program reached them: `bin/rsqrt`, which since #263
-prints the machine's own floats (trynum's `Float`), so none does now.
+printed the machine's own floats, so none does now.
 
 **What this means for a core of trylobite's own.** It is small. The
 whole of what trylobite reaches, today and with the subset still

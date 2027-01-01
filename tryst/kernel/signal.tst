@@ -1,8 +1,8 @@
 // Signals (docs/kernel.md, Signals): POSIX's, kept small. The kernel keeps, for
 // each process, the signals sent and not yet taken (PCB_SIGPEND), which it
 // catches and which it ignores, and one entry point for every caught signal
-// (PCB_SIGENTRY); which handler runs for which signal is the program's business
-// (trystd's signal table). Each thread has its own mask of blocked signals
+// (PCB_SIGENTRY); which handler runs for which signal is the program's business.
+// Each thread has its own mask of blocked signals
 // (PCB_SIGMASK). A set is a binary number, signal s its bit 2^s.
 //
 // Sending (post) marks the signal pending and sets PCB_SIGNOTE in every thread

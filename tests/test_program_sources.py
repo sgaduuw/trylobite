@@ -22,23 +22,23 @@ def names(home):
     return [str(p.relative_to(home)) for p in fs.program_sources(home)]
 
 
-def test_tryst_is_built_before_the_rust_beside_it(tmp_path):
-    tree(tmp_path, "a/main.rs", "a/main.tst", "b/main.rs", "c/main.s", "c/main.tc")
-    assert names(tmp_path) == ["a/main.tst", "b/main.rs", "c/main.tc"]
+def test_tryst_is_built_before_what_is_beside_it(tmp_path):
+    tree(tmp_path, "a/main.s", "a/main.tst", "b/main.s", "c/main.s", "c/main.tc")
+    assert names(tmp_path) == ["a/main.tst", "b/main.s", "c/main.tc"]
 
 
 def test_a_directory_without_a_main_file_is_no_program(tmp_path):
-    tree(tmp_path, "a/other.rs", "b/main.txt", "c/main.rs", "main.rs", "d/e/main.rs")
-    assert names(tmp_path) == ["c/main.rs"]
+    tree(tmp_path, "a/other.s", "b/main.rs", "c/main.s", "main.s", "d/e/main.s")
+    assert names(tmp_path) == ["c/main.s"]
 
 
 def test_programs_come_by_path_as_text(tmp_path):
-    tree(tmp_path, "b/main.tst", "ssh-keygen/main.rs", "ssh/main.rs", "a/main.s")
+    tree(tmp_path, "b/main.tst", "ssh-keygen/main.s", "ssh/main.s", "a/main.s")
     assert names(tmp_path) == [
         "a/main.s",
         "b/main.tst",
-        "ssh-keygen/main.rs",
-        "ssh/main.rs",
+        "ssh-keygen/main.s",
+        "ssh/main.s",
     ]
 
 

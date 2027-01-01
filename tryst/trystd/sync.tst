@@ -1,5 +1,5 @@
 // A lock for threads (thread.tst): a word that is free, taken, or taken
-// with a thread asleep waiting for it, as crates/trystd's RawLock is. A
+// with a thread asleep waiting for it. A
 // thread that finds it taken sleeps in the kernel on the word itself
 // (FUTEX_WAIT_WORD, docs/kernel.md, Threads), and the holder wakes one
 // when it lets go, so a lock held long costs its waiters nothing. It
@@ -65,7 +65,7 @@ impl RawLock {
 }
 
 // Where threads sleep until another says that what they wait for may be
-// there, as crates/trystd's Condvar. One in a static, beside its lock.
+// there. One in a static, beside its lock.
 pub struct Condvar {
     seq: AtomicWord, // counts the notifies
 }

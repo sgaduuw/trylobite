@@ -5,10 +5,7 @@
 // servers/fsd/fs_tryst.s's, and fs_tmove and fs_tfill servers/fsd/fs_tcopy.s's,
 // the host's part for Tryst alone.
 //
-// A Rust server passes a call's words through six words at tp
-// (lib/rust-sys.s, crates/trysys), since its 32-bit target would cut a
-// word in a register.
-// A Tryst word is a register, so fs_syscall takes the call in a0 to a5 as
+// fs_syscall takes the call in a0 to a5 as
 // the kernel does, and leaves a0 to a5 in fs_sysw, where `more` reads them.
 //
 // An address here is a Word, as the Rust's `*const u8`: a buffer's or a

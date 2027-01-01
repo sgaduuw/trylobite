@@ -28,11 +28,6 @@ ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "tools" / "rust-subset-baseline.txt"
 # tools/ is not here: what is Rust there runs on the host.
 SCOPE_DIRS = ("kernel/rust", "crates", "lib", "servers", "bin", "sbin")
-# The suite's own programs: tests/NAME.rs, built for detrytus and run inside
-# the system. The owner's rule (2026-12-06) is that in-system tests follow
-# the subset, so these are checked although they sit under a tests/ path.
-GUEST_TEST_PROGRAM = re.compile(r"tests/[^/]+\.rs")
-
 _CRYPTO = (
     "converts at a crates.io cryptography crate's interface "
     "(spec: The cryptography boundary)"
@@ -54,7 +49,7 @@ EXEMPT: dict[str, tuple[frozenset[str], str]] = {
     "lib/tryst-crypto.rs": (frozenset({"int-binary"}), _CRYPTO),
     # A cargo build script runs on the host, never on detrytus: host-only
     # code is exempt from the integer rules and follows the rest.
-    "crates/trystd/build.rs": (
+    "crates/tryfs/build.rs": (
         frozenset({"int-binary"}),
         "host-only build script (spec: Checker scope)",
     ),
@@ -72,9 +67,6 @@ EXEMPT: dict[str, tuple[frozenset[str], str]] = {
             "word",
             "dword",
             "binary",
-            "float",
-            "float_host",
-            "decimal",
         )
     },
 }
@@ -159,8 +151,7 @@ def scope_files(root: Path = ROOT) -> list[str]:
     """The tracked .rs files the subset covers: SCOPE_DIRS, without host
     test files (`*_tests.rs`, `tests.rs`, a `tests/` directory inside them)
     or module files a `mod` declaration gates on a test-only cfg
-    (`crates/tryfs`'s `power.rs`), with the modules under them; and the
-    guest test programs, the top-level `tests/*.rs`."""
+    (`crates/tryfs`'s `power.rs`), with the modules under them."""
     done = subprocess.run(
         ["git", "ls-files", "*.rs"],
         cwd=root,
@@ -169,19 +160,9 @@ def scope_files(root: Path = ROOT) -> list[str]:
         check=True,
     )
     tracked = done.stdout.splitlines()
-    # tools/fs.py builds a program from its file and the directory of
-    # modules beside it, so tests/NAME/ belongs to tests/NAME.rs.
-    guests = {
-        p[: -len(".rs")] + "/" for p in tracked if GUEST_TEST_PROGRAM.fullmatch(p)
-    }
     found = []
     for path in tracked:
         parts = path.split("/")
-        if GUEST_TEST_PROGRAM.fullmatch(path) or any(
-            path.startswith(g) for g in guests
-        ):
-            found.append(path)
-            continue
         if not any(path.startswith(d + "/") for d in SCOPE_DIRS):
             continue
         if (

@@ -8,7 +8,7 @@
 # is the root of a test image the Makefile builds (TRYST_ROOTS).
 #
 # A Rust test is a `#[test]` function in crates/tryfs/src, or one that
-# crates/trystd/build.rs (tryfs's build script) writes into the layout.rs
+# crates/tryfs/build.rs (tryfs's build script) writes into the layout.rs
 # it generates. It is carried when a Tryst test of the same name is in
 # tryst/tryfs (a `#[test]` function), or a program that must panic says
 # it carries it (a `// carries: NAME` line in a panic_*.tst), and listed
@@ -71,8 +71,8 @@ same_count() {
 rust_src=$(tests crates/tryfs/src/*.rs)
 same_count crates/tryfs/src "$rust_src" "$(attributes crates/tryfs/src/*.rs)"
 # build.rs writes its test as a string: "...#[test]\nfn NAME() {...".
-built=$(grep -o '#\[test\]\\nfn [a-z0-9_]*' crates/trystd/build.rs | sed 's/.*fn //')
-same_count crates/trystd/build.rs "$built" "$(grep -o '#\[test\]\\n' crates/trystd/build.rs | count)"
+built=$(grep -o '#\[test\]\\nfn [a-z0-9_]*' crates/tryfs/build.rs | sed 's/.*fn //')
+same_count crates/tryfs/build.rs "$built" "$(grep -o '#\[test\]\\n' crates/tryfs/build.rs | count)"
 rust=$(printf '%s\n%s\n' "$rust_src" "$built" | grep . | sort)
 
 tryst_tests=$(tests tryst/tryfs/*.tst)

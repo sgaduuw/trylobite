@@ -295,27 +295,7 @@ dependencies = [
  "sha1",
  "sha2",
  "subtle",
- "trystd",
  "x25519-dalek",
-]
-
-[[package]]
-name = "trynum"
-version = "0.1.0"
-
-[[package]]
-name = "trystd"
-version = "0.1.0"
-dependencies = [
- "trynum",
- "trysys",
-]
-
-[[package]]
-name = "trysys"
-version = "0.1.0"
-dependencies = [
- "trynum",
 ]
 
 [[package]]

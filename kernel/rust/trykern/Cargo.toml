@@ -3,9 +3,9 @@ name = "trykern"
 version = "0.1.0"
 edition = "2024"
 description = "The Rust part of the trylobite kernel, its entropy pool (tools/kernel.py builds it into the kernel section)"
-# The same constants from include/layout.s as trystd's, each an i64:
+# The same constants from include/layout.s as tryfs's, each an i64:
 # the pool works in words (src/word.rs).
-build = "../../../crates/trystd/build.rs"
+build = "../../../crates/tryfs/build.rs"
 
 [lib]
 path = "src/lib.rs"

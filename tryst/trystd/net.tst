@@ -1,6 +1,6 @@
 // The network, through the IP server (docs/kernel.md, The network), for
 // IPv4: addresses, how the server is set up, ping, TCP connections and UDP
-// datagrams, as crates/trystd's net has them. Names are names.tst's.
+// datagrams. Names are names.tst's.
 //
 // What goes over the network is octets, one a tryte. Nothing here checks
 // that what a program sends is: `are_octets` does, for a program whose
