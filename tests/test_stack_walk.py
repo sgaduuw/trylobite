@@ -255,7 +255,7 @@ def test_a_new_kernel_stack_for_this_hart_is_no_frame(lines, tmp_path, monkeypat
 
 
 def test_a_frame_made_on_its_labels_line_is_counted(tmp_path, monkeypatch):
-    # As kernel/rt.s writes memcpy, memset and memcmp.
+    # As kernel/rt.s writes memcpy and memset.
     asm = tmp_path / "frame.s"
     asm.write_text(
         "leaf:   addi  sp, sp, -3000\n        addi  sp, sp, 3000\n        ret\n"
