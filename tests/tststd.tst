@@ -131,7 +131,7 @@ fn hold(args: Args) {
 
 // Sleep past the largest word of ticks, in steps: the first wake after a
 // long idle catches up the load averages.
-fn wide() -> Result[(), Word] {
+fn wide() {
     let most: DWord = 3812798742493; // (3^27 - 1) / 2
     time::sleep_until(most - 1000000);
     time::sleep_until(most - 100000);
@@ -142,9 +142,7 @@ fn wide() -> Result[(), Word] {
     // The high word is 1 now.
     time::sleep_until(woke + 50000);
     let again = time::ticks();
-    println("{} {} {}", short, woke >= until, again >= woke + 50000);
-    println("{}", again < until + 1000000);
-    Ok(())
+    println("{} {} {} {}", short, woke >= until, again >= woke + 50000, again < until + 1000000);
 }
 
 fn which(args: Args) -> Result[(), Word] {
@@ -159,7 +157,7 @@ fn which(args: Args) -> Result[(), Word] {
     if what.same("zero") { return with_a_0(args); }
     if what.same("copy") { return copy(args); }
     if what.same("late") { return late(args); }
-    if what.same("wide") { return wide(); }
+    if what.same("wide") { wide(); return Ok(()); }
     if what.same("exit") { return Err(-parse_word(args.at(2)).unwrap()); }
     refused()
 }

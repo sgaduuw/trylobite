@@ -53,7 +53,7 @@ def test_an_exit_code_reaches_the_shell_whole(shell, code):
 
 def test_a_sleep_past_the_largest_word_lasts_its_length(shell):
     # The kernel's side is tests/test_wide_time.py's.
-    assert output(shell, "tststd wide", disk()) == "true true true\ntrue\n"
+    assert output(shell, "tststd wide", disk()) == "true true true true\n"
 
 
 def test_utc_agrees_with_python(shell):

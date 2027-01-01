@@ -327,7 +327,7 @@ pipe.
   `crates/trysys`, over `lib/rust-sys.s`). trystd's parts that make
   no system call (the I/O traits, `copy`, `BufReader`) have host tests,
   `cargo test` in `crates/trystd`; the rest has no tests of its own, as
-  only the tests' programs still use it
+  only the tests' programs and the password code still use it
   (`docs/decisions/2027-01-01-the-rust-library-tests-go.md`). `bin_disk` in `tests/kernel.py` makes room for every
   program; a test that writes much asks for more blocks.
 - **Servers are found by name** (`tryst/kernel/names.tst`): a server calls

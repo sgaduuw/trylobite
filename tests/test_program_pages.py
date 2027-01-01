@@ -64,6 +64,7 @@ PAGES = {
     "tests/tcpthreads.rs": 1,
     "tests/tcptimeout.rs": 1,
     "tests/tstcrypto.tst": 5,
+    "tests/tststd.tst": 1,
     "tests/tstthreads.tst": 1,
 }
 

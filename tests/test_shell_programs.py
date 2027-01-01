@@ -16,11 +16,11 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def session(shell, typed: str, disk=None, link=None, max_steps=60_000_000, clock=None):
+def session(shell, typed: str, disk=None, link=None, clock=None):
     """What the shell said to typed, the kernel's messages left out."""
     disk = disk or bin_disk(notes=NOTES)
     result = run_image(
-        shell, input=typed, disk=disk, link=link, max_steps=max_steps, clock=clock
+        shell, input=typed, disk=disk, link=link, max_steps=60_000_000, clock=clock
     )
     assert result.exit_code == 0, result.console
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
