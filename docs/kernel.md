@@ -79,7 +79,7 @@ walk that missed a new entry (detrytus isa.md 9.7) and simply goes on.
 The stack may grow down to `STACK_LEAF`, one unmapped
 page above the block windows and device pages, some 3,260 pages; a
 page past that, or no RAM for it, ends the process with the fault, as
-before. A program
+before, unless another thread has mapped the page meanwhile. A program
 file's image may go on past its own page through as many pages above
 it as it needs, which `spawnw` makes: `sshd` takes nine. Each page past
 the first is a page more of RAM for every process that runs it, so

@@ -1019,12 +1019,13 @@ so each speedup and each new concurrency is measured and tested alone:
   After C4b, from its fix review (2027-01-01): `grow_stack` reads
   `PCB_STACK` under `PAGES`, since a plain load orders no later load
   (isa.md 5.5) and `mem::lookup` reloads the entry after a true
-  (REASONED: the emulator did not show it); and a refused reserve
-  answers whether the page the caller wants is mapped now, as another
-  thread's grow may have mapped it (reproduced by patching the compiled
-  kernel's `reserve`). Left open: a grower that has reserved the last
-  pages but not yet mapped the page still ends the caller; a count of
-  growers in flight would close it.
+  (REASONED: the emulator did not show it). A refused reserve reads
+  `PCB_STACK` again: if another thread's grow raised it, the smaller
+  need is asked for again (found by the fix's own review); if not, it
+  answers whether the page the caller wants is mapped now. Both are
+  reproduced by patching the compiled kernel's `reserve`. Left open: a
+  grower that has reserved the last pages but not yet mapped the page
+  still ends the caller; a count of growers in flight would close it.
 
   MEASURED 2027-01-01 on coruscant, main 80e7bd8b against the branch,
   detrytus 3583368a. The hold probe (two runs a row): `brk`, the only one
