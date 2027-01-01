@@ -278,3 +278,9 @@ def test_a_long_date_is_written_whole(shell):
     # Past a write's 243 trytes.
     out = session(shell, "F=%F%F%F%F%F%F%F%F%F%F\ndate -d @0 +$F$F$F\n")
     assert "\n" + "1970-01-01" * 30 + "\n" in out
+
+
+@pytest.mark.parametrize("at", [2**31 + 7, 2**32 + 11])
+def test_the_clock_call_past_32_bits(at):
+    seconds, _ = said(run(CLOCK, clock=at))
+    assert at <= seconds <= at + 2

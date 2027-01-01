@@ -112,3 +112,8 @@ def test_a_device_is_given_only_to_whom_the_file_server_passes(shell):
     assert sorted(answers(console, f"tstdev ask {passer} 0")) == [L["E_PERM"], 0], (
         console
     )
+
+
+def test_a_whole_read_of_zero_is_zeros(shell):
+    console, _ = typed(shell, DEVICES, "tstdev zeros /dev/zero\nexit\n")
+    assert answers(console, "tstdev zeros /dev/zero") == [243, 0], console

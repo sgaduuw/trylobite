@@ -367,3 +367,46 @@ def test_the_ip_servers_time_limits_hold_past_h27():
     assert said(result) == [0, 4000, timedout, 0, 1, 1, timedout, timedout, 1], (
         result.console
     )
+
+
+def test_an_alarm_set_short_of_h27_rings_past_it():
+    program = report(
+        """
+        li    a0, SYS_SIGACTION
+        li    a1, SIGALRM
+        li    a2, SIG_CATCH
+        la    a3, a_h
+        sys""",
+        cross(60_000) + "\n        csrr  a0, timeh",
+        f"""
+{now("s0", "s1")}
+{later("s0", "s1", 100_000)}
+        mv    a1, s0
+        mv    a2, s1
+        li    a3, ALARM_SIGNAL
+        li    a0, SYS_ALARM
+        sys
+{sleep_until(H27 - 20_000)}            # whose end looks at the alarms
+3:      li    a0, SYS_YIELD
+        sys
+        lw    t0, a_rang
+        beqz  t0, 3b
+        lw    a0, a_low
+        sub   a0, a0, s0               # how late, the low words' difference""",
+        "mv a0, s1",
+        data=f"""
+a_h:
+{now("t0", "t1")}
+        sw    t0, a_low
+        li    t1, 1
+        sw    t1, a_rang
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+a_low:  .word 0
+a_rang: .word 0
+""",
+    )
+    _, short, late, due = said(run(program, harts=1, max_steps=3_000_000))
+    assert (short, due) == (0, 1)
+    assert 0 <= late < QUANTUM, late

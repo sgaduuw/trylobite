@@ -47,6 +47,10 @@ pub fn run(argc: Word, argv: Word) -> Word {
         drawn(args.at(2));
         return 0;
     }
+    if args.at(1).same("zeros") {
+        zeros(args.at(2));
+        return 0;
+    }
     let mut buf: [Tryte; 300] = [7; 300];
     // SAFETY: taking an address reads nothing.
     let at = unsafe { builtin::addr_mut(buf[0]) as Word };
@@ -63,6 +67,20 @@ pub fn run(argc: Word, argv: Word) -> Word {
         ask(IO_LSEEK, 0, 0);
     }
     0
+}
+
+// Read 243 trytes, and say how many came and how many are not 0.
+fn zeros(path: [Tryte]) {
+    let file = fs::open(path).unwrap();
+    let mut buf: [Tryte; 243] = [7; 243];
+    say(io::read(file.fd(), inout buf[..]).unwrap());
+    let mut other = 0;
+    for t in buf[..] {
+        if t != 0 {
+            other += 1;
+        }
+    }
+    say(other);
 }
 
 // Read 64 trytes, and say how many came and how many fours of them are

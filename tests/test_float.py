@@ -2,7 +2,7 @@
 fractions written from the specification alone. crates/trynum/tests/floats.txt
 holds its answers to some thousands of operations, which trynum's host tests
 check Float against (cargo test), and tests/test_mandel.py holds the machine
-to the model. And no Rust program is built that uses binary floats."""
+to its arithmetic. And no Rust program is built that uses binary floats."""
 
 import re
 import subprocess
@@ -11,17 +11,12 @@ from fractions import Fraction
 import pytest
 
 from tests import ternary_float as tf
-from tests.kernel import ROOT, assemble_file
+from tests.kernel import ROOT
 from tools import fs, subset
 
 # A program that must not build, out of the prebuild's tests/*.rs.
 RSECS = ROOT / "tests" / "refused" / "rsecs.rs"
 FIXTURE = ROOT / tf.FIXTURE
-
-
-@pytest.fixture(scope="module")
-def shell():
-    return assemble_file(ROOT / "shell.s")
 
 
 def cases() -> list[tuple[str, str]]:

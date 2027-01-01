@@ -694,3 +694,17 @@ def test_a_child_nobody_waited_for_keeps_its_slot():
         max_steps=100_000_000,
     )
     assert result.code_of(0) == 77
+
+
+def test_a_refused_environment_leaves_the_one_there_was():
+    init = f"""
+        li    a0, SYS_ENVIRON
+        li    a1, -1
+        sys
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        {exit_with("a0")}
+"""
+    child = f"        {exit_with('zero')}"
+    assert run(init, child).code_of(0) == 1
