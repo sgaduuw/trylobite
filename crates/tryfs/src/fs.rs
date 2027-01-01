@@ -722,8 +722,6 @@ impl<S: Store> Fs<S> {
             return Err(E_IO); // and so the walk goes at most DEPTH deep
         }
         let n = node::count(&self.store, s);
-        // Compared once, out of the loop: a Word comparison is an opaque
-        // builtin call, which LLVM cannot hoist for us.
         let inner = here > Word::ZERO;
         let mut pos = node::ITEMS;
         for _ in 0..n {

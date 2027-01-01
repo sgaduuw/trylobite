@@ -1,35 +1,22 @@
-//! trynum: the ternary number types for trylobite's Rust.
+//! trynum: ternary numbers for the host's disk tool.
 //!
-//! trylobite's Rust compiles for a 32-bit binary target, whose integers
-//! truncate words by accident and run 64-bit arithmetic as two halves
-//! (docs/rust-subset.md, the integer rule). These types replace them:
+//! `crates/tryfs` and `tools/rust/tryfs` read and write a disk of words
+//! and trytes, and work them out as the machine does
+//! (docs/rust-subset.md, the integer rule):
 //!
-//! - [`Trit`], [`Tryte`], [`Word`] and [`DWord`] for ordinary values:
-//!   one trit, 9, 27 and 54 trits, each a balanced range.
-//! - [`B32`] and [`B64`] for algorithms defined in binary (SHA-256, the
-//!   curve arithmetic, checksums), with wrapping arithmetic only.
+//! - [`Tryte`] and [`Word`] are 9 and 27 trits, each a balanced range.
+//! - [`B32`] is 32 bits, for a set of blocks kept a bit each.
 //!
-//! On detrytus, `Word`'s operations are the machine's builtins, each one
-//! instruction on the word (detrytus docs/rust.md, "Words and the
-//! machine"). A word crosses a function boundary as two binary limbs,
-//! joined and split by the translator, so the methods are `#[inline]`
-//! and a chain of them fuses in the caller. On the host they are plain
-//! Rust giving the same results, so host tests check what the machine
-//! does. Only `sys` knows which it is.
-//!
-//! The rules every ternary type follows: an overflow wraps into the range
-//! in a release build, as the ISA does, and aborts under
-//! `debug_assertions`; division by zero aborts in every build; widening
-//! is `From`, and narrowing is a method that returns an `Option`; where
-//! wrapping is the point (a counter in binary), a `wrapping_` method says
-//! so by name, as `B32::wrapping_from_word` does. The integer inside
-//! each type is private.
+//! An overflow of a word wraps into the range in a release build, as the
+//! ISA does, and aborts under `debug_assertions`; division by zero aborts
+//! in every build; widening is `From`, and narrowing is a method that
+//! returns an `Option`; where wrapping is the point, a `wrapping_` method
+//! says so by name. The integer inside each type is private.
 //!
 //! `Debug` exists only in host test builds (docs/rust-subset.md,
 //! `derive-debug`): in trynum's own under `cfg(test)`, and in a
 //! dependent's through the `debug` feature, which it enables only in its
-//! `[dev-dependencies]`, so that its `assert_eq!` can print trynum values
-//! while nothing trylobite builds for detrytus carries a `Debug` impl:
+//! `[dev-dependencies]`, so that its `assert_eq!` can print trynum values:
 //!
 //! ```toml
 //! [dependencies]
@@ -42,14 +29,9 @@
 #![no_std]
 
 mod binary;
-mod dword;
-mod sys;
-mod trit;
 mod tryte;
 mod word;
 
-pub use binary::{B32, B64};
-pub use dword::DWord;
-pub use trit::Trit;
+pub use binary::B32;
 pub use tryte::Tryte;
 pub use word::Word;

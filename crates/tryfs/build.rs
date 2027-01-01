@@ -132,7 +132,7 @@ fn main() {
 const WORD_MAX: i64 = (3_i64.pow(27) - 1) / 2;
 
 /// The constants too big for a word, which have no `word` view: a count
-/// of ticks that needs a `DWord`.
+/// of ticks.
 const BEYOND_A_WORD: &[&str] = &["TIMEH_TICKS"];
 
 struct Parser<'a> {
