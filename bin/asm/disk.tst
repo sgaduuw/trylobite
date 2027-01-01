@@ -83,6 +83,9 @@ impl Files for Disk {
         if real.is_empty() {
             real.push('/');
         }
+        if real.len() > PATH_MAX {
+            return text(path[..]); // as above
+        }
         text(real[..])
     }
 

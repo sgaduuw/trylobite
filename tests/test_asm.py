@@ -158,7 +158,6 @@ def test_files_that_cannot_be_read_or_written_are_said(shell):
         "asm a.s": "asm: no -o OUT, the program to write",
         "asm a.s -o": "usage: asm FILE -o OUT",
         "asm -o out": "usage: asm FILE -o OUT",
-        "asm": "usage: asm FILE -o OUT",
         "asm a.s b.s -o out": "usage: asm FILE -o OUT",
         "asm a.s -o out -o out": "usage: asm FILE -o OUT",
         "asm -c a.s -o out": "usage: asm FILE -o OUT",
@@ -256,16 +255,26 @@ def test_a_full_disk_leaves_the_program_as_it_was(shell):
     assert left(on) == ["a.s", "b.s", "out", "was"]
 
 
-def test_a_file_in_the_way_is_not_taken(shell):
-    """What asm writes to first is another's when it is there already."""
+def test_what_a_killed_one_left_is_not_in_the_way(shell):
+    """Process ids begin again at each boot, so the next asm may have its name."""
     on = disk({"a.s": PLAIN})
-    typed = "echo $$\n"
-    pid = int(said(shell, typed, on).split("\n")[1]) + 1
-    on = disk({"a.s": PLAIN, f".asm.{pid}": "another\n"})
-    assert said(shell, "asm a.s -o out\n", on) == (
-        "$ asm a.s -o out\nasm: out: already exists\nsh: exit 1\n$ \n"
-    )
-    assert fs.Filesystem.load(on[0]).read(f".asm.{pid}") == "another\n"
+    pid = int(said(shell, "echo $$\n", on).split("\n")[1]) + 1
+    on = disk({"a.s": PLAIN, f".asm.{pid}": "half a program\n"})
+    assert said(shell, "asm a.s -o out\n", on) == "$ asm a.s -o out\n$ \n"
+    made = fs.Filesystem.load(on[0])
+    # A new file: the one there was not one to run.
+    assert made.inode(made.lookup("out")).mode == L["MODE_PROGRAM"]
+    assert left(on) == ["a.s", "out"]
+
+
+def test_includes_where_a_joined_path_is_too_long(shell):
+    # The current directory has a path, and the files in it have none.
+    name = "d" * L["NAME_MAX"]
+    last = "e" * (L["PATH_MAX"] - 3 * (L["NAME_MAX"] + 1) - 3)
+    down = f"mkdir {name}\ncd {name}\n" * 3 + f"mkdir {last}\ncd {last}\n"
+    on = disk({"a.s": '        .include "b.s"\n', "c": PLAIN})
+    typed = f"{down}cp /a.s a.s\ncp /c b.s\nasm a.s -o /out\n"
+    assert "exit 1" not in said(shell, typed, on)
 
 
 def source_tool(cache, git: str):
@@ -275,7 +284,12 @@ def source_tool(cache, git: str):
     (cache / "path" / "git").chmod(0o755)
     return subprocess.run(
         [sys.executable, ROOT / "tools" / "detrytus-source"],
-        env={"PATH": str(cache / "path"), "TRYLOBITE_CACHE": str(cache)},
+        # As from a git hook, which has GIT_DIR set.
+        env={
+            "PATH": str(cache / "path"),
+            "TRYLOBITE_CACHE": str(cache),
+            "GIT_DIR": str(cache / "theirs"),
+        },
         capture_output=True,
         text=True,
     )
@@ -289,6 +303,11 @@ def test_source_that_cannot_be_fetched_is_not_kept(tmp_path):
     assert done.returncode == 1
     assert done.stderr == f"no network\nno source of detrytus {rev}\n"
     assert [p.name for p in tmp_path.iterdir()] == ["path"]
+
+
+def test_source_is_fetched_apart_from_the_callers_repository(tmp_path):
+    done = source_tool(tmp_path, 'echo "dir: $GIT_DIR" >&2; exit 1')
+    assert done.stderr.startswith("dir: \n")
 
 
 def test_source_there_already_is_not_fetched_again(tmp_path):

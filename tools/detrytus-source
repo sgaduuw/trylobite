@@ -19,6 +19,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 URL = "https://github.com/sgaduuw/detrytus"
+CALLERS = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
+CALLERS |= {"GIT_OBJECT_DIRECTORY", "GIT_PREFIX", "GIT_NAMESPACE"}
 
 
 def main() -> int:
@@ -28,13 +30,14 @@ def main() -> int:
     if not kept.exists():
         kept.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=kept.parent) as work:
-            git = ["git", "-C", work, "-c", "advice.detachedHead=false"]
+            # In a git hook these name the caller's repository.
+            env = {k: v for k, v in os.environ.items() if k not in CALLERS}
             for command in (
                 ["init", "-q"],
                 ["fetch", "-q", "--depth", "1", URL, rev],
                 ["checkout", "-q", "FETCH_HEAD"],
             ):
-                done = subprocess.run([*git, *command])
+                done = subprocess.run(["git", "-C", work, *command], env=env)
                 if done.returncode != 0:
                     print(f"no source of detrytus {rev}", file=sys.stderr)
                     return 1

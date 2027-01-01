@@ -51,10 +51,7 @@ fn within(start: Word, end: Word) -> Result[(), String] {
 
 // A word's three trytes, low first.
 fn word(inout all: Vec[Tryte], w: Word) {
-    let mut w = w;
-    for _ in 0..3 {
-        let rest = w >> 9; // by 3^9, to the nearest
-        all.push((w - (rest << 9)) as Tryte);
-        w = rest;
-    }
+    all.push(w as Tryte); // its low nine trits
+    all.push((w >> 9) as Tryte);
+    all.push((w >> 18) as Tryte);
 }

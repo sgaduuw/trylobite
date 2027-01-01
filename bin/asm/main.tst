@@ -1,6 +1,7 @@
 // asm FILE -o OUT: assemble FILE, detrytus assembly, into the program OUT,
 // which can be run. Exit with 0, or with 1 if anything fails (said on
-// standard error); OUT is then as it was. What is wrong with the source is
+// standard error), or as any program does that runs out of memory; OUT is
+// then as it was. What is wrong with the source is
 // said as `detrytus asm` says it, whose assembler this is (tryst/asm in the
 // detrytus repository).
 
@@ -8,7 +9,7 @@ mod disk;
 mod program;
 
 use disk::Disk;
-use layout::E_EXIST;
+use layout::E_NOENT;
 use layout::UMASK_MAX;
 use trystd::env;
 use trystd::error;
@@ -17,17 +18,16 @@ use trystd::io;
 use trystd::process;
 
 // Write `all` to a file beside `out` and give it that name, so that `out`
-// is never half a program. The file server has no open for a new file only,
-// so look first.
+// is never half a program.
 fn replace(out: [Tryte], all: [Tryte]) -> Result[(), Word] {
-    let mut dir = out.len();
-    while dir > 0 && out[dir - 1] != '/' {
-        dir -= 1;
-    }
-    let mut new = String::of(out[..dir]);
-    new.append(format(".asm.{}", process::id())[..]);
-    if fs::stat(new[..]).is_ok() {
-        return Err(E_EXIST);
+    let dir = out.rposition(fn(t) t == '/').unwrap_or(-1) + 1;
+    let new = format("{}.asm.{}", out[..dir], process::id());
+    // One there already was left by an asm that was killed: ids begin again
+    // at each boot. Opened, it would keep its mode and owner.
+    if let Err(e) = fs::remove(new[..]) {
+        if e != E_NOENT {
+            return Err(e);
+        }
     }
     let done = write(new[..], all).and_then(fn(_) fs::rename(new[..], out));
     if done.is_err() {
