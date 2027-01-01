@@ -3,7 +3,7 @@ tryst/ipd/tcp.tst: `count`, `reserved`, admission). A SYN past
 its listener's limit, or with no entry free that another listener does
 not hold back, is dropped; an outgoing connect, or a SYN to the echo
 service, takes only an entry no listener holds back. Each case of
-tests/tcplimit.rs runs on its own machine, on a looped link."""
+tests/tcplimit.tst runs on its own machine, on a looped link."""
 
 import pytest
 
@@ -25,7 +25,7 @@ CASES = (
 @pytest.mark.parametrize("case", CASES)
 def test_tcp_limit(case):
     shell = assemble_file(ROOT / "shell.s")
-    disk = bin_disk(programs=(ROOT / "tests/tcplimit.rs",))
+    disk = bin_disk(programs=(ROOT / "tests/tcplimit.tst",))
     result = run_image(
         shell,
         input=f"tcplimit {case}\n",

@@ -13,7 +13,7 @@ PAGES records how many pages past its own each program takes; a program
 it does not name takes none. A program of bin/ or sbin/ that ends in a
 later page fails the test, and so does one that ends in an earlier page
 than recorded, so that lowering PAGES after a shrink keeps the record
-tight. The tests' own programs (tests/*.rs and the like) are held to
+tight. The tests' own programs (tests/*.tst and the like) are held to
 PAGES too, but only reported, as warnings: they are not shipped, and the
 test machine has room (decision 9 of the #223 plan,
 docs/superpowers/plans/2026-12-10-programs-trynum.md)."""
@@ -52,14 +52,10 @@ PAGES = {
     "sbin/svctl": 1,
     "tests/fill.tst": 1,
     "tests/logc.tst": 1,
-    "tests/rclock.rs": 0,
-    "tests/rsig.rs": 2,
     "tests/sshunimp.tst": 4,
-    "tests/tcpfill.rs": 1,
-    "tests/tcplimit.rs": 1,
-    "tests/tcpmany.rs": 1,
-    "tests/tcpthreads.rs": 1,
-    "tests/tcptimeout.rs": 1,
+    "tests/tcpfill.tst": 1,
+    "tests/tcplimit.tst": 1,
+    "tests/tcpthreads.tst": 1,
     "tests/tstcrypto.tst": 5,
     "tests/tststd.tst": 1,
     "tests/tstthreads.tst": 1,

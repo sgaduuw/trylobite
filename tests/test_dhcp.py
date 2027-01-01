@@ -1,5 +1,5 @@
 """sbin/dhcp takes the machine's address from a DHCP server, through the
-IP server's broadcasts. tests/dhcpsd.rs is the server, on the machine
+IP server's broadcasts. tests/dhcpsd.tst is the server, on the machine
 itself over a loop link, so that runs repeat exactly; detrytus' own
 server (--net user) answers the same way on a live machine."""
 
@@ -10,7 +10,7 @@ import pytest
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tests.test_clock import NOW
 
-DHCPSD = ROOT / "tests" / "dhcpsd.rs"
+DHCPSD = ROOT / "tests" / "dhcpsd.tst"
 ODD = ROOT / "tests" / "tstdhcp.tst"
 
 
@@ -26,7 +26,7 @@ def session(shell, typed: str, etc_init: str | None = None, **machine) -> str:
         input=typed,
         disk=bin_disk(programs=(DHCPSD, ODD), etc_init=etc_init),
         link="loop",
-        ram_pages=729,  # Rust programs beside the shell's
+        ram_pages=729,  # programs beside the shell's
         max_steps=300_000_000,
         **machine,
     )

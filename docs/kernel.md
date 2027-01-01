@@ -1008,14 +1008,12 @@ whose reader has gone gets `E_PIPE` and the shell lives on; catching
 rather than ignoring leaves its children `SIGPIPE`'s default. It says
 nothing of a program `SIGPIPE` ended, as Unix shells do not.
 
-trystd's `signal` module has it for Rust: `signal(sig,
-Handler::Catch(f))` (or `Ignore`, `Default`; `f` takes the signal as a
-`Word`), `kill(pid, sig)`,
-`raise`, `block`, `unblock` and `set_mask` over a `SigSet`, `alarm`,
-and `Child::signal` and `ExitStatus::signal` in `process`. A handler
-should only set an atomic or end the process: printing or allocating
-can wait forever on a lock the interrupted code holds. `tests/rsig.rs`
-tries each.
+trystd's `signal` module (`tryst/trystd/signal.tst`) has it for Tryst:
+`kill(pid, sig)`, `block` and `unblock`, `end_by`, and three handlers, all
+in assembly, since a Tryst program has no function pointer to name one of
+its own with: `catch` does nothing, `end_input` closes standard input, and
+`notice` sets a flag and has `receive` come back. `process::wait` says
+which signal ended a child.
 
 ## Job control
 
@@ -1534,11 +1532,11 @@ alarm covers held calls with a limit along with the connections' own
 times; one without a limit sets none, so an idle machine stays idle.
 `E_TIMEDOUT` is also what a connection that stopped answering gives, and
 a caller cannot tell the two apart. The ticks are the time CSR's, a
-microsecond each by convention (trystd's `TcpStream::set_read_timeout`
-and `set_write_timeout` take a `Duration` that way) but steps of the
-machine, which the server's own work spends too: sending one window
-takes about a million on a looped link, so a limit near that can pass
-before the server sees an acknowledgement already on its way.
+microsecond each by convention (trystd's `Connection::set_limits` takes
+them as they are) but steps of the machine, which the server's own work
+spends too: sending one window takes about a million on a looped link, so
+a limit near that can pass before the server sees an acknowledgement
+already on its way.
 
 Each connection holds 78,732 octets each way, four pages, in rings on
 the server's heap: the room left in its receive ring is the window it

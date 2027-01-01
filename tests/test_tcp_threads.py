@@ -1,6 +1,6 @@
 """Threads of one process, each waiting in a TCP read at once: ipd's held
 calls are one per calling thread (tryst/ipd/held.tst), so they
-wait together and are answered in any order. tests/tcpthreads.rs runs
+wait together and are answered in any order. tests/tcpthreads.tst runs
 both directions on a looped link."""
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
@@ -8,7 +8,7 @@ from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 
 def test_threads_wait_in_reads_at_once():
     shell = assemble_file(ROOT / "shell.s")
-    disk = bin_disk(programs=(ROOT / "tests/tcpthreads.rs",))
+    disk = bin_disk(programs=(ROOT / "tests/tcpthreads.tst",))
     result = run_image(
         shell, input="tcpthreads\n", disk=disk, link="loop", max_steps=400_000_000
     )
@@ -19,9 +19,9 @@ def test_threads_wait_in_reads_at_once():
 
 def test_more_than_eight_connections_at_once():
     """Six loopback connections, all accepted before any closes, are twelve
-    of ipd's entries, each taking 8 pages of its heap (tests/tcpmany.rs)."""
+    of ipd's entries, each taking 8 pages of its heap (tests/tcpmany.tst)."""
     shell = assemble_file(ROOT / "shell.s")
-    disk = bin_disk(programs=(ROOT / "tests/tcpmany.rs",))
+    disk = bin_disk(programs=(ROOT / "tests/tcpmany.tst",))
     result = run_image(
         shell,
         input="tcpmany\n",

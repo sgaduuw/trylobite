@@ -749,7 +749,7 @@ def test_httpd_refuses_a_missing_root(shell):
     )
 
 
-# tests/tcpfill.rs: connections to a port from threads, and a listener that
+# tests/tcpfill.tst: connections to a port from threads, and a listener that
 # holds ipd's entries. 3^6 pages, as tests/test_tcp_limit.py: shell.s's 243,
 # ipd's own and its heap for the most entries held at once (nine, at 8
 # pages each), rounded up to a power of 3.
@@ -768,7 +768,7 @@ HOLD_TICKS = 30_000_000
 def test_httpd_limit_follows_workers(shell):
     # workers=1: limit 2*1+1 = 3. Four idle clients: three get in, the
     # fourth's SYN is dropped. A listener of another port still has room.
-    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.rs",))
+    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.tst",))
     line = (
         f"workers=1 keepalive=60 timeout=60 httpd -p {PORT} 2> log &\n"
         f"tcpfill {PORT} 4 {FILL_TICKS}\n"
@@ -817,7 +817,7 @@ def test_httpd_limit_is_20(shell, held, said):
     # httpd's most, 20, is what ipd's 28 reservable entries leave beside
     # sshd's default 4 and 4 spare: workers=24 listens beside 8 held, and
     # does not fit beside 9.
-    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.rs",))
+    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.tst",))
     line = (
         f"tcpfill hold 7091 {held} {HOLD_TICKS}"
         f" | {{ read held; workers=24 httpd -n 0 -p {PORT}; }}\n"
@@ -840,7 +840,7 @@ def test_nc_listens_beside_httpd_at_its_limit_and_sshd(shell):
     # The 4 spare entries are for a listener such as nc -l: with sshd's 4
     # held and httpd at 20 (workers=24), nc -l PORT still gets its
     # listener and a client reaches it.
-    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.rs",))
+    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.tst",))
     line = (
         f"tcpfill hold 7091 {SSHD} {HOLD_TICKS}"
         " | { read held;"
@@ -873,7 +873,7 @@ def test_httpd_is_refused_when_ipd_has_no_room(shell):
     # left: the default limit would fit, httpd's 17 (workers=8, 2*8+1)
     # does not. The refusal is fatal, as any startup error is.
     held = ROOM - L["LISTEN_DEFAULT"]
-    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.rs",))
+    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.tst",))
     line = (
         f"tcpfill hold 7091 {held} {HOLD_TICKS} | {{ read held; httpd -p {PORT}; }}\n"
     )
