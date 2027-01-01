@@ -340,9 +340,11 @@ def test_a_fault_whose_page_another_thread_mapped_meanwhile_goes_on(harts):
 # page is mapped now, so its access walks again rather than ending the
 # process (C4b's fix review). With no other thread to map it the refusal
 # ends the process, as a fault out of memory does: the patch is a real
-# refusal, not a pass. The patch refuses only the shallow fault's 3 pages
-# (the child has no stack pages before it, measured), and counts in
-# pages_back (borrowed) each refusal it made.
+# refusal, not a pass, and so it does when only a page above the one it
+# wants is mapped. The patch refuses only a reserve of 3 pages, the shallow
+# fault's (the child has no stack pages before it, measured) or the deep
+# one's after the first page, and counts in pages_back (borrowed) each
+# refusal it made.
 REFUSE_SHALLOW = f"""k$pages.reserve:
         li    t1, 3
         bne   a0, t1, 9f
@@ -365,11 +367,22 @@ SHALLOW_ALONE = f"""
         sw    zero, 0(t0)
         {exit_with("zero")}
 """
+# The stack's first page mapped, then the deep fault's 3 more refused: the
+# page it wants is not there, though one above it is, so it ends.
+TOP_THEN_DEEP = f"""
+        .gp   USER_GP
+        li    t0, V_USER - PAGE / 2 - PAGE + 1
+        sw    zero, 0(t0)
+        li    t0, {DEEP}
+        sw    zero, 0(t0)
+        {exit_with("zero")}
+"""
+CHILDREN = {"other": DEEPER_MEANWHILE, "alone": SHALLOW_ALONE, "above": TOP_THEN_DEEP}
 
 
 @pytest.mark.parametrize("harts", [2, 3])
-@pytest.mark.parametrize("other", [True, False])
-def test_a_fault_out_of_memory_goes_on_if_another_thread_mapped_its_page(harts, other):
+@pytest.mark.parametrize("child", sorted(CHILDREN))
+def test_a_fault_out_of_memory_goes_on_if_another_thread_mapped_its_page(harts, child):
     kernel = kernel_with("kernel-tryst.s", "k$pages.reserve:\n", REFUSE_SHALLOW)
     init = f"""
         li    a0, SYS_SPAWN
@@ -379,13 +392,12 @@ def test_a_fault_out_of_memory_goes_on_if_another_thread_mapped_its_page(harts, 
         {wait_for("s1")}
         {exit_with("zero")}
 """
-    child = DEEPER_MEANWHILE if other else SHALLOW_ALONE
-    image = build(init, child, kernel=str(kernel))
+    image = build(init, CHILDREN[child], kernel=str(kernel))
     result = run_image(image, harts=harts, max_steps=60_000_000)
     (refused,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
     assert refused == 1, (refused, result.console[-300:])  # precondition
     ended = [(p, cause) for p, cause, _, _ in faults(result.console)]
-    if other:
+    if child == "other":
         assert ended == [], result.console[-300:]
         assert result.code_of(1) == 0, result.console[-300:]
     else:
