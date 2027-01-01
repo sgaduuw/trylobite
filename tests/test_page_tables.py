@@ -263,3 +263,73 @@ def test_two_threads_that_grow_the_same_pages_lose_none(race, harts):
     (back,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
     assert back >= 1, back  # precondition: both mapped, one gave its page back
     assert result.code_of(0) == 0, result.console[-300:]  # pages gone for good
+
+
+# A fault that finds its stack page missing, and then, before it reads
+# PCB_STACK, another thread's deeper fault maps that page and raises
+# PCB_STACK past it: it walks again, and does not end a valid access (C4b's
+# review). The patch holds the first fault's look open at the point between
+# the two, for its address only, and counts in pages_back (borrowed: no map
+# here gives a page back) that the other raised the stack within it.
+SHALLOW = "V_USER - PAGE / 2 - 3 * PAGE + 1"  # need 3: looks first
+DEEP = "V_USER - PAGE / 2 - 4 * PAGE + 1"  # need 4: grows past it
+HOLD_SHALLOW = f"""k$space.fault$6:
+        li    t1, {SHALLOW}
+        bne   a2, t1, 9f
+        csrr  t1, time
+        li    t2, {GROW_HELD}
+        add   t2, t1, t2
+8:      csrr  t1, time
+        blt   t1, t2, 8b
+        lw    t1, PCB_STACK(t0)
+        li    t2, 4
+        bne   t1, t2, 9f
+        la    t1, pages_back
+        lw    t2, 0(t1)
+        addi  t2, t2, 1
+        sw    t2, 0(t1)
+9:
+"""
+DEEPER_MEANWHILE = f"""
+        .gp   USER_GP
+        li    a0, SYS_THREAD
+        la    a1, other
+        li    a2, V_USER - 6000
+        li    a3, 0
+        li    a4, 0
+        sys
+        mv    s1, a0
+        li    t0, {SHALLOW}
+        sw    zero, 0(t0)
+        li    a0, SYS_JOIN
+        mv    a1, s1
+        li    a2, JOIN_WAIT
+        sys
+        {exit_with("zero")}
+other:  li    t0, 400000
+1:      csrr  t1, time
+        blt   t1, t0, 1b
+        li    t0, {DEEP}
+        sw    zero, 0(t0)
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+"""
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_fault_whose_page_another_thread_mapped_meanwhile_goes_on(harts):
+    kernel = kernel_with("kernel-tryst.s", "k$space.fault$6:\n", HOLD_SHALLOW)
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {exit_with("zero")}
+"""
+    image = build(init, DEEPER_MEANWHILE, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=60_000_000)
+    (came,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
+    assert came == 1, (came, result.console[-300:])  # precondition: it raised first
+    assert result.code_of(1) == 0, result.console[-300:]
