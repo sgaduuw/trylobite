@@ -121,6 +121,26 @@ pub fn proc_gone() -> Word {
     unsafe { builtin::addr(globals::proc_gone) as Word }
 }
 
+pub fn grow_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::grow_hold) as Word }
+}
+
+pub fn start_hold() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::start_hold) as Word }
+}
+
+pub fn pages_back() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::pages_back) as Word }
+}
+
+pub fn start_refused() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::start_refused) as Word }
+}
+
 pub fn stale_alarms() -> Word {
     // SAFETY: only its address.
     unsafe { builtin::addr(globals::stale_alarms) as Word }

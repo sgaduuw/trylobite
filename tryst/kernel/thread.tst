@@ -109,6 +109,7 @@ pub fn after(t: Proc, own: Proc) -> Proc {
 // and the caller's gp, in a slot of its own; its number, or E_NOSLOT. Under PROC:
 // the slot, and THREADS, which bury counts down.
 pub fn start(p: Proc) -> Word {
+    lock::hold_ticks(kdata::start_hold()); // an end's window, in tests
     lock_proc();
     let r = starts(p);
     unlock_proc();
@@ -117,6 +118,13 @@ pub fn start(p: Proc) -> Word {
 
 fn starts(p: Proc) -> Word {
     let own = p.space();
+    // Without K (C4b) an end may have come since ktrap's look at PCB_KILLED:
+    // it marked each thread killed, this one too, which goes at resume, and a
+    // thread started now would run on unkilled and the process never end.
+    if own.get(PCB_ENDING) != 0 {
+        lock::count(kdata::start_refused()); // for tests: it came this way
+        return E_NOSLOT;
+    }
     let t = match free_slot() {
         Some(t) => t,
         None => return E_NOSLOT,
@@ -124,7 +132,9 @@ fn starts(p: Proc) -> Word {
     claim(t, own);
     t.set(PCB_PTBR, ptbr(t, own));
     t.set(PCB_PARENT, NO_PARENT); // the process's children are its own
-    copy(t.addr() + PCB_NAME, own.addr() + PCB_NAME, PROC_NAME);
+    own.lock(); // the name is P's (design 3.3), and without K (C4b) a rename
+    copy(t.addr() + PCB_NAME, own.addr() + PCB_NAME, PROC_NAME); // may run
+    own.unlock();
     t.set(PCB_PC, p.get(PCB_A1));
     t.set(PCB_SP, p.get(PCB_A2));
     t.set(PCB_A0, p.get(PCB_A3));

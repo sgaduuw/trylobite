@@ -92,6 +92,8 @@ fn map(own: Proc, e: Word, page: Word) {
     let mapped = put(own, e, entry_of(page, USER_FLAGS));
     if mapped {
         own.set(PCB_MAPPED, own.get(PCB_MAPPED) + 1);
+    } else {
+        lock::count(kdata::pages_back()); // for tests: the race was run
     }
     pages::unlock();
     if !mapped {
@@ -184,6 +186,7 @@ pub fn grow_stack(own: Proc, need: Word) -> bool {
     if need <= have {
         return true;
     }
+    lock::hold_ticks(kdata::grow_hold()); // another thread's window, in tests
     if need > -STACK_LEAF || !pages::reserve(need - have) {
         return false;
     }
@@ -210,15 +213,26 @@ pub fn fault(p: Proc, cause: Word, a: Word) -> bool {
     if cause == CAUSE_DIV_ZERO {
         return signal::fault(p);
     }
-    if cause != CAUSE_LOAD_PAGE && cause != CAUSE_STORE_PAGE {
+    if !page_fault(cause) {
         return false;
     }
     let own = p.space();
     if mapped(own, a) {
         return true; // spurious: the access walks again
     }
+    // Not `need > PCB_STACK`: without K (C4b) another thread may have mapped
+    // this page and raised PCB_STACK since the look above, and a page under
+    // it is mapped (raise comes after the maps), so grow_stack's true is a
+    // walk again, not an end.
     let need = stack_pages(a);
-    need > own.get(PCB_STACK) && grow_stack(own, need)
+    need != 0 && grow_stack(own, need)
+}
+
+// Whether a fault of `cause` is a load's or a store's on a page: the faults
+// that run without K (kernel/trap.s, ktrap, which tests the same two causes;
+// lib.tst's fault asserts each to the other, C4b).
+pub fn page_fault(cause: Word) -> bool {
+    cause == CAUSE_LOAD_PAGE || cause == CAUSE_STORE_PAGE
 }
 
 // Whether user address `a` of process `own` has a leaf entry. A page fault on
@@ -264,6 +278,7 @@ pub fn window(p: Proc) -> Word {
     if window_page(own, k) != 0 {
         return 0;
     }
+    lock::hold_ticks(kdata::grow_hold()); // another thread's window, in tests
     if !pages::reserve(1) {
         return E_NOMEM;
     }
@@ -287,6 +302,9 @@ pub fn brk(p: Proc) -> Word {
             return E_INVAL;
         }
         need = builtin::max(have, (end - start + PAGE - 1) / PAGE);
+    }
+    if need > have {
+        lock::hold_ticks(kdata::grow_hold()); // another thread's window, in tests
     }
     if !pages::reserve(need - have) {
         return E_NOMEM;
