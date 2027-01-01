@@ -59,8 +59,10 @@ impl Files for Disk {
         let mut all: Vec[Tryte] = Vec::new();
         if path.is_empty() || path[0] != '/' {
             let mut here: [Tryte; PATH_MAX + 1] = [0; PATH_MAX + 1];
-            // Without one (it was removed), reading the file says so.
-            let n = fs::current_dir(inout here[..]).unwrap_or(0);
+            let Ok(n) = fs::current_dir(inout here[..]) else {
+                // Deeper than a path may be: from here on then, as it was named.
+                return text(path[..]);
+            };
             all.append(here[..n]);
             all.push('/');
         }

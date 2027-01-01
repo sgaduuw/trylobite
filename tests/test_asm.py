@@ -16,7 +16,32 @@ from tools import fs
 
 L = fs.L
 
-PROGRAM = (ROOT / "tests" / "asm" / "prog.s").read_text()
+# A program that says a line and exits with 7.
+PROGRAM = """\
+        .include "../lib/layout.s"
+        .section program, V_USER, V_USER
+        .gp   USER_GP
+_start: la    a0, line
+        li    a1, line_end - line
+        call  say
+        li    a0, SYS_EXIT
+        li    a1, 7
+        sys
+
+        .include "../lib/say.s"
+
+line:   .ascii "assembled here\\n"
+line_end:
+"""
+SAY = """\
+# say(a0 = text, a1 = its length): write it to standard output.
+say:    mv    a2, a0
+        mv    a3, a1
+        li    a0, SYS_WRITE
+        li    a1, 1
+        sys
+        ret
+"""
 
 
 @pytest.fixture(scope="module")
@@ -73,7 +98,7 @@ def left(on) -> list[str]:
 def test_a_program_is_assembled_and_run(shell, tmp_path):
     files = {
         "src/prog.s": PROGRAM,
-        "lib/say.s": (ROOT / "tests" / "asm" / "say.s").read_text(),
+        "lib/say.s": SAY,
         "lib/layout.s": fs.LAYOUT.read_text(),
     }
     on = disk(files)
@@ -187,6 +212,18 @@ def test_only_what_runs_from_v_user_is_a_program(shell, tmp_path):
                 continue
             assert made.read_trytes(name) == want, name
     assert refused == ["over", "under", "end"]
+
+
+def test_includes_are_found_in_a_directory_too_deep_for_a_path(shell):
+    # Its path is longer than PATH_MAX, so nothing gives it. One file of the
+    # name is beside the source and another at the root.
+    name = "d" * L["NAME_MAX"]
+    down = f"mkdir {name}\ncd {name}\n" * 5
+    on = disk({"a.s": '        .include "b.s"\n', "b.s": "        frob\n", "c": PLAIN})
+    typed = f"{down}cp /a.s a.s\ncp /c b.s\nasm a.s -o /out\n"
+    assert "exit 1" not in said(shell, typed, on)
+    size = len(fs.Filesystem.load(on[0]).read_trytes("out"))
+    assert size == L["EXEC_HEAD"] + 3
 
 
 def test_a_full_disk_leaves_the_program_as_it_was(shell):
