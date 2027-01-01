@@ -928,6 +928,12 @@ so each speedup and each new concurrency is measured and tested alone:
   names and a process's lifetime (`spawn`, `exit`, `wait`, `kill`,
   `give`, `fill`, `close`, `lookup`, `register`, `on_kill`, signals,
   `release`), where invariants 5 and 8 of 3.4 lose `K`; C4d `K` deleted.
+  C4c goes in three: C4c1 the descriptor, name and pass calls; C4c2 the
+  process's own settings (`setpgrp`, `killpg`, `setuid`, `setgid`,
+  `setgroups`, `name`, `environ`, `stepclock`, `sigaction`, `sigmask`,
+  `sigreturn`); C4c3 its lifetime (`spawn`, `spawnw`, `spawnas`, `loadw`,
+  `exit`, `texit`, `join`, `wait`, `waitpid`, `kill`, the faults that end,
+  `on_kill`, `release`, `bury`).
 
   MEASURED 2026-12-31, before C4a, on coruscant (main 282796d1, a hold
   probe in `ltake` and `lgive` that names `K`'s holder by call number,
@@ -1042,6 +1048,41 @@ so each speedup and each new concurrency is measured and tested alone:
   against 12.4, 21.5 and 21.3 against 21.5, 20.2 and 19.9 against 20.1.
   The control fell 270 to 264 over the run, so coruscant was about 2%
   slower by its end; nothing here is a change in throughput.
+
+  C4c1 landed (2027-01-01). `close`, `dup2`, `fdflags`, `give`,
+  `reserve`, `fill`, `pass`, `register` and `lookup` run without `K`, and
+  so do the unassigned numbers 9, 11, 12 and 14, which touch nothing
+  (`E_NOCALL`). Each already took the D of the table it touches, the P of
+  the client it tests and the server's P for its counts (TRACED in its
+  review), and
+  NAMES holds `lookup`'s test and sleep and `register`'s wake. One race
+  came with freeing them: `give` tested its client under the client's P,
+  gave that P, and then found the table through the client thread. Without
+  `K` the client's process could end in between, and the client's slot,
+  free at once as its process was ending, go to a thread of another
+  process, so the handle went into that process's table, under a D it did
+  not hold, and its server's count never came back to 0 (found by the
+  survey before the change; reproduced by `give_hold`, with the client
+  process kept unburied by a thread pinned in a long copy). It now goes
+  through the process whose D `give` holds, and `Desc::may_write` lets a
+  write into a free slot's record only under PROC, as `inherit`'s are. A
+  `pass` whose caller's process ends between `lock_reserved` and its locks
+  finds no call to pass (`pass_hold`). `test_proc_times` made harts wait
+  for `K` with `fdflags`; it uses `kill` with a bad signal now, which
+  keeps `K` until C4c3.
+
+  MEASURED 2027-01-01 on coruscant, main adb537e5 against the branch,
+  detrytus 3583368a. The hold probe (two runs a row): `K` is held 0.01 to
+  0.02% of the window on small at 1, 3 and 6 harts, against 0.74 to
+  0.76%, 1.12 to 1.16% and 1.38% on main; `close`, `lookup`, `reserve` and
+  `fill` are gone from its holders, which are `exit`, `waitpid`,
+  `setpgrp`, `spawnas`, `conout` and `krelock`. `SCHED` and `DEV` did not
+  move beyond the runs' spread. httpbench (7 rounds, seed 340,
+  `--threads --device-latency none`, main before and after): small 265.9
+  and 266.7 against 267.5 req/s at 1 hart, 996 and 1007 against 998 at 3,
+  1006 and 1009 against 1016 at 6; big4 11.5 and 12.3 against 11.3, 21.6
+  and 21.5 against 21.5, 20.2 and 20.2 against 19.8. `K` held this rarely
+  was not what limited throughput (REASONED from the hold probe).
 
 A path without `K` runs beside paths that still take it; that is safe
 because every shared word is guarded by its owning lock in both
