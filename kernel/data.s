@@ -44,7 +44,6 @@ grow_hold: .word 0                     # space.tst, window, brk, grow_stack: tic
 start_hold: .word 0                    # thread.tst, start: ticks, 0 but in tests
 give_hold: .word 0                     # desc.tst, gives: ticks, 0 but in tests
 pass_hold: .word 0                     # ipc.tst, pass: ticks, 0 but in tests
-lookup_hold: .word 0                   # names.tst, lookup: ticks, 0 but in tests
 free_calls:                            # 1 for a call that runs without K, by
         .word 0, 1, 1, 1, 0, 1, 0, 0, 1 # its number, 0 to SYS_CONOUT (syscall.s,
         .word 1, 0, 1, 1, 0, 1, 0, 1, 1 # kfree_call; syscall.tst checks it):

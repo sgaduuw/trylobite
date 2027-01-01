@@ -158,8 +158,7 @@ impl Desc {
     // Every write holds its process's D, but those into a free slot's record
     // (ST_EXITED): inherit's into the new child, under PROC, which keeps burial's
     // descriptor walk, the one other reader of that record, out until it is done.
-    // A write into a free slot without PROC is a stray one, into a record whose
-    // tenant has gone (give, before C4c1 found the table through the process).
+    // A write into a free slot without PROC is a stray one.
     fn may_write(self) -> bool {
         let r = self.record();
         held(r) || (r.state() == ST_EXITED && proc_held())

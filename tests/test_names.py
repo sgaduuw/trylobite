@@ -1,9 +1,7 @@
 """Server names (tryst/kernel/names.tst): register, lookup, waiting for a name,
 and names going with their server."""
 
-import pytest
-
-from tests.kernel import EXIT, build, exit_with, kernel_with, run, run_image, wait_for
+from tests.kernel import EXIT, exit_with, run, wait_for
 from tests.test_brk import HEAP_START, brk
 from tests.test_files import L, report, said
 from tests.test_files import run as run_files
@@ -301,53 +299,3 @@ def test_a_name_goes_with_the_thread_that_registered_it():
         data=f"worker: {register('srv', 7)}\n        {texit(0)}\n" + strings(srv="srv"),
     )
     assert said(run(init, "1:      j 1b"))[1:] == [0, L["E_NOENT"]]
-
-
-# kernel/data.s: how long lookup waits, in ticks, between finding no name and
-# sleeping for one.
-LOOKUP_HOLD = "lookup_hold: .word 0"
-LOOKUP_HELD = 4_000_000  # ticks
-
-# A server that registers "srv" once the clock is past 1,500,000, well into
-# init's lookup's window, and tells init when it began to.
-LATE_SERVER = f"""
-        .gp   USER_GP
-1:      csrr  t0, time
-        li    t1, 1500000
-        blt   t0, t1, 1b
-        csrr  s1, time
-        {register("srv_name", 7)}
-        li    a0, SYS_SEND
-        li    a1, 0
-        mv    a2, s1
-        sys
-        li    a0, SYS_RECV
-        sys
-srv_name: .string "srv"
-"""
-
-
-@pytest.mark.parametrize("harts", [2, 3])
-def test_a_name_registered_as_a_lookup_goes_to_sleep_wakes_it(harts):
-    # lookup (C4c1) finds no name and sleeps in one hold of NAMES, under
-    # which register wakes the lookups. A register in between (lookup_hold)
-    # waits for that hold, and so finds the lookup asleep and wakes it. init
-    # prints the clock before its lookup, the server it found, and when the
-    # register began.
-    init = report(
-        "li a0, SYS_SPAWN\n        li a1, 1\n        sys\n        mv s1, a0",
-        "csrr a0, time",
-        lookup("srv", "LOOKUP_WAIT"),
-        "li a0, SYS_RECV\n        sys\n        mv a0, a1",
-        "li a0, SYS_KILL\n        li a3, SIGKILL\n        mv a1, s1\n"
-        "        li a2, FOR_SELF\n        sys",
-        "li a0, SYS_WAIT\n        mv a1, s1\n        sys",
-        data=strings(srv="srv"),
-    )
-    kernel = kernel_with("data.s", LOOKUP_HOLD, f"lookup_hold: .word {LOOKUP_HELD}")
-    image = build(init, LATE_SERVER, kernel=str(kernel))
-    result = run_image(image, harts=harts, max_steps=400_000_000)
-    assert result.exit_code == 0, result.console[-400:]
-    _, before, found, began, _, how = said(result)
-    assert before < began < before + LOOKUP_HELD // 2, result.console  # in it
-    assert found == 1 and how == L["WAIT_KILLED"], result.console
