@@ -245,8 +245,23 @@ def test_ntpd_reads_the_time_of_either_side_of_2036(shell):
 
 def test_ntpd_asks_as_a_client_at_the_time_of_day(shell):
     out = session(shell, "tstntp v 36 2 1 1 1 1 9 9 | ntpd -n 10.0.0.2\n")
-    [(first, at)] = re.findall(r"^asked (\d+) (\d+)$", out, re.M)
+    [(first, at)] = re.findall(r"^asked (\d+) (\d+) \d+$", out, re.M)
     assert first == "35" and 0 <= int(at) - NOW < 60, out  # version 4, a client
+
+
+def test_ntpd_says_to_the_microsecond_when_it_asks(shell):
+    # An answer that came and left when the question says it was sent is half
+    # the way there and back behind, so the offset shows the time sent.
+    out = session(shell, 3 * "tstntp ev 36 2 1 1 1 1 0 0 | ntpd -n 10.0.0.2\n")
+    parts = [int(x) for x in re.findall(r"^asked \d+ \d+ (\d+)$", out, re.M)]
+    # One late in its second, where a slightly wrong fraction shows too.
+    assert len(parts) == 3 and max(parts) > 2**32 // 2, out
+    pairs = re.findall(OFFSET, out)
+    assert len(pairs) == 3, out
+    for offset, delay in pairs:
+        # There and back, the conversion loses 1 µs at most, and the halving
+        # rounds by half of one.
+        assert -1.6e-6 < float(offset) + float(delay) / 2 < 0.6e-6, out
 
 
 def test_ntpd_takes_no_time_from_a_server_that_has_none(shell):
