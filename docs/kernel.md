@@ -447,11 +447,13 @@ goes past the largest word, +H27, after some 44 days at a microsecond a
 tick, as `PI_CPU` does. `PI_LOCK` is the part of `PI_SYS` the slot
 waited for the kernel's locks. A slot waits for the kernel lock as it
 enters the kernel from user mode, but for a timer trap, a device
-interrupt and a call that runs without it (`send`, `recv`, `notify`,
+interrupt, a load's or store's page fault and a call that runs without
+it (`send`, `recv`, `notify`,
 `futex`, `call`, `receive`, `reply`, `read`, `write`, `iocall` and the
 copies; `yield`, `sleep`, `alarm`, `clock`, `monotonic`, `arm`,
 `random`, `log`, `info`, `proc`, `hartinfo`, `getpid`,
-`gettid`, `hart`, `getpgrp`, `getcred` and `orphaned`: `free_calls` in
+`gettid`, `hart`, `getpgrp`, `getcred` and `orphaned`; `brk`, `window`,
+`thread`, `drive` and `phys`: `free_calls` in
 kernel/data.s), and `ktrap` adds the wait once
 it holds the lock, in its hart's window (`lfold`, kernel/lock.s); a
 trap that runs without it waits for it only if the slot was killed
