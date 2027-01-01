@@ -1,6 +1,5 @@
 """IO_TIMEOUT: a TCP connection's read and write time limits (ipd,
-tryst/ipd/held.tst; trystd's TcpStream::set_read_timeout and
-set_write_timeout). tests/tcptimeout.tst checks each on a looped link:
+tryst/ipd/held.tst; trystd's Connection::set_limits). tests/tcptimeout.tst checks each on a looped link:
 a read that times out and reads later, a write whose peer stops reading
 and one whose peer keeps reading past the limit, refusals, and no
 limit."""

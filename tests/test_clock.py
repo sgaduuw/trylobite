@@ -78,6 +78,22 @@ def test_the_monotonic_clock_counts_from_the_start_and_never_back():
     assert 0 < first < second <= ticks * 1000
 
 
+@pytest.mark.parametrize("harts", [1, 3])
+def test_a_thread_of_its_own_gets_both_words_of_each_clock(shell, harts):
+    # The second word went to the process's first thread until #186.
+    disk = bin_disk(programs=(ROOT / "tests/tstthreadclock.tst",))
+    result = run_image(
+        shell,
+        input="tstthreadclock\n",
+        disk=disk,
+        clock=NOW,
+        harts=harts,
+        max_steps=60_000_000,
+    )
+    assert result.exit_code == 0, result.console
+    assert "micros true nanos true\n" in result.after_boot
+
+
 def test_without_a_fixed_clock_the_monotonic_clock_is_real_time():
     started = time.monotonic()
     s1, n1, s2, n2, _ = said(run(MONOTONIC))

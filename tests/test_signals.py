@@ -1076,6 +1076,27 @@ def test_the_last_register_comes_back_after_a_handler():
     assert out[-2:] == [4242, L["SIGUSR1"]]
 
 
+def test_tp_comes_back_after_a_handler_that_moved_it():
+    data = """
+        li    a0, SYS_EXIT          ; never returned to
+        li    a1, 99
+        sys
+t_h:    sw    a0, r_log
+        li    tp, 0
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+r_log:  .word 0
+"""
+    out, _ = itself(
+        catch("SIGUSR1", "t_h"),
+        f"li tp, 4242\n        {raised('SIGUSR1')}\n        mv a0, tp",
+        LOG,
+        data=data,
+    )
+    assert out[-2:] == [4242, L["SIGUSR1"]]
+
+
 def test_a_frame_that_runs_out_of_the_process_memory_is_refused():
     # Its first words are at the end of the process's page, the rest past it.
     out, _ = itself(

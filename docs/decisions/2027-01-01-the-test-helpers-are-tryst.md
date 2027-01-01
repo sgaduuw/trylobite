@@ -9,17 +9,19 @@ programs that tests run to do what no tool does, and the guest side of
 and `tools/fsbench`. **Then those with TCP or UDP and threads**: `tcpmany`,
 `tcpthreads`, `tcpfill`, `tcptimeout`, `tcplimit`, `dhcpsd` and `ntpsd`.
 
-**Two went without a port**, as they tried the Rust library rather than the
-system:
+**Two went without a port**, as they were there for the Rust library. What
+they also held of the kernel, and nothing else did, got a test of its own:
 
 - `rsig` ran the handlers of `trystd`'s `signal`, which Tryst has none of.
-  The kernel's side is held by the assembly programs of
-  `tests/test_signals.py` and its neighbours: of 14 breaks made in
-  `tryst/kernel/signal.tst` that any test caught, they caught each, and
-  `rsig` eight, none alone.
+  The assembly programs of `tests/test_signals.py` and its neighbours hold
+  the kernel's side. One break only `rsig` caught: a `sigreturn` that does
+  not put `tp` back, which
+  `test_tp_comes_back_after_a_handler_that_moved_it` catches now.
 - `rclock` held `trystd` to giving the time in the calling thread's words
-  (#186). A Tryst program has no such words: a call's answers go to an
-  array of the function that makes it.
+  (#186), which a Tryst program does not have: a call's answers go to an
+  array of the function that makes it. It also held the kernel to answering
+  in the calling thread's registers rather than the first thread's.
+  `tests/tstthreadclock.tst` does that now.
 
 What the ports change:
 

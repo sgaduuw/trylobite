@@ -97,7 +97,8 @@ of its own (Dax designed the change list).
   near -H27 too now, so it shares `ticks`'s split (`rt$split`), which
   also leaves the rest in the calling thread's words, where `sys_more`
   reads it, rather than the first thread's (`clock` did write the
-  first thread's until #186, which `tests/rclock.rs` pins).
+  first thread's until #186, which `tests/rclock.rs` pinned, and
+  `tests/tstthreadclock.tst` since 2027-01-01).
   Not done: the accumulators (`PCB_CPU`, `hart_user`, `hart_idle`). A
   hart idle nearly all the time adds about as many ticks to `hart_idle`
   as the clock counts, so it should pass the largest word about when an
