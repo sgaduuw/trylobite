@@ -6,8 +6,3 @@ description = "The ternary numbers of the host's disk tool: Tryte and Word, and 
 
 [lib]
 path = "src/lib.rs"
-
-[features]
-# Debug on every type, for a dependent's host tests to `assert_eq!` trynum
-# values. Enable it only under [dev-dependencies] (lib.rs says why).
-debug = []

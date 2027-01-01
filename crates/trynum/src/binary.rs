@@ -5,8 +5,7 @@
 use core::ops::{BitAnd, BitOr, Not};
 
 /// A 32-bit binary value.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(any(test, feature = "debug"), derive(Debug))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct B32(u32);
 
 impl B32 {

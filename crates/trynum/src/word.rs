@@ -18,8 +18,7 @@ const TRITS: u32 = 27;
 /// `debug_assertions`; the `wrapping_*` and `checked_*` methods are for
 /// code that means one or the other. Division truncates, a remainder has
 /// the dividend's sign, and a zero divisor aborts in every build.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-#[cfg_attr(any(test, feature = "debug"), derive(Debug))]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Debug)]
 pub struct Word(i64);
 
 #[inline]

@@ -12,19 +12,6 @@
 //! in every build; widening is `From`, and narrowing is a method that
 //! returns an `Option`; where wrapping is the point, a `wrapping_` method
 //! says so by name. The integer inside each type is private.
-//!
-//! `Debug` exists only in host test builds (docs/rust-subset.md,
-//! `derive-debug`): in trynum's own under `cfg(test)`, and in a
-//! dependent's through the `debug` feature, which it enables only in its
-//! `[dev-dependencies]`, so that its `assert_eq!` can print trynum values:
-//!
-//! ```toml
-//! [dependencies]
-//! trynum = { path = "../trynum" }
-//!
-//! [dev-dependencies]
-//! trynum = { path = "../trynum", features = ["debug"] }
-//! ```
 
 #![no_std]
 
