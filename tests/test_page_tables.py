@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.kernel import build, exit_with, kernel_with, run_image, wait_for
+from tests.kernel import build, exit_with, faults, kernel_with, run_image, wait_for
 from tests.test_ipc import window
 
 # window() asks whether the window has a page before it takes one; without
@@ -19,13 +19,13 @@ LOOKS_NOT = "        j     k$space.window$5\n"
 # grow_stack, between its reserve and its stack_to: another thread's whole
 # grow (its own reserve and stack_to) comes first, then this one's, with the
 # `have` it reserved from.
-GROWS = """k$space.grow_stack$4:
+GROWS = """k$space.grow_stack$6:
         mv    a2, s2
         mv    a1, s3
         mv    a0, s1
         call  k$space.stack_to
 """
-GROWS_AFTER_ANOTHER = """k$space.grow_stack$4:
+GROWS_AFTER_ANOTHER = """k$space.grow_stack$6:
         lw    a1, PCB_STACK(s1)
         sub   a0, s2, a1
         call  k$pages.reserve
@@ -333,3 +333,165 @@ def test_a_fault_whose_page_another_thread_mapped_meanwhile_goes_on(harts):
     (came,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
     assert came == 1, (came, result.console[-300:])  # precondition: it raised first
     assert result.code_of(1) == 0, result.console[-300:]
+
+
+# The same two faults, but the first one's reserve fails, as it would with
+# memory gone, held open while the deeper fault maps past its page and
+# raises the stack past it: the re-read answers, so its access walks again
+# rather than ending the process (C4b's fix review; the look at the page
+# itself, before the other's raise, is the test further down). With no
+# other thread to map it the refusal ends the process, as a fault out of
+# memory does: the patch is a real
+# refusal, not a pass, and so it does when only a page above the one it
+# wants is mapped. The patch refuses only a reserve of 3 pages, the shallow
+# fault's (the child has no stack pages before it, measured) or the deep
+# one's after the first page, and counts in pages_back (borrowed) each
+# refusal it made.
+REFUSE_SHALLOW = f"""k$pages.reserve:
+        li    t1, 3
+        bne   a0, t1, 9f
+        csrr  t1, time
+        li    t2, {GROW_HELD}
+        add   t2, t1, t2
+8:      csrr  t1, time
+        blt   t1, t2, 8b
+        la    t1, pages_back
+        lw    t2, 0(t1)
+        addi  t2, t2, 1
+        sw    t2, 0(t1)
+        li    a0, -1
+        ret
+9:
+"""
+SHALLOW_ALONE = f"""
+        .gp   USER_GP
+        li    t0, {SHALLOW}
+        sw    zero, 0(t0)
+        {exit_with("zero")}
+"""
+# The stack's first page mapped, then the deep fault's 3 more refused: the
+# page it wants is not there, though one above it is, so it ends.
+TOP_THEN_DEEP = f"""
+        .gp   USER_GP
+        li    t0, V_USER - PAGE / 2 - PAGE + 1
+        sw    zero, 0(t0)
+        li    t0, {DEEP}
+        sw    zero, 0(t0)
+        {exit_with("zero")}
+"""
+CHILDREN = {"other": DEEPER_MEANWHILE, "alone": SHALLOW_ALONE, "above": TOP_THEN_DEEP}
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+@pytest.mark.parametrize("child", sorted(CHILDREN))
+def test_a_fault_out_of_memory_goes_on_if_another_thread_mapped_its_page(harts, child):
+    kernel = kernel_with("kernel-tryst.s", "k$pages.reserve:\n", REFUSE_SHALLOW)
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {exit_with("zero")}
+"""
+    image = build(init, CHILDREN[child], kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=60_000_000)
+    (refused,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
+    assert refused == 1, (refused, result.console[-300:])  # precondition
+    ended = [(p, cause) for p, cause, _, _ in faults(result.console)]
+    if child == "other":
+        assert ended == [], result.console[-300:]
+        assert result.code_of(1) == 0, result.console[-300:]
+    else:
+        assert ended == [(1, 8)], result.console[-300:]  # CAUSE_STORE_PAGE
+
+
+# As above, but the other thread's fault is shallower: it maps 2 pages and
+# raises the stack to 2 while the first fault's reserve of 3 is held and then
+# refused. The first fault's page is not mapped, but its need shrank to 1,
+# which there is room for (the fix review's finding, its test).
+SHALLOWER = "V_USER - PAGE / 2 - 2 * PAGE + 1"  # need 2
+SHALLOWER_MEANWHILE = DEEPER_MEANWHILE.replace(DEEP, SHALLOWER)
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_refused_fault_whose_need_shrank_meanwhile_goes_on(harts):
+    assert SHALLOWER in SHALLOWER_MEANWHILE and DEEP not in SHALLOWER_MEANWHILE
+    kernel = kernel_with("kernel-tryst.s", "k$pages.reserve:\n", REFUSE_SHALLOW)
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {exit_with("zero")}
+"""
+    image = build(init, SHALLOWER_MEANWHILE, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=60_000_000)
+    (refused,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
+    assert refused == 1, (refused, result.console[-300:])  # precondition
+    ended = [(p, cause) for p, cause, _, _ in faults(result.console)]
+    assert ended == [], result.console[-300:]
+    assert result.code_of(1) == 0, result.console[-300:]
+
+
+# The leaf look's true, which the test above no longer reaches (its other
+# thread's raise comes before the refusal, so the re-read answers): the deep
+# grow maps its pages and is then held before its raise, past the shallow
+# fault's refusal, which finds PCB_STACK unchanged and its page mapped.
+# The hold adds 10 to pages_back, so 11 says both patches ran.
+HOLD_RAISE = f"""k$space.stack_to$3:
+        li    t1, 4
+        bne   s2, t1, 9f
+        csrr  t1, time
+        li    t2, {2 * GROW_HELD}
+        add   t2, t1, t2
+8:      csrr  t1, time
+        blt   t1, t2, 8b
+        la    t1, pages_back
+        lw    t2, 0(t1)
+        addi  t2, t2, 10
+        sw    t2, 0(t1)
+9:
+"""
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_refused_fault_whose_page_is_mapped_but_not_yet_raised_goes_on(harts):
+    kernel = kernel_with("kernel-tryst.s", "k$pages.reserve:\n", REFUSE_SHALLOW)
+    tryst = kernel.parent / "kernel-tryst.s"
+    text = tryst.read_text()
+    assert text.count("k$space.stack_to$3:\n") == 1
+    tryst.write_text(text.replace("k$space.stack_to$3:\n", HOLD_RAISE))
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {exit_with("zero")}
+"""
+    image = build(init, DEEPER_MEANWHILE, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=80_000_000)
+    (count,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
+    assert count == 11, (count, result.console[-300:])  # precondition: both ran
+    ended = [(p, cause) for p, cause, _, _ in faults(result.console)]
+    assert ended == [], result.console[-300:]
+    assert result.code_of(1) == 0, result.console[-300:]
+
+
+# A refused reserve that asks again gives back every page it took: after
+# the child ends the free count is what it was, both when another thread's
+# grow covered the need (no second reserve) and when it shrank it (a second,
+# smaller one). (Review of d50c0885: the loop's `need <= have` return.)
+@pytest.mark.parametrize("harts", [2, 3])
+@pytest.mark.parametrize("child", ["covered", "shrank"])
+def test_a_refused_fault_that_asks_again_loses_and_makes_no_page(harts, child):
+    prog = {"covered": DEEPER_MEANWHILE, "shrank": SHALLOWER_MEANWHILE}[child]
+    kernel = kernel_with("kernel-tryst.s", "k$pages.reserve:\n", REFUSE_SHALLOW)
+    image = build(FREE_AROUND, prog, kernel=str(kernel))
+    result = run_image(image, harts=harts, max_steps=60_000_000)
+    (refused,) = result.words([image.labels["pages_back"] + image.symbols["KOFF"]])
+    assert refused == 1, (refused, result.console[-300:])  # precondition
+    assert result.code_of(1) == 0, result.console[-300:]
+    assert result.code_of(0) == 0, result.console[-300:]  # free count as before
