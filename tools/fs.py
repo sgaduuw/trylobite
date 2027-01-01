@@ -900,6 +900,7 @@ TRYST_LIBRARY = ROOT / "tryst" / "trystd" / "lib.tst"
 TRYST_OCTETS = ROOT / "tryst" / "octets" / "lib.tst"  # what trystd's net reads
 TRYST_TRYFS = ROOT / "tryst" / "tryfs" / "lib.tst"  # the filesystem, sbin/fsck's
 TRYST_TRYSSH = ROOT / "tryst" / "tryssh" / "lib.tst"  # the SSH protocol
+DETRYTUS_SOURCE = ROOT / "tools" / "detrytus-source"  # has tryst/asm, bin/asm's
 # What a Tryst program's compiled code calls of its host only if it has a
 # heap, prints with the print forms, makes a system call that gives more
 # than a0, takes calls, catches a signal or starts a thread, and the file of
@@ -953,6 +954,11 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
         except BuildError as e:
             raise FsError(str(e)) from e
         command += ["--crate", f"tryfs={TRYST_TRYFS}"]
+    if re.search(r"\basm::", text):
+        done = subprocess.run([DETRYTUS_SOURCE], capture_output=True, text=True)
+        if done.returncode != 0:
+            raise FsError(done.stderr.strip())
+        command += ["--crate", f"asm={done.stdout.strip()}/tryst/asm/lib.tst"]
     command += ["--section", TRYST_PREFIX, "-S", "-o", str(body)]
     done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode != 0:

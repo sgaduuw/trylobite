@@ -339,6 +339,7 @@ that they call.
 | Files | `ls`, `cp`, `mv`, `touch`, `chmod`, `chown`, `stat`, `head`, `grep`, `sort`, `diff`, `find`, `tar`, `less`, `tee`, `xargs`, `wc`, `vi` |
 | System | `ps`, `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df`, `date`, `stty`, `printenv`, `fsck`, `ntpctl`, `svctl` |
 | Network | `ping`, `ifconfig`, `host`, `nc`, `fetch` (an HTTP client), `ssh`, `ssh-keygen` |
+| Development | `asm`, which assembles a program to run, as `detrytus asm` does |
 | Users | `id`, `whoami`, `login`, `passwd`, `su` |
 | Daemons, in `/sbin` | `dhcp`, `ntpd`, `sshd`, `httpd` (a static web server, with a site per host name), and `svcd`, which starts all but `ntpd` |
 | Toys and examples | `hello`, `upper`, `echo`, `fail` (exits with 3), `spin` (loops for ever; try Ctrl-C), `mandel` (the Mandelbrot set: arrows move, `+` and `-` zoom), `primes` (counts primes on several cores) |
@@ -449,7 +450,7 @@ SSH keys.
 | `lib/` | Trice and assembly libraries, the Rust that Tryst programs call, and the programs' start code, `rust-start.s` and `tryst-start.s` |
 | `etc/` | `/etc/init`, `passwd`, `group` and `shadow` for new disks |
 | `usr/share/svc/` | the services that ship, off; `make` enables `dhcp` and `sshd` |
-| `tools/` | host tools: `fs.py` for disk images, the build scripts, `install-detrytus`, `benchmark.py` |
+| `tools/` | host tools: `fs.py` for disk images, the build scripts, `install-detrytus`, `detrytus-source`, `benchmark.py` |
 | `tests/` | the test suite, and a harness that builds kernels with test programs |
 | `demo.s`, `shell.s` | the two kernel builds: the two-process demo, and the full system |
 

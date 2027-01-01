@@ -222,8 +222,9 @@ Roughly in order. Each pays off on its own before the next starts.
    - **A build driver** that reads one build description and runs on
      both host and guest. The Python tools that build the kernel and the
      server images move into it.
-   - **The assembler** (detrytus's `asm` crate) as a trylobite program:
-     the first real self-hosting.
+   - **The assembler** as a trylobite program (done, `bin/asm`): the
+     first real self-hosting. It is detrytus' assembler in Tryst
+     (`tryst/asm` there), not its `asm` crate, and assembles itself here.
    - **Replacing running programs.** Installing must replace programs in
      use, fsd included, with running processes keeping their loaded
      image. Check what fsd and the loader do today.
