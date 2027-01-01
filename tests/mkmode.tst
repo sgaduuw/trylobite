@@ -1,6 +1,7 @@
 // mkmode [-d] OCTAL PATH: make a file, or with -d a directory, at PATH,
-// where there is none yet (a file there would keep its mode), with the mode OCTAL (less the umask): how the tests of the umask and of setgid
-// make something with a mode the shell's own tools never ask for.
+// where there is none yet (a file there would keep its mode), with the mode
+// OCTAL (less the umask): how the tests of the umask and of setgid make
+// something with a mode the shell's own tools never ask for.
 
 use trystd::env;
 use trystd::error;
