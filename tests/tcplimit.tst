@@ -18,7 +18,8 @@
 //   reserved and 24 free, so a fifth connect anywhere is E_NOSPC; once a pair
 //   has gone, one to A is taken.
 // - overcommit: beside A's 20, a listen with 9 is refused, and the caller's
-//   earlier listener still takes connections.
+//   earlier listener of 4 still takes connections; one with 8 is taken, as
+//   the 4 it replaces do not count.
 // - release: a listener of 24 stopped, or its thread ended without stopping
 //   it, gives its reservation back at once.
 // - closing: an accepted end still open counts after the other end has
@@ -29,7 +30,8 @@
 //   than listeners hold back.
 // - orphan: a thread that listens again elsewhere leaves its accepted
 //   connections counted to nobody; a listener may then take only what the
-//   others do not hold back, not entries another listener needs.
+//   others do not hold back, not entries another listener needs: none when
+//   as many are free as the others hold back, one when one more is.
 
 use layout::E_NOSPC;
 use layout::LISTEN_DEFAULT;
@@ -251,6 +253,7 @@ fn overcommit() {
     net::listen(B, 4).unwrap();
     need(full(net::listen(C, 9)), "a limit of 9 beside 20 was not refused");
     let _p = pair(B); // the refused listen left B as it was
+    need(net::listen(B, 8).is_ok(), "B's old limit counted against its new one");
     set(GO);
     join(a);
 }
@@ -325,9 +328,11 @@ fn move_on() {
     set(ACCEPTED);
     wait_for(GO, PARK, "no go");
     // In place of A, so A's six accepted ends count to no listener.
-    net::listen(D, 20).unwrap();
+    net::listen(D, 17).unwrap();
     set(MOVED);
     wait_for(BACK, PARK, "no word back");
+    net::listen(D, 16).unwrap();
+    wait_for(DONE, PARK, "B did not take the entry D gave up");
 }
 
 fn orphan() {
@@ -343,14 +348,14 @@ fn orphan() {
     wait_for(MOVED, TRIES, "D was not listened on");
     net::listen(B, 4).unwrap();
     // 15 entries in use (six pairs, B's pair, the connect aside's end), 17
-    // free; D holds 20 back and B 3, so B may take none: every free entry is
+    // free; D holds 17 back and B 3, so B may take none: every free entry is
     // D's.
     still_waiting("B took an entry held back for D");
+    // D now holds 16 back, with all else as it was: B takes the one over.
     set(BACK);
-    drop(clients);
-    join(t);
-    // With the six pairs gone, 29 free: B takes the connect aside.
     join(aside);
+    join(t);
+    drop(clients);
 }
 
 pub fn run(argc: Word, argv: Word) -> Word {

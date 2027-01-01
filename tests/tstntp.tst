@@ -4,10 +4,10 @@
 // NTP counts them, for when the question came and the answer left. FLAGS,
 // `-` for none, is letters: an answer `o` to another question, `s` a tryte
 // short, `p` from another port. `n` has the machine's own time in place of
-// SECONDS and FRACTION, and `d` holds the first question for half a second.
-// With `v` it says of each question its first octet and when it was sent, in
-// Unix seconds. It ends once nothing has come for IDLE ticks, or with `l` for
-// LONG.
+// SECONDS and FRACTION, `e` the time the question says it was sent, and `d`
+// holds the first question for half a second. With `v` it says of each question
+// its first octet and when it was sent, in Unix seconds and NTP's fraction. It
+// ends once nothing has come for IDLE ticks, or with `l` for LONG.
 
 use octets::field;
 use octets::u32::U32;
@@ -38,7 +38,8 @@ pub fn run(argc: Word, argv: Word) -> Word {
         let mut m = Vec::of(got.data());
         if has('v') {
             let mut out = Out::to(io::STDERR);
-            write(inout out, "asked {} {}", m[0] as Word, field::get_n(m[..], 40, 4).word() - 2208988800);
+            let secs = field::get_n(m[..], 40, 4).word() - 2208988800;
+            write(inout out, "asked {} {} {}", m[0] as Word, secs, field::get_n(m[..], 44, 4).word());
             out.line().unwrap();
         }
         for i in 0..8 {
@@ -55,6 +56,12 @@ pub fn run(argc: Word, argv: Word) -> Word {
             held = true;
         }
         put_time(inout m[..], 40, has('n'), number(8), number(9));
+        if has('e') {
+            for i in 0..8 {
+                m[32 + i] = m[24 + i];
+                m[40 + i] = m[24 + i];
+            }
+        }
         if has('o') {
             m[31] = ((m[31] as Word + 1) % 256) as Tryte;
         }
