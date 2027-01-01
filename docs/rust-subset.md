@@ -55,14 +55,11 @@ target. They truncate words to 32 bits by accident (three bugs in #204)
 and make 64-bit arithmetic run as two 32-bit halves (#207). trylobite
 code uses ternary types instead:
 
-- **`Trit`, `Tryte`, `Word` and `DWord`** for ordinary values. `Word` is
-  the machine word, ±(3^27 − 1)/2; `DWord` is two words, for values known
-  to run past a word but not binary by nature (the 54-trit clock, byte and
-  step counters).
+- **`Tryte` and `Word`** for ordinary values: 9 and 27 trits. `Word` is
+  the machine word, ±(3^27 − 1)/2.
 - **`u8`** for octets only: file contents, network data, devices.
-- **`B32` and `B64`** for binary algorithms, where a binary definition
-  makes a binary width unavoidable: SHA-256, the curve arithmetic, IP
-  checksums, binary protocol fields.
+- **`B32`** for bits: `tryfs` keeps a set of blocks a bit each. The binary
+  algorithms left are the cryptography's, which has an exemption.
 - **`usize`** only as Rust's index type: `len()`, indexing and index
   arithmetic. A `Word` reaches `usize` through a checked conversion, never
   `as usize`.
@@ -70,21 +67,12 @@ code uses ternary types instead:
 No `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128` or
 `isize` in trylobite code outside those types' own implementation.
 
-The types exist: they are the `trynum` crate, `crates/trynum` (PR 3
-of #210). On detrytus `Word`'s arithmetic, comparisons, trit-wise
-`tmin`/`tmax` and trit shifts are the machine's builtins, each one
-instruction on the word (detrytus docs/rust.md, "Words and the
-machine"). A word argument crosses a function boundary as two binary
-limbs, so the translator joins each one; a word result goes back in one
-register (detrytus #123); trynum's methods are `#[inline]`, so a chain
-of operations in one function fuses: `(a + b) * c - a` is the three
-instructions back to back after the joins of its arguments, with no
-split (22 instructions in all). Checked operations add comparisons. On
-the host the methods are plain Rust giving the same answers, edges
-included. Nothing uses
-the types yet, so `int-binary` is held at its baseline: new code may not
-add to it, and the migration PRs move each crate to the types and lower
-it crate by crate.
+The types are the `trynum` crate, `crates/trynum`, and have what its two
+users need: `crates/tryfs` and the host's disk tool (`tools/rust/tryfs`).
+Both run on the host, so the crate is plain Rust that gives what the
+machine's instructions give, edges included; `tests/model.rs` holds `Word`
+to a model of the trits. What programs on detrytus used went when they moved
+to Tryst ([trynum is for the host](decisions/2027-01-01-trynum-is-for-the-host.md)).
 
 To use them:
 
@@ -92,12 +80,9 @@ To use them:
 - **Overflow** wraps into the type's range in a release build, as the
   machine's `wrap` does, and aborts under `debug_assertions`; say which
   is meant with `wrapping_*` or `checked_*`. Division by zero aborts in
-  every build; `checked_div` gives `None` instead. `Word`'s
-  `wrapping_div` and `wrapping_rem` are the machine's `div` and `rem`,
-  which trap on a zero divisor (cause +10, SIGFPE), and panic on the
-  host; `Tryte`'s check the divisor first and panic on both.
+  every build.
 - **Conversions:** widening is `From`; narrowing, and `Word` to `usize`,
-  `u32`, `i32` or `u8`, is a method returning an `Option`, never a
+  `u32` or `Tryte`, is a method returning an `Option`, never a
   truncation.
 - **`Debug`** for a dependent's host tests (`assert_eq!` on trynum
   values) comes from trynum's `debug` feature, enabled only under
@@ -131,7 +116,7 @@ last after #223 (2026-12-18).
 |---|---|---|---|---|---|
 | `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 0 |
 | `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point), and trylobite does not map it (docs/kernel.md); printing them takes a seventh of the `core` items trylobite reaches (The measurement). The rule sees the source only, not what `core` brings in (`Duration::as_secs_f64`): every build passes `detrytus ll --no-binary-float`, which refuses any code that would use the coprocessor, and that is the guarantee (`tests/test_float.py`) | ternary fixed point, or a `Word` count of small units | 0 |
-| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 445 in 31 files |
+| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32` where binary | 445 in 31 files |
 | `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | write the text as bytes, as `Word::write_decimal` does (Printing, below) | 0 |
 | `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 0 |
 | `derive-debug` | each `Debug` in a `#[derive(...)]` | `Debug` only in the host test build, as `#[cfg_attr(test, derive(Debug))]`; a plain derive is outside the subset | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` on the type; never a plain derive | 0 |
@@ -200,9 +185,9 @@ Nothing counts these; they are the subset:
 ## Printing
 
 Code that has to write a number does so without `core::fmt`, to an
-`FnMut(&[u8])` or into a buffer: `Word::write_decimal` and
-`DWord::write_decimal` in `crates/trynum`, and the rounds of a password
-hash in `crates/trycrypto/src/password.rs`.
+`FnMut(&[u8])` or into a buffer: `Word::write_decimal` in
+`crates/trynum`, and the rounds of a password hash in
+`crates/trycrypto/src/password.rs`.
 
 ## `derive-debug`
 
@@ -293,8 +278,8 @@ and `derive-debug` is held at its baseline like the others.
   `base64ct`, `hmac` and `pbkdf2` are not in the tree and not checked.
   They use binary integers, heavy generics and traits, far outside the
   subset. They block self-hosting: before milestone 4 they must be
-  rewritten in the subset on `B32`/`B64`, or the subset compiler must
-  grow to build them. That choice is open for the owner.
+  rewritten in the subset, on binary types `trynum` lacks, or the subset
+  compiler must grow to build them. That choice is open for the owner.
 
 An exemption is added in `tools/subset.py` with a reason and listed here.
 A count in the baseline is raised by hand only with the reason stated in

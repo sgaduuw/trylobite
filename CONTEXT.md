@@ -263,10 +263,10 @@ domain term or changes what one means updates this list.
   (`tryst/trystd/service.tst`), shared by svcd and svctl so that what one
   starts and the other reports cannot disagree about a file (`check`, `next`,
   `value`, `valid_name`, `GRACE`, and `change` for svctl's edits).
-- **trynum**: the ternary number types as one `no_std` crate,
-  `crates/trynum`: `Trit`, `Tryte`, `Word` and `DWord` for ordinary
-  values, `B32` and `B64` for binary algorithms (docs/rust-subset.md,
-  the integer rule). Only `crates/tryfs` and the host's disk tool use it.
+- **trynum**: the ternary numbers of the host's disk tool and
+  `crates/tryfs`, as one `no_std` crate (`crates/trynum`): `Tryte` and
+  `Word`, and `B32` for a set of blocks a bit each (docs/rust-subset.md,
+  the integer rule).
 - **Umask**: a process's file creation mask, kept by the file server per
   process (`FS_UMASK`), `UMASK_DEFAULT` (0o022) when it has none.
 - **`/usr/share/svc`**: the service files that ship, root's, mode 644,

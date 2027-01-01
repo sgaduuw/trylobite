@@ -51,9 +51,8 @@ enum Goes {
 /// One past a file's last position: FS_MAX_BLOCKS * PAGE (3^18).
 const FILE_END: Word = Word::new(layout::FS_MAX_BLOCKS * layout::PAGE);
 
-/// The file block position `pos` is in, and the tryte in it, with the
-/// word's own division (one instruction on detrytus). E_FBIG outside a
-/// file's positions.
+/// The file block position `pos` is in, and the tryte in it. E_FBIG
+/// outside a file's positions.
 fn in_block(pos: Word) -> Result<(Word, usize)> {
     if pos < Word::ZERO || pos >= FILE_END {
         return Err(E_FBIG);

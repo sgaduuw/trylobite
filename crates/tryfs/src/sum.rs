@@ -7,7 +7,7 @@
 use trynum::Word;
 
 /// The sum so far, `s`, with one more word `w`: `2s + w` wrapped into a
-/// word, two `wadd`s on detrytus. Wrapping is the algorithm, so it must
+/// word. Wrapping is the algorithm, so it must
 /// not abort where a debug build checks `+` for overflow.
 #[inline]
 pub fn step(s: Word, w: Word) -> Word {

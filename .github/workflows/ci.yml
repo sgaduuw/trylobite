@@ -207,8 +207,8 @@ jobs:
       - name: trynum's host tests
         run: cargo test
         working-directory: crates/trynum
-      # The release build wraps where the debug build aborts: its tests
-      # and model.rs's release branches run only here.
+      # The release build wraps where the debug build aborts: model.rs's
+      # release branch runs only here.
       - name: trynum's host tests, release
         run: cargo test --release
         working-directory: crates/trynum
