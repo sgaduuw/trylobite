@@ -426,7 +426,9 @@ def test_a_kill_as_a_child_exits_is_said_as_its_parent_hears_it(harts):
     # it. The kill ends it first, so its parent hears of a kill, and the
     # console says the same, once: not "exited", which release says only of
     # an exit that is how its process ends (wait.tst, releases; C4c3). No
-    # ending came by ktrap's 8: (free_kills), so the kill came in the window.
+    # ending came by ktrap's 8: (free_kills), and exit found its process
+    # ending after the hold (exit_kills): the kill came in the window, not
+    # before the child ran, nor after its release.
     kernel = kernel_with(
         "data.s", "exit_hold: .word 0", f"exit_hold: .word {EXIT_HELD}"
     )
@@ -438,7 +440,11 @@ def test_a_kill_as_a_child_exits_is_said_as_its_parent_hears_it(harts):
     result = run_image(image, harts=harts)
     assert result.exit_code == 0, result.console
     assert result.code_of(0) == 1000 * WAIT_KILLED + SIGKILL, result.console
-    (came,) = result.words([image.labels["free_kills"] + image.symbols["KOFF"]])
-    assert came == 0, came  # precondition: the kill came after exit's trap
+    koff = image.symbols["KOFF"]
+    came, held = result.words(
+        [image.labels["free_kills"] + koff, image.labels["exit_kills"] + koff]
+    )
+    assert came == 0, came  # precondition: the kill came after exit's trap,
+    assert held == 1, held  # and by the end of its hold (exit_kills)
     assert "process 1 exited" not in result.console, result.console
     assert result.console.count("process 1 killed") == 1, result.console

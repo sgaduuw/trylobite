@@ -62,6 +62,7 @@ free_calls:                            # 1 for a call that runs without K, by
 ptry_fails: .word 0                    # kernel/lock.s, ptry: 0 but in tests
 free_kills: .word 0                    # trap.s, ktrap's 8: free calls' endings, for tests
 k_kills:    .word 0                    # trap.s, ktrap's 8: endings of calls that took K, for tests
+exit_kills: .word 0                    # syscall.tst, exit: ends that came in exit_hold's window, for tests
 gap_seen:   .word 0                    # ipc.tst, receive: notices it looked again for, for tests
 late_leaves: .word 0                   # sched.s, idle: harts asked to go after pick looked, for tests
 stale_alarms: .word 0                  # sched.tst, wake_sleepers: SIGALRMs whose slot had a new tenant, for tests

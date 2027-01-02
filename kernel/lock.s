@@ -387,9 +387,8 @@ kpgive:
         j     pgive
 
 # krelock(thread): K taken, and what it waited folded into the thread's
-# PCB_TLOCK: a call that ran without it (trap.s, retry); or with 0 into
-# none, the hart's alone: a starting hart (ksecondary), hart 0's device
-# work (idle), ktrap's and resume's kill exits, on_signal (trap.s).
+# PCB_TLOCK: a call that takes it, run again (trap.s, retry); or with 0
+# into none, the hart's alone: a starting hart (ksecondary).
 krelock:
         mv    a1, ra
         call  klock_take

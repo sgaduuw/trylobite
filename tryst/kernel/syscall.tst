@@ -20,6 +20,7 @@ use layout::PCB_A1;
 use layout::PCB_A2;
 use layout::PCB_A3;
 use layout::PCB_HART;
+use layout::PCB_ENDING;
 use layout::PCB_PARENT;
 use layout::PCB_RGID;
 use layout::PCB_RUID;
@@ -122,7 +123,7 @@ const YIELD: Word = 3; // it can run again, after those ready
 const MICROS: Word = 1000000;
 
 // The calls whose handlers here take the locks of what they touch and run
-// without K (design 7, C1, C3, C4a to C4c2). Written here, by the
+// without K (design 7, C1, C3, C4a to C4c3). Written here, by the
 // handlers, and not read from free_calls (kernel/data.s), the table ktrap goes
 // by: run's assert holds each to the other, which a check reading the table
 // could not. A match on numbers close together is one jump through a table
@@ -259,11 +260,16 @@ fn blocks(asleep: bool) -> Word {
     if asleep { BLOCKED } else { RESUME }
 }
 
-// exit(code): say so, and end the process, every thread of it, with
-// WAIT_EXITED and the code (saved a1) for the parent's wait.
+// exit(code): how the process ends, every thread of it, with WAIT_EXITED and the
+// code (saved a1) for the parent's wait, unless another end comes first: release
+// decides, and says it (wait.tst, releases).
 fn exit(p: Proc) {
-    p.set(PCB_A0, WAIT_EXITED); // release says so, if this is how it ends
+    p.set(PCB_A0, WAIT_EXITED);
     lock::hold_ticks(kdata::exit_hold()); // a kill's window, in tests
+    // Read without PROC, a count for tests: an end came after its trap's look.
+    if p.space().get(PCB_ENDING) != 0 {
+        lock::count(kdata::exit_kills());
+    }
 }
 
 // clock(): the time of day, seconds in a0 and microseconds in a1: the real-time
