@@ -351,22 +351,17 @@ pub fn end(own: Proc, how: Word, code: Word) {
 }
 
 // The process or thread `p` was found killed (kernel/trap.s, on_kill), and ends as
-// `end` said. Its process says so once, when a kill ended it rather than an exit or a
-// fault in a thread.
+// `end` said (release says a kill: say_killed).
 pub fn on_kill(p: Proc) {
     p.lock(); // end sets it under the lock, the thread running or not
     p.set(PCB_KILLED, 0);
     p.unlock();
     let own = p.space();
     debug_assert(own.get(PCB_ENDING) != 0); // only end marks one killed
-    if p == own {
-        say_killed(own);
-    }
 }
 
-// If a kill ended process `own`, say so: once, from its own record's end, which
-// comes by on_kill, or by release if it was exiting or faulting as the kill came
-// (wait.tst, releases).
+// If a kill ended process `own`, say so: once, as its own record ends (wait.tst,
+// releases), by on_kill or by an exit or a fault the kill came first of.
 pub fn say_killed(own: Proc) {
     if own.get(PCB_HOW) == WAIT_KILLED {
         puts("trylobite: process ");

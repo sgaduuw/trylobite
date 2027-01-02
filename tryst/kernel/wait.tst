@@ -239,7 +239,7 @@ fn releases(p: Proc) -> bool {
             // then it is that one's to report, not this.
             report(p);
         } else if p == own {
-            thread::say_killed(own); // its on_kill will not come
+            thread::say_killed(own); // once, as its record ends
         }
         thread::end(own, p.get(PCB_A0), p.get(PCB_A1));
     }
