@@ -372,3 +372,79 @@ def test_killing_the_last_sleeper_lets_the_machine_power_off_at_once():
             pytest.fail("the machine stayed on after its last process ended")
     assert machine.returncode == 0, out + err
     assert "process 1 killed" in out, out
+
+
+# As FREE_CALLS, with a call that takes K (C4d's putc): its ending gives K
+# back before it ends without it (kernel/trap.s, ktrap's 8:).
+K_CALLS = f"""
+1:      {spin(3000)}
+        li    a0, SYS_PUTC
+        li    a1, 46
+        sys
+        j     1b
+"""
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_child_killed_as_it_makes_a_call_that_takes_k_gives_k_back(harts):
+    # Killed as it runs on another hart, its next trap is nearly always its
+    # putc, under K (k_kills counts that it was). Its ending runs without K
+    # (C4c3) and gives it first: init's putc after the wait takes K again,
+    # and init exits. Had it kept K, that putc would wait for good.
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {spin(2000)}
+        {kill("s1")}
+        {wait_for("s1")}
+        li    t0, 1000
+        mul   s2, a0, t0
+        add   s2, s2, a1
+        li    a0, SYS_PUTC
+        li    a1, 33
+        sys
+        mv    a1, s2
+        {EXIT}
+"""
+    image = build(init, K_CALLS)
+    result = run_image(image, max_steps=20_000_000, harts=harts)
+    assert result.exit_code == 0, result.console
+    assert result.code_of(0) == 1000 * WAIT_KILLED + SIGKILL
+    (came,) = result.words([image.labels["k_kills"] + image.symbols["KOFF"]])
+    assert came == 1, came  # precondition: it ended from its putc, under K
+
+
+EXIT_HELD = 4_000_000  # ticks, exit_hold's: an exit's window before release
+
+
+@pytest.mark.parametrize("harts", [2, 3])
+def test_a_kill_as_a_child_exits_is_said_as_its_parent_hears_it(harts):
+    # The child exits at once and is held in exit (exit_hold), past ktrap's
+    # look at PCB_KILLED and before release, as init on another hart kills
+    # it. The kill ends it first, so its parent hears of a kill, and the
+    # console says the same, once: not "exited", which release says only of
+    # an exit that is how its process ends (wait.tst, releases; C4c3). No
+    # ending came by ktrap's 8: (free_kills), and exit found its process
+    # ending after the hold (exit_kills): the kill came in the window, not
+    # before the child ran, nor after its release.
+    kernel = kernel_with(
+        "data.s", "exit_hold: .word 0", f"exit_hold: .word {EXIT_HELD}"
+    )
+    image = build(
+        spawn_and_wait(before_wait=spin(2000) + "\n        " + kill("s1")),
+        "li a1, 7\n        " + EXIT,
+        kernel=str(kernel),
+    )
+    result = run_image(image, harts=harts)
+    assert result.exit_code == 0, result.console
+    assert result.code_of(0) == 1000 * WAIT_KILLED + SIGKILL, result.console
+    koff = image.symbols["KOFF"]
+    came, held = result.words(
+        [image.labels["free_kills"] + koff, image.labels["exit_kills"] + koff]
+    )
+    assert came == 0, came  # precondition: the kill came after exit's trap,
+    assert held == 1, held  # and by the end of its hold (exit_kills)
+    assert "process 1 exited" not in result.console, result.console
+    assert result.console.count("process 1 killed") == 1, result.console

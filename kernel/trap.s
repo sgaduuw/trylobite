@@ -34,24 +34,13 @@ ktrap:
         add   t2, t2, t5               # lock (tests/test_proc_times.py)
         sw    t0, 0(t2)
         li    s1, 1                    # s1: 1 for a trap that runs without K,
-        csrr  t0, stcause              # the timer's (C2), the devices' (C3),
-        li    t1, CAUSE_TIMER          # a call in free_calls (kernel/data.s)
-        beq   t0, t1, 7f               # and a load's or store's page fault
-        li    t1, CAUSE_EXTERNAL       # (C4b, space.tst's page_fault); 0 for
-        beq   t0, t1, 7f               # every other, which takes K here and
-        li    s1, 0                    # gives it before resume, pick or
-        li    t1, CAUSE_SYSCALL        # schedule, which run without it
-        bne   t0, t1, 4f
-        lw    a0, PCB_A0(s0)
-        call  kfree_call
-        mv    s1, a0
-        j     6f
-4:      li    t1, CAUSE_LOAD_PAGE      # after the call's test, which every
-        beq   t0, t1, 3f               # call passes
-        li    t1, CAUSE_STORE_PAGE
-        bne   t0, t1, 6f
-3:      li    s1, 1
-6:      bnez  s1, 7f
+        csrr  t0, stcause              # every one but a call not in
+        li    t1, CAUSE_SYSCALL        # free_calls (kernel/data.s): putc, puts
+        bne   t0, t1, 7f               # and conout (C4d), 0, which takes K
+        lw    a0, PCB_A0(s0)           # here and gives it before resume, pick
+        call  kfree_call               # or schedule, which run without it
+        mv    s1, a0                   # (design 7, C4c3)
+        bnez  s1, 7f
         call  klock_take
 7:      call  hopen                    # this hart's counters, in its window:
         mv    t2, s0                   # what it waited for K is the
@@ -96,16 +85,18 @@ ktrap:
         li    t1, CAUSE_EXTERNAL
         beq   t0, t1, on_external
         j     on_fault
-8:      beqz  s1, on_kill              # a trap that skipped K: the ending
-        li    a0, 0                    # needs it, and its wait is the
-        call  krelock                  # hart's (lfold)
-        csrr  t0, stcause              # a free call's ending counted, under
-        li    t1, CAUSE_SYSCALL        # K, so a test can tell it came this
-        bne   t0, t1, on_kill          # way; not a timer trap's (C2)
-        la    t0, free_kills
-        lw    t1, 0(t0)
-        addi  t1, t1, 1
-        sw    t1, 0(t0)
+8:      csrr  t0, stcause              # killed: its ending runs without K
+        li    t1, CAUSE_SYSCALL        # (C4c3). A call's ending is counted,
+        bne   t0, t1, on_kill          # so a test can tell it came this way,
+        la    t0, free_kills           # one that took K apart, as it gives
+        bnez  s1, 9f                   # K first; not a timer trap's or a
+        la    t0, k_kills              # fault's
+        li    t1, 1
+        amoadd zero, t1, (t0)
+        call  klock_give
+        j     on_kill
+9:      li    t1, 1
+        amoadd zero, t1, (t0)
         j     on_kill
 
 # Run the process whose record is in s0: switch to its page table (the
@@ -213,9 +204,7 @@ resume:
         csrw  sscratch, s0             # the record is ours: restoring needs no lock
         lwm   sp, t6, (s0)             # every register, sp from its slot at 0
         tret                           # (lwm reads s0 before it loads any)
-6:      li    a0, 0                    # killed: K for what follows, its
-        call  krelock                  # wait the hart's, as the thread's
-        j     on_kill                  # PCB_HART may be another's yet (lfold)
+6:      j     on_kill                  # killed: it ends, without K (C4c3)
 
 # retry: run the system call of the process in s0 again, on the kernel's
 # page table as every call runs (it reads the arguments through the direct
@@ -261,45 +250,21 @@ on_external:
 # that missed a new entry), let it walk again; if its stack has reached
 # pages it does not have yet, map them; and if it divided by zero and
 # catches SIGFPE, start its handler, and let it go on (k$fault); else
-# report it, end it, and carry on with the others. A load's or store's
-# page fault comes without K (s1, C4b), which it takes only to end.
+# end it, and carry on with the others. Without K, every fault (C4c3).
+# release reports it under PROC if this fault is what ends the process
+# (wait.tst, releases): a kill or another thread's end may come first.
 on_fault:
         mv    a0, s0
         csrr  a1, stcause
         csrr  a2, stval
         call  k$fault
-        beqz  a0, 2f
-        bnez  s1, resume               # a page fault, which came without K
-        call  klock_give               # (leaves a0)
-        j     resume
-2:      beqz  s1, 3f
-        li    a0, 0                    # a page fault that ends: release
-        call  krelock                  # needs K, its wait the hart's (lfold)
-3:      la    a0, msg_fault            # holding K, for release
-        call  kputs
-        call  current_pid
-        call  kputn
-        la    a0, msg_cause
-        call  kputs
-        csrr  a0, stcause
-        call  kputn
-        csrr  t0, stcause              # tval: the instruction word for
-        la    a0, msg_insn             # these two causes (0 for a privileged
-        li    t1, CAUSE_ILLEGAL        # one), else an address (detrytus
-                                       # isa.md 6.1, 7.1, 9.6)
-        beq   t0, t1, 1f
-        li    t1, CAUSE_DIV_ZERO
-        beq   t0, t1, 1f
-        la    a0, msg_at
-1:      call  kputs
-        csrr  a0, stval
-        call  kputn
-        li    a0, 10
-        call  kputc
+        bnez  a0, resume
         li    t0, WAIT_FAULTED         # for its parent's wait
         sw    t0, PCB_A0(s0)
         csrr  t0, stcause
         sw    t0, PCB_A1(s0)
+        csrr  t0, stval                # for the report
+        sw    t0, PCB_A2(s0)
         j     release
 
 # The process or thread in s0 was killed (kill_pid, or its process
@@ -312,15 +277,10 @@ on_kill:
 # The thread in s0 has a signal to take (PCB_SIGNOTE): take_signal takes
 # one, ending the process or starting its handler, or clears the note;
 # then resume looks again. A thread of a stopped process parks instead
-# (ST_STOPPED), and another runs. resume comes here without K: take_signal
-# needs it, and its wait is the hart's, as the thread's PCB_HART may be
-# another's yet (lfold). It gives K before either.
+# (ST_STOPPED), and another runs. Without K (C4c3): take_signal takes PROC.
 on_signal:
-        li    a0, 0
-        call  krelock
         mv    a0, s0
         call  k$take_signal
-        call  klock_give               # (leaves a0)
         beqz  a0, resume
         j     pick
 

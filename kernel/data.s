@@ -45,22 +45,24 @@ start_hold: .word 0                    # thread.tst, start: ticks, 0 but in test
 give_hold: .word 0                     # desc.tst, gives: ticks, 0 but in tests
 pass_hold: .word 0                     # ipc.tst, pass: ticks, 0 but in tests
 env_hold: .word 0                      # spawn.tst, spawn: ticks, 0 but in tests
+exit_hold: .word 0                     # syscall.tst, exit: ticks, 0 but in tests
 free_calls:                            # 1 for a call that runs without K, by
-        .word 0, 1, 1, 1, 0, 1, 0, 0, 1 # its number, 0 to SYS_CONOUT (syscall.s,
-        .word 1, 0, 1, 1, 0, 1, 0, 1, 1 # kfree_call; syscall.tst checks it):
-        .word 1, 1, 1, 1, 1, 1, 1, 1, 1 # design 7, C1, C3, C4a to C4c2. Each
-        .word 1, 1, 1, 1, 1, 1, 1, 1, 1 # takes the locks of what it touches,
-        .word 1, 1, 1, 1, 1, 1, 1, 1, 1 # and K only if killed. One word a
-        .word 0, 0, 1, 1, 1, 1, 1, 1, 1 # call, as every trap looks: a walk of
-        .word 1, 0, 1, 1, 1, 1, 1, 1, 1 # the calls cost one that keeps K 57
-        .word 1, 0, 0, 1, 1, 1, 1, 0   # steps in 361 (MEASURED 2026-12-30).
-                                       # syscall.tst's runs_free names them.
-                                       # PUTC, PUTS and CONOUT keep K: it alone
-                                       # keeps a line longer than a hart's, or
-                                       # than a page, whole beside another's
-                                       # (C4d)
+        .word 0, 1, 1, 1, 1, 1, 0, 1, 1 # its number, 0 to SYS_CONOUT (syscall.s,
+        .word 1, 1, 1, 1, 1, 1, 1, 1, 1 # kfree_call; syscall.tst checks it):
+        .word 1, 1, 1, 1, 1, 1, 1, 1, 1 # design 7, C1, C3, C4a to C4c3. Each
+        .word 1, 1, 1, 1, 1, 1, 1, 1, 1 # takes the locks of what it touches.
+        .word 1, 1, 1, 1, 1, 1, 1, 1, 1 # One word a call, as every trap looks:
+        .word 1, 1, 1, 1, 1, 1, 1, 1, 1 # a walk of the calls cost one that
+        .word 1, 1, 1, 1, 1, 1, 1, 1, 1 # keeps K 57 steps in 361 (MEASURED
+        .word 1, 1, 1, 1, 1, 1, 1, 0   # 2026-12-30). syscall.tst's runs_free
+                                       # names them. PUTC, PUTS and CONOUT
+                                       # keep K: it alone keeps a line longer
+                                       # than a hart's, or than a page, whole
+                                       # beside another's (C4d)
 ptry_fails: .word 0                    # kernel/lock.s, ptry: 0 but in tests
 free_kills: .word 0                    # trap.s, ktrap's 8: free calls' endings, for tests
+k_kills:    .word 0                    # trap.s, ktrap's 8: endings of calls that took K, for tests
+exit_kills: .word 0                    # syscall.tst, exit: ends that came in exit_hold's window, for tests
 gap_seen:   .word 0                    # ipc.tst, receive: notices it looked again for, for tests
 late_leaves: .word 0                   # sched.s, idle: harts asked to go after pick looked, for tests
 stale_alarms: .word 0                  # sched.tst, wake_sleepers: SIGALRMs whose slot had a new tenant, for tests
@@ -180,10 +182,6 @@ names:  .words NSRV * SRV / 3          # server names (tryst/kernel/names.tst)
                                        # data may reach the one below it
 
 kversion:     .string "0.1.0"         # pyproject.toml's version (tests/test_boot.py)
-msg_fault:    .string "trylobite: process "
-msg_cause:    .string " faulted, cause "
-msg_at:       .string " at address "
-msg_insn:     .string " instruction "
 msg_done:     .string "trylobite: all processes exited after "
 msg_ticks:    .string " timer interrupts\n"
 msg_deadlock: .string "trylobite: deadlock, every process is waiting\n"

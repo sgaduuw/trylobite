@@ -1113,6 +1113,39 @@ so each speedup and each new concurrency is measured and tested alone:
   992 against 1011 at 6; big4 11.2 and 12.3 against 12.3, 21.5 and 21.5
   against 21.6, 20.2 and 20.0 against 20.1. No change in throughput.
 
+  C4c3 landed (2027-01-02). `exit`, `texit`, `spawn`, `spawnw`, `spawnas`,
+  `loadw`, `wait`, `waitpid`, `join` and `kill` run without `K`, and so do
+  `release`, `on_kill`, `take_signal` and every fault: `ktrap` takes `K`
+  only for `putc`, `puts` and `conout` (C4d), and checked builds assert
+  the rest come without it. Each already took `PROC` for its whole body
+  and the `P` of each record it changes, in 6.1's order (TRACED in the
+  survey). Invariant 5 (3.4) is kept by `PROC`, `P[child]` and `SCHED`,
+  which order the copied text before the first `resume` of the child's
+  new epoch and its `fence.i` (kernel/trap.s); invariant 8 by `PCB_GONE`
+  under `P` (5.6) and by every lifetime path being `PROC`'s, as `bury`
+  is. A killed trap that took `K` gives it before its ending, which runs
+  without (`k_kills` counts those). One race came with freeing them: an
+  exit or a fault said so before `release` took `PROC`, and a kill, or
+  another thread's exit or fault, that came between decided how the
+  process ended, so the console said "exited" and the parent's wait a
+  kill (reproduced with `exit_hold`). `release` now says how it ended
+  under `PROC`, only for the end that decided it, and says a kill there
+  too, once for the process's own record, whether it came by `on_kill` or
+  first of an exit or a fault. `test_proc_times` holds `K` with `puts`.
+  The kernel's own lines now print without `K` too, and can land inside a
+  `puts` longer than a hart's line (REASONED, as C4a's three): C4d's.
+
+  MEASURED 2027-01-02 on coruscant, main b70f1f38 against the branch,
+  detrytus 3583368a. The hold probe (two runs a row): `K` is held 0.001%
+  of the window on small at 1, 3 and 6 harts, against 0.010 to 0.016% on
+  main, and `conout` alone holds it; `exit`, `waitpid`, `spawnas` and
+  `krelock` are gone from its holders. `SCHED` and `DEV` did not move
+  beyond the runs' spread. httpbench (7 rounds, seed 340, `--threads
+  --device-latency none`, main before and after): small 264.0 and 265.1
+  against 265.4 req/s at 1 hart, 998 and 994 against 984 at 3, 999 and
+  999 against 995 at 6; big4 12.4 and 12.1 against 12.2, 21.5 and 21.5
+  against 21.4, 19.9 and 19.8 against 20.1. No change in throughput.
+
 A path without `K` runs beside paths that still take it; that is safe
 because every shared word is guarded by its owning lock in both
 (REASONED: it is the definition of phase B's coverage). Path by path

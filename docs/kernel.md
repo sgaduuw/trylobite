@@ -443,22 +443,13 @@ change goes through one function (`Proc::enter`, proc.tst), which adds
 the ticks since the last to the word of the state it leaves. Each word
 goes past the largest word, +H27, after some 44 days at a microsecond a
 tick, as `PI_CPU` does. `PI_LOCK` is the part of `PI_SYS` the slot
-waited for the kernel's locks. A slot waits for the kernel lock as it
-enters the kernel from user mode, but for a timer trap, a device
-interrupt, a load's or store's page fault and a call that runs without
-it (`send`, `recv`, `notify`,
-`futex`, `call`, `receive`, `reply`, `read`, `write`, `iocall` and the
-copies; `yield`, `sleep`, `alarm`, `clock`, `monotonic`, `arm`,
-`random`, `log`, `info`, `proc`, `hartinfo`, `getpid`,
-`gettid`, `hart`, `getpgrp`, `getcred` and `orphaned`; `brk`, `window`,
-`thread`, `drive` and `phys`; `close`, `dup2`, `fdflags`, `give`,
-`reserve`, `fill`, `pass`, `register` and `lookup`; `name`, `stepclock`,
-`environ`, `setpgrp`, `killpg`, `sigaction`, `sigmask`, `sigreturn`,
-`setuid`, `setgid` and `setgroups`: `free_calls` in
-kernel/data.s), and `ktrap` adds the wait once
-it holds the lock, in its hart's window (`lfold`, kernel/lock.s); a
-trap that runs without it waits for it only if the slot was killed
-(`on_kill`) or a page fault ends it (`on_fault`), and adds the wait the same way; a wait for
+waited for the kernel's locks. A slot waits for the kernel lock only as
+it enters the kernel from user mode with `putc`, `puts` or `conout`,
+the calls that keep it (`free_calls` in kernel/data.s): every other
+trap, a timer trap, a device interrupt, a fault and every other call,
+runs without it, and so does a slot's ending, killed or not. `ktrap`
+adds the wait once it holds the lock, in its hart's window (`lfold`,
+kernel/lock.s); a wait for
 any other lock is added as the slot leaves `ST_RUNNING` (`kfold`, from
 `Proc::enter`) or as its hart resumes it, and what a hart waits as it
 picks the next is its own (`HI_LOCK`, no slot's), so a wait under

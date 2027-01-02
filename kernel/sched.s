@@ -154,14 +154,6 @@ idle:
         call  lgive
         j     hart_leave
 
-# a0 = the number of the process in s0.
-current_pid:
-        lw    t0, procs_at
-        sub   t0, s0, t0
-        li    t1, PCB_SIZE
-        div   a0, t0, t1
-        ret
-
 # slice_end: a0, a1 = the time QUANTUM ticks from now, its low and high
 # words. The clock is read high, low, high, again until the high word
 # held, so the two agree (detrytus isa.md 8.2), and a low word that
