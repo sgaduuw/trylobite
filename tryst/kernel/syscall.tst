@@ -142,6 +142,8 @@ fn runs_free(n: Word) -> bool {
         SYS_NAME | SYS_STEPCLOCK | SYS_ENVIRON | SYS_SETPGRP | SYS_KILLPG => true,
         SYS_SIGACTION | SYS_SIGMASK | SYS_SIGRETURN => true,
         SYS_SETUID | SYS_SETGID | SYS_SETGROUPS => true,
+        SYS_EXIT | SYS_TEXIT | SYS_SPAWN | SYS_SPAWNW | SYS_SPAWNAS | SYS_LOADW => true,
+        SYS_WAIT | SYS_WAITPID | SYS_JOIN | SYS_KILL => true,
         9 | 11 | 12 | 14 => true, // no call: E_NOCALL, which touches nothing
         _ => false,
     }
@@ -260,12 +262,8 @@ fn blocks(asleep: bool) -> Word {
 // exit(code): say so, and end the process, every thread of it, with
 // WAIT_EXITED and the code (saved a1) for the parent's wait.
 fn exit(p: Proc) {
-    console::puts("trylobite: process ");
-    console::putn(p.space().pid()); // from any thread, its process ends
-    console::puts(" exited with code ");
-    console::putn(p.get(PCB_A1));
-    console::putc('\n');
-    p.set(PCB_A0, WAIT_EXITED);
+    p.set(PCB_A0, WAIT_EXITED); // release says so, if this is how it ends
+    lock::hold_ticks(kdata::exit_hold()); // a kill's window, in tests
 }
 
 // clock(): the time of day, seconds in a0 and microseconds in a1: the real-time

@@ -37,16 +37,12 @@ use proc::Proc;
 use proc::lock_proc;
 use proc::unlock_proc;
 
-// With checks, whether this hart holds K, at the entries that run without it
-// (pick, requeue, wake_one: design 7, C2; device_irqs: C3) and those still
-// K's (the rest below), so a give or take missed on one of kernel/*.s's paths
-// panics rather than racing.
+// With checks, that this hart does not hold K at the entries that run
+// without it (pick, requeue, wake_one: design 7, C2; device_irqs: C3;
+// release, fault, on_kill, take_signal: C4c3), so a give missed on one of
+// kernel/*.s's paths panics rather than keeping K.
 fn no_k() {
     debug_assert(!lock::held(kdata::klock()));
-}
-
-fn has_k() {
-    debug_assert(lock::held(kdata::klock()));
 }
 
 // The next process to run, made ST_RUNNING: its record, or 0 when none is
@@ -130,29 +126,27 @@ pub fn device_irqs() {
 
 // Process or thread `p` has ended (kernel/syscall.s, release).
 pub fn release(p: Word) {
-    has_k();
+    no_k();
     wait::release(Proc::at(p))
 }
 
 // Thread `p` faulted at `a`: 1 if it goes on, 0 if it is to end (kernel/trap.s,
 // on_fault).
 pub fn fault(p: Word, cause: Word, a: Word) -> Word {
-    // A page fault comes without K (kernel/trap.s, ktrap: C4b), and every
-    // other with it: on_fault takes it before a fault that ends.
-    debug_assert(lock::held(kdata::klock()) != space::page_fault(cause));
+    no_k(); // every fault (kernel/trap.s, ktrap: C4b, C4c3)
     if space::fault(Proc::at(p), cause, a) { 1 } else { 0 }
 }
 
 // The process or thread `p` was found killed: it ends (kernel/trap.s, on_kill).
 pub fn on_kill(p: Word) {
-    has_k();
+    no_k();
     thread::on_kill(Proc::at(p))
 }
 
 // Thread `p` may have a signal to take: act on one. 1 when it parks instead, its
 // process stopped, and another is to run (kernel/trap.s, on_signal).
 pub fn take_signal(p: Word) -> Word {
-    has_k();
+    no_k();
     // Under PROC: a signal taken may end or stop the process.
     lock_proc();
     let parks = signal::take(Proc::at(p));

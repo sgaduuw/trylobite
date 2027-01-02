@@ -359,7 +359,16 @@ pub fn on_kill(p: Proc) {
     p.unlock();
     let own = p.space();
     debug_assert(own.get(PCB_ENDING) != 0); // only end marks one killed
-    if p == own && own.get(PCB_HOW) == WAIT_KILLED {
+    if p == own {
+        say_killed(own);
+    }
+}
+
+// If a kill ended process `own`, say so: once, from its own record's end, which
+// comes by on_kill, or by release if it was exiting or faulting as the kill came
+// (wait.tst, releases).
+pub fn say_killed(own: Proc) {
+    if own.get(PCB_HOW) == WAIT_KILLED {
         puts("trylobite: process ");
         putn(own.pid());
         puts(" killed\n");

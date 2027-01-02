@@ -4,6 +4,9 @@
 // process ended is kept in its saved a0 (WAIT_EXITED or WAIT_FAULTED) and a1
 // (the code or the cause): the very registers its parent's wait returns.
 
+use console::putc;
+use console::putn;
+use console::puts;
 use cred;
 use desc;
 use devices;
@@ -11,6 +14,8 @@ use down;
 use ipc;
 use jobs;
 use kdata;
+use layout::CAUSE_DIV_ZERO;
+use layout::CAUSE_ILLEGAL;
 use layout::E_INVAL;
 use layout::E_NOCHILD;
 use layout::E_NOPROC;
@@ -27,6 +32,7 @@ use layout::PCB_A2;
 use layout::PCB_A3;
 use layout::PCB_CALLERS;
 use layout::PCB_CODE;
+use layout::PCB_ENDING;
 use layout::PCB_GONE;
 use layout::PCB_HOW;
 use layout::PCB_PARENT;
@@ -42,6 +48,7 @@ use layout::ST_EXITED;
 use layout::ST_WAIT;
 use layout::ST_ZOMBIE;
 use layout::WAIT_EXITED;
+use layout::WAIT_FAULTED;
 use layout::WAIT_STOPPED;
 use layout::WAIT_UNTRACED;
 use names;
@@ -226,6 +233,14 @@ pub fn release(p: Proc) {
 fn releases(p: Proc) -> bool {
     let own = p.space();
     if p.get(PCB_TEXIT) == 0 {
+        if own.get(PCB_ENDING) == 0 {
+            // This exit or fault is how its process ends: a kill or another
+            // thread's end may have come first since it began (C4c3), and
+            // then it is that one's to report, not this.
+            report(p);
+        } else if p == own {
+            thread::say_killed(own); // its on_kill will not come
+        }
         thread::end(own, p.get(PCB_A0), p.get(PCB_A1));
     }
     if p != own {
@@ -246,6 +261,32 @@ fn releases(p: Proc) -> bool {
     }
     bury(own);
     true
+}
+
+// What ends thread `p`'s process: an exit, with its code, or a fault, with its
+// cause and its tval (kernel/trap.s, on_fault), the instruction word for these
+// two causes (0 for a privileged one), else an address (detrytus isa.md 6.1,
+// 7.1, 9.6).
+fn report(p: Proc) {
+    puts("trylobite: process ");
+    if p.get(PCB_A0) == WAIT_EXITED {
+        putn(p.space().pid()); // from any thread, its process ends
+        puts(" exited with code ");
+        putn(p.get(PCB_A1));
+    } else {
+        debug_assert(p.get(PCB_A0) == WAIT_FAULTED);
+        let cause = p.get(PCB_A1);
+        putn(p.pid()); // the thread's, as it faulted
+        puts(" faulted, cause ");
+        putn(cause);
+        if cause == CAUSE_ILLEGAL || cause == CAUSE_DIV_ZERO {
+            puts(" instruction ");
+        } else {
+            puts(" at address ");
+        }
+        putn(p.get(PCB_A2));
+    }
+    putc('\n');
 }
 
 // Process `p` has ended, after every thread of it, and its pages are free

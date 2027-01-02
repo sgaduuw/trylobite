@@ -9,11 +9,11 @@
 # tables, while this one is in the kernel.
 #
 # A call in free_calls (kernel/data.s) runs without K, s1 = 1 (ktrap,
-# retry); every other holds it, and gives it after, as resume, pick and
-# schedule run without it (design 7, C2). release is still K's, and only
-# calls that keep K end (EXIT, TEXIT): a free one that did would reach it
-# without, and panic in k$release's has_k in a checked kernel, or at its
-# klock_give in any, once release had run unlocked.
+# retry); every other (putc, puts, conout: C4d) holds it, and gives it
+# after, as resume, pick and schedule run without it (design 7, C2).
+# release runs without K (C4c3), and no call that takes K ends: one that
+# did would reach release holding it, and panic in k$release's no_k in a
+# checked kernel, or keep K for good in any.
 
         .compress
 on_syscall:
@@ -26,7 +26,7 @@ syscall_again:                         # resume runs a call again (retry)
         mv    a0, s0
         call  k$on_syscall
         li    t0, 2
-        beq   a0, t0, release          # it has ended, holding K
+        beq   a0, t0, release          # it has ended
         bnez  s1, 3f
         call  klock_give               # (leaves a0)
 3:      beqz  a0, resume
@@ -39,12 +39,11 @@ syscall_again:                         # resume runs a call again (retry)
 # page table already (ktrap): freeing a page writes the free-list link into
 # its centre word, which in a root table is entry 0, and done while that
 # table is live the next walk would read garbage. Then pick: the record is
-# buried, and may be another hart's to claim. Holding K, which it gives
-# before pick. Does not return.
+# buried, and may be another hart's to claim. Without K (C4c3). Does not
+# return.
 release:
         mv    a0, s0
         call  k$release
-        call  klock_give
         j     pick
 
 # kfree_call: a0 = a system call's number, any word the caller left; a0 =
