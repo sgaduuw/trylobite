@@ -1135,6 +1135,17 @@ so each speedup and each new concurrency is measured and tested alone:
   The kernel's own lines now print without `K` too, and can land inside a
   `puts` longer than a hart's line (REASONED, as C4a's three): C4d's.
 
+  MEASURED 2027-01-02 on coruscant, main b70f1f38 against the branch,
+  detrytus 3583368a. The hold probe (two runs a row): `K` is held 0.001%
+  of the window on small at 1, 3 and 6 harts, against 0.010 to 0.016% on
+  main, and `conout` alone holds it; `exit`, `waitpid`, `spawnas` and
+  `krelock` are gone from its holders. `SCHED` and `DEV` did not move
+  beyond the runs' spread. httpbench (7 rounds, seed 340, `--threads
+  --device-latency none`, main before and after): small 264.0 and 265.1
+  against 265.4 req/s at 1 hart, 998 and 994 against 984 at 3, 999 and
+  999 against 995 at 6; big4 12.4 and 12.1 against 12.2, 21.5 and 21.5
+  against 21.4, 19.9 and 19.8 against 20.1. No change in throughput.
+
 A path without `K` runs beside paths that still take it; that is safe
 because every shared word is guarded by its owning lock in both
 (REASONED: it is the definition of phase B's coverage). Path by path
